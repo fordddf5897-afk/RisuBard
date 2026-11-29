@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, XIcon } from '@lucide/svelte'
+    import { FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
     import { untrack } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertInput, alertNormal } from 'src/ts/alert'
@@ -12,6 +12,7 @@
     import EasyImage from './EasyImage.svelte'
     import EasySheet from './EasySheet.svelte'
     import EasyFolderEditor from './EasyFolderEditor.svelte'
+    import EasyTagManager from './EasyTagManager.svelte'
 
     interface Props {
         onOpenWork: (chaId: string) => void
@@ -41,6 +42,8 @@
     )
     const activeFolderInfo = $derived(folders.find((item) => item.id === activeFolder))
     let editingFolder = $state<string | null>(null)
+    // 방주: the screen that adds a tag to, or takes one from, many works at once.
+    let managingTags = $state(false)
     // On touch screens the chips stick right under the header, so they need its height.
     let headerHeight = $state(0)
 
@@ -155,17 +158,23 @@
                     {/if}
                 {/if}
             </div>
-            {#if tags.length || siteCount}
+            {#if works.length}
                 <div class="easy-chip-row no-scrollbar -mx-4 mt-3 flex gap-2 px-4" role="group" aria-label="태그" data-easy-tags>
-                    <button type="button" class="easy-chip" class:is-active={activeTag === null && !siteOnly} onclick={() => { activeTag = null; siteOnly = false }}>전체</button>
+                    <!-- 방주: first, so it is in reach however many tags follow, and there before any tag exists. -->
+                    <button type="button" class="easy-chip easy-chip--add" data-easy-tag-manage onclick={() => { managingTags = true }}>
+                        <TagsIcon size={14} class="-mt-0.5 mr-1 inline" />태그 관리
+                    </button>
+                    {#if tags.length || siteCount}
+                    <button type="button" class="easy-chip" class:is-active={activeTag === null && !siteOnly} data-easy-tag-all onclick={() => { activeTag = null; siteOnly = false }}>전체</button>
                     {#if siteCount}
                         <button type="button" class="easy-chip" class:is-active={siteOnly} aria-pressed={siteOnly} data-easy-site-only onclick={() => { siteOnly = !siteOnly }}>사이트 기반 {siteCount}</button>
                     {/if}
                     {#each tags as item (item.tag)}
-                        <button type="button" class="easy-chip" class:is-active={activeTag === item.tag} onclick={() => { activeTag = activeTag === item.tag ? null : item.tag }}>
+                        <button type="button" class="easy-chip" class:is-active={activeTag === item.tag} data-easy-tag={item.tag} onclick={() => { activeTag = activeTag === item.tag ? null : item.tag }}>
                             #{item.tag}
                         </button>
                     {/each}
+                    {/if}
                 </div>
             {/if}
         </div>
@@ -248,6 +257,10 @@
 {#if editingFolder}
     <EasySheet title="폴더 편집" onClose={() => { editingFolder = null }}>
         <EasyFolderEditor folderId={editingFolder} onDeleted={() => { editingFolder = null; easyView.homeFolder = null }} />
+    </EasySheet>
+{:else if managingTags}
+    <EasySheet title="태그 관리" onClose={() => { managingTags = false }}>
+        <EasyTagManager />
     </EasySheet>
 {/if}
 

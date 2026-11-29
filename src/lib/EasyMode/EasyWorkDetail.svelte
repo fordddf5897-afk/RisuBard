@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArrowLeftIcon, CheckIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, SettingsIcon, UserRoundCogIcon } from '@lucide/svelte'
+    import { ArrowLeftIcon, CheckIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, SettingsIcon, TagsIcon, UserRoundCogIcon } from '@lucide/svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
@@ -10,6 +10,8 @@
     import { NO_FOLDER, folderOfWorks, listFolders, moveWorkToFolder } from 'src/ts/easyMode/folders'
     import EasyImage from './EasyImage.svelte'
     import EasyNotes from './EasyNotes.svelte'
+    import EasySheet from './EasySheet.svelte'
+    import EasyTagManager from './EasyTagManager.svelte'
 
     interface Props {
         chaId: string
@@ -22,6 +24,8 @@
     }
 
     let { chaId, onBack, onStart, onOpenChat, onEdit, onEditSite }: Props = $props()
+    // 방주: this work's tags, edited in a sheet of their own.
+    let editingTags = $state(false)
 
     const chara = $derived(DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined)
     const work = $derived(chara ? toEasyWork(chara, DBState.db.characters.indexOf(chara)) : undefined)
@@ -168,13 +172,16 @@
                         <span class="min-w-0 truncate">{folderName ? `폴더: ${folderName}` : '폴더에 넣기'}</span>
                     </button>
                 {/if}
-                {#if work.tags.length}
-                    <div class="mt-3 flex flex-wrap gap-1.5">
-                        {#each work.tags as tag (tag)}
-                            <span class="rounded-full bg-darkbutton px-2.5 py-0.5 text-xs text-textcolor2">#{tag}</span>
-                        {/each}
-                    </div>
-                {/if}
+                <div class="mt-3 flex flex-wrap items-center gap-1.5" data-easy-work-tags>
+                    {#each [...new Set(work.tags)] as tag (tag)}
+                        <span class="rounded-full bg-darkbutton px-2.5 py-0.5 text-xs text-textcolor2">#{tag}</span>
+                    {/each}
+                    <!-- 방주: add or take away this work's tags. -->
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-edit-tags onclick={() => { editingTags = true }}>
+                        <TagsIcon size={12} class="shrink-0" />
+                        {work.tags.length ? '태그 고치기' : '태그 넣기'}
+                    </button>
+                </div>
 
                 {#if chara.creatorNotes?.trim()}
                     <section class="mt-6">
@@ -294,4 +301,9 @@
         </div>
     </footer>
 </div>
+{#if editingTags}
+    <EasySheet title="태그 고치기 · {work.name}" onClose={() => { editingTags = false }}>
+        <EasyTagManager only={chaId} />
+    </EasySheet>
+{/if}
 {/if}

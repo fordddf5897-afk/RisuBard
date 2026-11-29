@@ -3,6 +3,7 @@
 //   E2 보이는 카드만 그리기 · E4 폴더(만들기, 넣고 빼기, 이름 바꾸기, 지우기, 작품 화면에서 옮기기)
 //   · 폴더와 보관함(보관하면 폴더에서 빠지고, 불러오면 그 폴더로 돌아오는지를 실제 앱으로)
 //   · E1 기존 화면 버튼 · E3 모듈·플러그인 바로 열기 · 보관함 열기
+//   · 묶음 D: 폴더 화면의 세 목록(폴더 없는 작품 / 다른 폴더 작품 / 이 폴더 작품), 태그 한꺼번에 넣기·빼기·되돌리기, 작품 하나의 태그 고치기
 // 사용: node page-easy.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 240개)
 const fs = require('node:fs'); const path = require('node:path');
 const puppeteer = require('puppeteer-core');
@@ -13,6 +14,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // What the server has written to disk: the app saves a moment after each change.
 const savedOrder = () => { try { return JSON.parse(fs.readFileSync(path.join(root, 'settings/app.json'), 'utf8')).characterOrder || []; } catch { return []; } };
 const savedFolder = name => savedOrder().find(item => item && typeof item === 'object' && item.name === name);
+// The tags of bots as the server has them on disk, by name.
+function savedTags(names) {
+    const folder = path.join(root, 'characters'); const found = {};
+    for (const entry of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+        try { const bot = JSON.parse(fs.readFileSync(path.join(folder, entry, 'metadata.json'), 'utf8')); if (names.includes(bot.name)) found[bot.name] = bot.tags || []; } catch { /* being written */ }
+    }
+    return found;
+}
 async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) { const value = await check(); if (value) return value; if (Date.now() > end) return value; await sleep(250); } }
 
 (async () => {
@@ -41,6 +50,22 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const clickText = (selector, text) => page.evaluate((s, t) => { const hit = [...document.querySelectorAll(s)].find(node => node.textContent.replace(/\s+/g, ' ').trim().startsWith(t)); if (hit) hit.click(); return !!hit; }, selector, text);
     const answerInput = async text => { await page.waitForSelector('#alert-input', { timeout: 10000 }); await page.type('#alert-input', text); await page.keyboard.press('Enter'); await sleep(400); };
     const closeSheet = async () => { await page.evaluate(() => document.querySelector('[data-easy-sheet] header button')?.click()); await sleep(300); };
+    const answerYes = async () => { await sleep(400); await page.evaluate(() => { const buttons = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].filter(button => /^(yes|예|네)$/i.test(button.textContent.trim())); buttons.at(-1)?.click(); }); await sleep(500); };
+    // the folder editor: which list is open, the three counts, and the rows as "name[✓][ · note]"
+    const views = () => page.$$eval('[data-easy-folder-view]', list => list.map(button => `${button.getAttribute('aria-selected') === 'true' ? '*' : ''}${button.textContent.replace(/\s+/g, ' ').trim()}`).join(' | '));
+    const folderRows = () => page.$$eval('[data-easy-folder-work]', list => list.map(row => { const note = row.querySelector('[data-easy-folder-note]'); return `${row.querySelector('span.block').textContent.trim()}${row.getAttribute('aria-checked') === 'true' ? '✓' : ''}${note ? ' · ' + note.textContent.trim() : ''}`; }).join(','));
+    const showView = async name => { await page.$eval(`[data-easy-folder-view="${name}"]`, button => button.click()); await sleep(300); };
+    // Clears the box by script (a closing dialog can take the focus back for a moment), then types like a person and checks it arrived.
+    const typeInto = async (selector, text) => {
+        for (let attempt = 0; attempt < 3; attempt++) {
+            await page.$eval(selector, box => { box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); box.focus(); });
+            if (text) await page.keyboard.type(text);
+            await sleep(300);
+            if (await page.$eval(selector, box => box.value) === text) return;
+            await sleep(400);
+        }
+        throw new Error(`could not type "${text}" into ${selector}`);
+    };
 
     ok('the app opens on the easy-mode home', await open());
 
@@ -56,12 +81,30 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await page.click('[data-easy-folder-add]');
     await answerInput('판타지');
     await page.waitForSelector('[data-easy-folder-editor]', { timeout: 10000 });
+    await sleep(300);
+    ok('a new folder opens on the works without a folder, with the three lists and their counts', await views() === '*폴더 없는 작품 240 | 다른 폴더 작품 0 | 이 폴더 작품 0', await views());
     await page.type('[data-easy-folder-search]', 'Bot 000');
     await sleep(300);
+    const rowsBefore = await folderRows();
     for (const name of ['Bot 0003', 'Bot 0005', 'Bot 0007']) await clickText('[data-easy-folder-work]', name);
     await sleep(300);
-    const ticked = await page.$$eval('[data-easy-folder-work][aria-checked="true"]', list => list.map(row => row.textContent.trim()).join(','));
+    const ticked = await page.$$eval('[data-easy-folder-work][aria-checked="true"]', list => list.map(row => row.querySelector('span.block').textContent.trim()).join(','));
     ok('ticking works in the folder editor puts them in at once', ticked === 'Bot 0003,Bot 0005,Bot 0007', ticked);
+    const rowsAfter = await folderRows();
+    ok('a ticked row stays where it was (no jumping to the top) and says what happened', rowsBefore === 'Bot 0001,Bot 0002,Bot 0003,Bot 0004,Bot 0005,Bot 0006,Bot 0007,Bot 0008,Bot 0009'
+        && rowsAfter === 'Bot 0001,Bot 0002,Bot 0003✓ · 방금 넣음,Bot 0004,Bot 0005✓ · 방금 넣음,Bot 0006,Bot 0007✓ · 방금 넣음,Bot 0008,Bot 0009' && await views() === '*폴더 없는 작품 237 | 다른 폴더 작품 0 | 이 폴더 작품 3', `${rowsAfter} / ${await views()}`);
+    await clickText('[data-easy-folder-work]', 'Bot 0005');
+    await sleep(300);
+    const tappedAgain = await views();
+    await clickText('[data-easy-folder-work]', 'Bot 0005');
+    await sleep(300);
+    ok('a second tap takes it out again, a third puts it back', tappedAgain === '*폴더 없는 작품 238 | 다른 폴더 작품 0 | 이 폴더 작품 2' && await views() === '*폴더 없는 작품 237 | 다른 폴더 작품 0 | 이 폴더 작품 3', `${tappedAgain} → ${await views()}`);
+    await showView('inside');
+    ok('"이 폴더 작품" lists just the works of the folder', await folderRows() === 'Bot 0003✓,Bot 0005✓,Bot 0007✓', await folderRows());
+    await typeInto('[data-easy-folder-search]', '');
+    await showView('none');
+    const freshNone = await page.$$eval('[data-easy-folder-work]', list => list.slice(0, 6).map(row => row.querySelector('span.block').textContent.trim()).join(','));
+    ok('opening the list again shows only works that still have no folder', freshNone === 'Bot 0001,Bot 0002,Bot 0004,Bot 0006,Bot 0008,Bot 0009', freshNone);
     await closeSheet();
     const afterCreate = await chips();
     ok('the home shows the folder with its count, and the rest as "폴더 없음"', afterCreate === '새 폴더 | 모든 폴더 | 판타지 3 | 폴더 없음 237' && await cards() === 3 && await cardNames() === 'Bot 0003,Bot 0005,Bot 0007', `${afterCreate} / cards ${await cards()}`);
@@ -88,14 +131,42 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await page.keyboard.press('Backspace');
     await page.type('[data-easy-folder-name]', '모험');
     await page.click('[data-easy-folder-rename]');
-    await page.click('input[type=checkbox]');   // 이 폴더에 있는 작품만 보기
-    await sleep(300);
+    const openedOn = await views();
+    await showView('inside');
     const onlyInside = await page.$$eval('[data-easy-folder-work]', list => list.length);
     await clickText('[data-easy-folder-work]', 'Bot 0005');
     await sleep(300);
+    const afterUntick = await folderRows();
     await closeSheet();
     const afterEdit = await chips();
     ok('renaming and unticking a work are applied', onlyInside === 3 && afterEdit === '새 폴더 | 모든 폴더 | 모험 2 | 폴더 없음 238', `${afterEdit} / shown as inside: ${onlyInside}`);
+    ok('a folder that has works still opens on the works to add, and an unticked row stays in place', openedOn === '*폴더 없는 작품 237 | 다른 폴더 작품 0 | 이 폴더 작품 3' && afterUntick === 'Bot 0003✓,Bot 0005 · 방금 뺌,Bot 0007✓', `${openedOn} / ${afterUntick}`);
+
+    // a second folder: works of the first one are in "다른 폴더 작품"; a tap moves one over, another tap puts it back
+    await page.click('[data-easy-folder-add]');
+    await answerInput('일상');
+    await page.waitForSelector('[data-easy-folder-editor]', { timeout: 10000 });
+    await sleep(300);
+    const secondOpened = await views();
+    await showView('other');
+    const otherRows = await folderRows();
+    await clickText('[data-easy-folder-work]', 'Bot 0003');
+    await sleep(300);
+    const movedOver = `${await folderRows()} / ${await views()}`;
+    await clickText('[data-easy-folder-work]', 'Bot 0003');
+    await sleep(300);
+    const movedBack = `${await folderRows()} / ${await views()}`;
+    ok('"다른 폴더 작품" says which folder each work is in, moves it over on a tap and back on the next', secondOpened === '*폴더 없는 작품 238 | 다른 폴더 작품 2 | 이 폴더 작품 0'
+        && otherRows === "Bot 0003 · 지금은 '모험' 폴더,Bot 0007 · 지금은 '모험' 폴더"
+        && movedOver === "Bot 0003✓ · '모험' 폴더에서 옮겨 옴,Bot 0007 · 지금은 '모험' 폴더 / 폴더 없는 작품 238 | *다른 폴더 작품 1 | 이 폴더 작품 1"
+        && movedBack === "Bot 0003 · 지금은 '모험' 폴더,Bot 0007 · 지금은 '모험' 폴더 / 폴더 없는 작품 238 | *다른 폴더 작품 2 | 이 폴더 작품 0", `${secondOpened} // ${otherRows} // ${movedOver} // ${movedBack}`);
+    await page.$eval('[data-easy-folder-sort-by="new"]', button => button.click());
+    await sleep(200);
+    ok('the list can be put in newest-first order', await page.$eval('[data-easy-folder-sort-by="new"]', button => button.getAttribute('aria-checked')) === 'true' && (await folderRows()).split(',').length === 2);
+    await page.click('[data-easy-folder-delete]');
+    await answerYes();
+    const afterSecond = await until(async () => (await chips()) === '새 폴더 | 모든 폴더 | 모험 2 | 폴더 없음 238' && chips(), 8000);
+    ok('deleting the second folder leaves the first as it was', afterSecond === '새 폴더 | 모든 폴더 | 모험 2 | 폴더 없음 238', String(afterSecond || await chips()));
 
     // the work page moves a work into a folder
     await page.click('[data-easy-folder="*"]');
@@ -195,6 +266,105 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     // back to a plain narrow window (changing touch emulation reloads the page)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
     ok('the app opens again in a narrow window', await open());
+
+    // 묶음 D: tags for many works at once. First a known start, set by name: Bot 001x "태그 1x" and "공통", Bot 003x "공통", Bot 004x none.
+    const ten = Array.from({ length: 10 }, (_, i) => `Bot 001${i}`);
+    const api4 = await client(base).login();
+    const read4 = await api4.readDb();
+    const startTags = new Map(read4.db.characters.filter(item => item && item.type !== 'group' && !item.trashTime).map(item => [item.name, item.tags || []]));
+    ten.forEach((name, i) => startTags.set(name, [`태그 1${i}`, '공통']));
+    for (let i = 0; i < 10; i++) { startTags.set(`Bot 003${i}`, ['공통']); startTags.set(`Bot 004${i}`, []); }
+    const tagOps = read4.db.characters.map((item, at) => ({ item, at })).filter(({ item }) => item && /^Bot 00[134]\d$/.test(item.name)).map(({ item, at }) => ({ op: 'replace', path: `/characters/${at}/tags`, value: startTags.get(item.name) }));
+    const patched4 = await api4.patchDb(tagOps, serverHash(read4.db));
+    const untaggedAtStart = [...startTags.values()].filter(tags => tags.length === 0).length;
+    ok('the app opens with the tags set for the test', patched4.status === 200 && tagOps.length === 30 && await open(), `status ${patched4.status}, ops ${tagOps.length}`);
+    await page.waitForSelector('[data-easy-tags]', { timeout: 10000 });
+    const tagBar = () => page.$eval('[data-easy-tag-message]', item => item.textContent.trim()).catch(() => '');
+    const chosenCount = () => page.$eval('[data-easy-tag-count]', item => item.textContent.trim());
+    const everyOnDisk = check => until(() => { const tags = savedTags(ten); return Object.keys(tags).length === 10 && ten.every(name => check(tags[name])) && tags; }, 20000);
+    const firstChip = await page.$eval('[data-easy-tags] button', button => button.textContent.trim());
+    await page.$eval('[data-easy-tag-manage]', button => button.click());
+    await page.waitForSelector('[data-easy-tag-manager="*"]', { timeout: 10000 });
+    ok('"태그 관리" is the first chip of the tag row and opens the tag screen', firstChip === '태그 관리' && await chosenCount() === '0개 고름', `${firstChip} / ${await chosenCount()}`);
+    await typeInto('[data-easy-tag-input]', '판타지, #모험물,, 판타지');
+    const typedTags = await page.$eval('[data-easy-tag-typed]', item => item.textContent.trim());
+    await typeInto('[data-easy-tag-search]', 'Bot 001');
+    const chooseLabel = await page.$eval('[data-easy-tag-choose-shown]', button => button.textContent.trim());
+    await page.$eval('[data-easy-tag-choose-shown]', button => button.click());
+    await sleep(300);
+    ok('tags are typed with commas, and every shown work is chosen with one button', typedTags === '#판타지 #모험물' && chooseLabel === '보이는 10개 모두 고르기' && await chosenCount() === '10개 고름', `${typedTags} / ${chooseLabel} / ${await chosenCount()}`);
+    await page.$eval('[data-easy-tag-add]', button => button.click());
+    await answerYes();
+    const addedMessage = await tagBar();
+    const addedDisk = await everyOnDisk(tags => tags.includes('판타지') && tags.includes('모험물') && tags.includes('공통'));
+    ok('one press puts the tags on all ten works, keeping the tags they had', addedMessage === '작품 10개에 #판타지 #모험물 넣음' && !!addedDisk, `${addedMessage} / ${JSON.stringify(addedDisk && addedDisk['Bot 0013'])}`);
+    const rowTags = await page.$eval('[data-easy-tag-work-tags]', item => item.textContent.trim());
+    ok('the list shows each work\'s tags as they are now', rowTags === '#태그 10 #공통 #판타지 #모험물', rowTags);
+    await page.$eval('[data-easy-tag-undo]', button => button.click());
+    await sleep(300);
+    const undoneMessage = await tagBar();
+    const undoneDisk = await everyOnDisk(tags => !tags.includes('판타지') && !tags.includes('모험물') && tags.includes('공통') && tags.length === 2);
+    ok('"방금 것 되돌리기" puts every work back exactly', undoneMessage === '작품 10개를 방금 바꾸기 전으로 되돌렸습니다.' && !!undoneDisk && !(await page.$('[data-easy-tag-undo]')), `${undoneMessage} / ${JSON.stringify(undoneDisk && undoneDisk['Bot 0013'])}`);
+    // again, then take one of the two away
+    await typeInto('[data-easy-tag-input]', '판타지, 모험물');
+    await page.$eval('[data-easy-tag-add]', button => button.click());
+    await answerYes();
+    await typeInto('[data-easy-tag-input]', '판타지');
+    await page.$eval('[data-easy-tag-remove]', button => button.click());
+    await answerYes();
+    const removedMessage = await tagBar();
+    const removedDisk = await everyOnDisk(tags => !tags.includes('판타지') && tags.includes('모험물'));
+    ok('a tag is taken from all chosen works at once', removedMessage === '작품 10개에서 #판타지 뺌' && !!removedDisk, `${removedMessage} / ${JSON.stringify(removedDisk && removedDisk['Bot 0013'])}`);
+    // a tag every chosen work already has; and one that only some have
+    await typeInto('[data-easy-tag-input]', '공통');
+    await page.$eval('[data-easy-tag-add]', button => button.click());
+    await sleep(400);
+    const nothingToDo = await tagBar();
+    await typeInto('[data-easy-tag-search]', '');
+    await page.$eval('[data-easy-tag-clear]', button => button.click());
+    await typeInto('[data-easy-tag-search]', 'Bot 003');
+    await page.$eval('[data-easy-tag-choose-shown]', button => button.click());
+    await typeInto('[data-easy-tag-search]', 'Bot 004');
+    await page.$eval('[data-easy-tag-choose-shown]', button => button.click());
+    await sleep(300);
+    const addLabel = await page.$eval('[data-easy-tag-add]', button => button.textContent.replace(/\s+/g, ' ').trim());
+    await page.$eval('[data-easy-tag-add]', button => button.click());
+    await answerYes();
+    ok('works that already have the tag are skipped and counted', nothingToDo === '고른 작품에 이미 다 들어 있는 태그입니다.' && addLabel === '고른 20개에 넣기(이미 있는 10개 빼고)' && await tagBar() === '작품 10개에 #공통 넣음, 10개는 이미 있어서 건너뜀', `${nothingToDo} / ${addLabel} / ${await tagBar()}`);
+    await typeInto('[data-easy-tag-search]', '');
+    await page.$eval('[data-easy-tag-clear]', button => button.click());
+    await page.$eval('[data-easy-tag-untagged]', box => box.click());
+    await sleep(300);
+    const untaggedLabel = await page.$eval('[data-easy-tag-choose-shown]', button => button.textContent.trim());
+    // the ten of Bot 004x got "공통" just now, so ten fewer are without a tag
+    ok('"태그 없는 작품만" narrows the list to works without any tag', untaggedLabel === `보이는 ${untaggedAtStart - 10}개 모두 고르기` && untaggedAtStart > 20, `${untaggedLabel} (untagged at the start: ${untaggedAtStart})`);
+    await closeSheet();
+    ok('the new tag is a chip on the home', !!(await until(() => page.$('[data-easy-tag="모험물"]'), 5000)));
+
+    // one work's tags, from its own page
+    await page.type('input[type=search]', 'Bot 0011');
+    await sleep(300);
+    await page.click('[data-easy-work-card]');
+    await page.waitForSelector('[data-easy-edit-tags]', { timeout: 10000 });
+    const editLabel = await page.$eval('[data-easy-edit-tags]', button => button.textContent.trim());
+    await page.$eval('[data-easy-edit-tags]', button => button.click());
+    await page.waitForSelector('[data-easy-tag-manager]', { timeout: 10000 });
+    const currentTags = () => page.$eval('[data-easy-tag-current]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const currentBefore = await currentTags();
+    await page.$eval('[data-easy-tag-drop="모험물"]', button => button.click());
+    await sleep(300);
+    await typeInto('[data-easy-tag-input]', '단독, 공통');
+    await page.keyboard.press('Enter');
+    await sleep(400);
+    const currentAfter = await currentTags();
+    const oneOnDisk = await until(() => { const tags = savedTags(['Bot 0011'])['Bot 0011']; return tags && tags.includes('단독') && !tags.includes('모험물') && tags; }, 20000);
+    const untouched = savedTags(['Bot 0012'])['Bot 0012'];
+    ok('the work page edits just that work\'s tags', editLabel === '태그 고치기' && currentBefore === '#태그 11 #공통 #모험물' && currentAfter === '#태그 11 #공통 #단독'
+        && JSON.stringify(oneOnDisk) === JSON.stringify(['태그 11', '공통', '단독']) && JSON.stringify(untouched) === JSON.stringify(['태그 12', '공통', '모험물']), `${editLabel} / ${currentBefore} → ${currentAfter} / ${JSON.stringify(oneOnDisk)} / other: ${JSON.stringify(untouched)}`);
+    await closeSheet();
+    const pageTags = await page.$eval('[data-easy-work-tags]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    ok('and the work page shows them', pageTags === '#태그 11#공통#단독 태그 고치기', pageTags);
+    ok('the app opens on the home again', await open());
 
     // E3 and the archive link in easy-mode settings
     await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());
