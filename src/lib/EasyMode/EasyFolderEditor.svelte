@@ -4,8 +4,9 @@
     import { CheckIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertConfirm, alertNormal } from 'src/ts/alert'
-    import { listWorks, matchesQuery, sortWorks } from 'src/ts/easyMode/works'
+    import { listWorks, matchesQuery, sortWorks, type EasyWorkSort } from 'src/ts/easyMode/works'
     import { NO_FOLDER, deleteFolder, folderNameProblem, folderOfWorks, listFolders, moveWorkToFolder, renameFolder } from 'src/ts/easyMode/folders'
+    import { PICKER_VIEWS, defaultView, pickerCounts, pickerRows, takeSnapshot, tapTarget, type PickerSnapshot, type PickerView } from 'src/ts/easyMode/folderPicker'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
 
     interface Props {
@@ -22,29 +23,60 @@
     const folderNames = $derived(new Map(folders.map((item) => [item.id, item.name])))
 
     let query = $state('')
-    let onlyInside = $state(false)
     let limit = $state(LIST_PAGE)
     let name = $state('')
     let nameLoadedFor = ''
 
+    // 방주: the list comes in three parts (no folder / another folder / this folder), one shown at a time.
+    // Where each work sat when the part was opened is kept, so a tapped row stays under the finger
+    // instead of jumping to another place; switching parts takes a fresh look.
+    let view = $state<PickerView>('none')
+    let sort = $state<EasyWorkSort>('name')
+    let snapshot = $state<PickerSnapshot>(new Map())
+    const counts = $derived(pickerCounts(works, where, folderId))
+
+    function showView(next: PickerView) {
+        view = next
+        snapshot = takeSnapshot(works, where)
+        limit = LIST_PAGE
+    }
+
     $effect(() => {
-        // Fill the name box once per folder; typing must not be overwritten by the list refreshing.
+        // Once per folder: fill the name box (typing must not be overwritten by the list refreshing)
+        // and open on the works without a folder when there are any.
         if (folder && nameLoadedFor !== folder.id) {
             nameLoadedFor = folder.id
             name = folder.name
+            showView(defaultView(pickerCounts(works, where, folderId)))
         }
     })
 
-    // Works of this folder first, then the rest by name.
-    const rows = $derived.by(() => {
-        const matching = sortWorks(works.filter((work) => matchesQuery(work, query)), 'name')
-        const inside = matching.filter((work) => where.get(work.chaId) === folderId)
-        return onlyInside ? inside : [...inside, ...matching.filter((work) => where.get(work.chaId) !== folderId)]
-    })
+    const rows = $derived(sortWorks(pickerRows(works, snapshot, where, folderId, view).filter((work) => matchesQuery(work, query)), sort))
     const drawn = $derived(rows.slice(0, limit))
 
     function resetList() {
         limit = LIST_PAGE
+    }
+
+    const SORTS: { value: EasyWorkSort; label: string }[] = [{ value: 'name', label: '이름순' }, { value: 'new', label: '새로 추가한 순' }]
+    const viewHelp: Record<PickerView, string> = {
+        none: '누르면 이 폴더에 넣습니다. 다시 누르면 뺍니다.',
+        other: '누르면 지금 있는 폴더에서 이 폴더로 옮깁니다. 다시 누르면 원래 폴더로 돌려놓습니다.',
+        inside: '누르면 이 폴더에서 뺍니다. 다시 누르면 다시 넣습니다.',
+    }
+    const emptyText: Record<PickerView, string> = {
+        none: '폴더에 안 든 작품이 없어요.',
+        other: '다른 폴더에 든 작품이 없어요.',
+        inside: '이 폴더에 든 작품이 아직 없어요.',
+    }
+
+    /** What the second line of a row says: where the work is, or what the last tap did. */
+    function rowNote(chaId: string, inside: boolean): string {
+        const home = snapshot.get(chaId) ?? ''
+        if (view === 'none') return inside ? '방금 넣음' : ''
+        if (view === 'inside') return inside ? '' : '방금 뺌'
+        const from = folderNames.get(home) ?? '다른'
+        return inside ? `'${from}' 폴더에서 옮겨 옴` : `지금은 '${folderNames.get(where.get(chaId) ?? '') ?? from}' 폴더`
     }
 
     const nameProblem = $derived(folder && name.trim() !== folder.name ? folderNameProblem(DBState.db, name, folderId) : null)
@@ -55,8 +87,10 @@
         renameFolder(DBState.db, folderId, name)
     }
 
-    function toggle(chaId: string, inside: boolean) {
-        moveWorkToFolder(DBState.db, chaId, inside ? NO_FOLDER : folderId)
+    function toggle(chaId: string) {
+        const target = tapTarget(chaId, snapshot, where, folderId)
+        // The folder it came from may have been deleted meanwhile: then it goes outside folders.
+        if (!moveWorkToFolder(DBState.db, chaId, target) && target !== folderId) moveWorkToFolder(DBState.db, chaId, NO_FOLDER)
     }
 
     async function remove() {
@@ -96,9 +130,16 @@
 
         <section aria-labelledby="easy-folder-works-title">
             <h3 id="easy-folder-works-title" class="text-base font-bold">
-                이 폴더의 작품 <span class="text-sm font-normal text-textcolor2">{folder.count}</span>
+                작품 넣고 빼기 <span class="text-sm font-normal text-textcolor2">이 폴더에 {folder.count}개</span>
             </h3>
-            <p class="mt-1 text-sm text-textcolor2">작품을 누르면 폴더에 넣거나 뺍니다. 누르는 즉시 적용돼요. 다른 폴더에 있던 작품은 이 폴더로 옮겨집니다.</p>
+            <div class="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="작품 목록 나누어 보기" data-easy-folder-views>
+                {#each PICKER_VIEWS as item (item.value)}
+                    <button type="button" role="tab" aria-selected={view === item.value} class="easy-folder-view" class:is-active={view === item.value} data-easy-folder-view={item.value} onclick={() => showView(item.value)}>
+                        {item.label} <span class="tabular-nums opacity-70">{counts[item.value]}</span>
+                    </button>
+                {/each}
+            </div>
+            <p class="mt-2 text-sm text-textcolor2" data-easy-folder-help>{viewHelp[view]} 누르는 즉시 적용돼요.</p>
             <label class="mt-3 flex h-11 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-4 focus-within:border-borderc">
                 <SearchIcon size={18} class="shrink-0 text-textcolor2" />
                 <input
@@ -116,28 +157,31 @@
                     </button>
                 {/if}
             </label>
-            <label class="mt-2 flex items-center gap-2 text-sm text-textcolor2">
-                <input type="checkbox" bind:checked={onlyInside} onchange={resetList} />
-                이 폴더에 있는 작품만 보기
-            </label>
+            <div class="mt-2 flex items-center gap-1 text-xs" role="radiogroup" aria-label="정렬" data-easy-folder-sort>
+                {#each SORTS as item (item.value)}
+                    <button type="button" role="radio" aria-checked={sort === item.value} class="rounded-full px-2.5 py-1" class:bg-selected={sort === item.value} class:text-textcolor={sort === item.value} class:text-textcolor2={sort !== item.value} data-easy-folder-sort-by={item.value} onclick={() => { sort = item.value; resetList() }}>
+                        {item.label}
+                    </button>
+                {/each}
+            </div>
 
             <div class="mt-3 flex flex-col overflow-hidden rounded-xl border border-darkborderc bg-darkbg">
                 {#each drawn as work (work.chaId)}
                     {@const inside = where.get(work.chaId) === folderId}
-                    {@const other = !inside && where.has(work.chaId) ? folderNames.get(where.get(work.chaId) ?? '') : ''}
-                    <button type="button" role="checkbox" aria-checked={inside} class="easy-folder-row" data-easy-folder-work={work.chaId} onclick={() => toggle(work.chaId, inside)}>
+                    {@const note = rowNote(work.chaId, inside)}
+                    <button type="button" role="checkbox" aria-checked={inside} class="easy-folder-row" data-easy-folder-work={work.chaId} onclick={() => toggle(work.chaId)}>
                         <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border" class:border-primary={inside} class:bg-primary={inside} class:text-accenttext={inside} class:border-darkborderc={!inside}>
                             {#if inside}<CheckIcon size={13} />{/if}
                         </span>
                         <span class="min-w-0 flex-1">
                             <span class="block truncate text-sm">{work.name}</span>
-                            {#if other}
-                                <span class="block truncate text-xs text-textcolor2">지금은 '{other}' 폴더</span>
+                            {#if note}
+                                <span class="block truncate text-xs text-textcolor2" data-easy-folder-note>{note}</span>
                             {/if}
                         </span>
                     </button>
                 {:else}
-                    <p class="p-6 text-center text-sm text-textcolor2">{works.length ? '조건에 맞는 작품이 없어요.' : '아직 작품이 없어요.'}</p>
+                    <p class="p-6 text-center text-sm text-textcolor2" data-easy-folder-empty>{!works.length ? '아직 작품이 없어요.' : query ? '검색에 맞는 작품이 없어요.' : emptyText[view]}</p>
                 {/each}
                 {#if drawn.length < rows.length}
                     {#key limit}
@@ -178,5 +222,23 @@
     }
     .easy-folder-row:hover {
         background: var(--color-selected);
+    }
+    .easy-folder-view {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        min-height: 2.25rem;
+        padding: 0 0.9rem;
+        border: 1px solid var(--color-darkborderc);
+        border-radius: 999px;
+        background: var(--color-darkbg);
+        color: var(--color-textcolor2);
+        font-size: 0.875rem;
+    }
+    .easy-folder-view.is-active {
+        border-color: var(--color-borderc);
+        background: var(--color-selected);
+        color: var(--color-textcolor);
+        font-weight: 600;
     }
 </style>
