@@ -7,7 +7,7 @@
     import { alertConfirm, alertNormal, notifyError } from 'src/ts/alert'
     import {
         convertSiteWork, emptyLore, emptySiteWork, newId, readSiteWork, splitKeys,
-        WORLD_HEADING, characterHeading, type SiteAsset, type SiteLore, type SiteWork,
+        DISPLAY_RULE_MARK, IMAGE_LIST_NAME, WORLD_HEADING, characterHeading, type SiteAsset, type SiteLore, type SiteWork,
     } from 'src/ts/easyMode/siteWork'
     import { applySiteWork, createSiteWork, saveSiteImage, SITE_IMAGE_TYPES } from 'src/ts/easyMode/siteWorkApply'
     import EasyImage from './EasyImage.svelte'
@@ -220,7 +220,8 @@
                 {/each}
                 <button type="button" class="site-button self-start" data-site-add-character onclick={() => { work.characters.push({ id: newId(), name: '', detail: '', image: '', imageExt: '' }) }}><PlusIcon size={16} /> 캐릭터 추가</button>
             {:else if tab === 'assets'}
-                <p class="site-help">그림을 여러 장 끌어다 놓으면 올라가고, 올린 순서대로 번호가 붙습니다. 본문에서는 코드로 부릅니다(에덴챗의 이미지 코드, 루나톡의 그림 번호). 코드는 바꿀 수 있습니다.</p>
+                <p class="site-help">그림을 여러 장 끌어다 놓으면 올라가고, 올린 순서대로 번호가 붙습니다. 본문에서는 코드로 부릅니다. <code>{'{{img::코드}}'}</code>, 루나톡의 <code>{'{img:번호}'}</code>, 에덴챗의 <code>{'<<이미지>> 코드'}</code> 어느 것으로 적어도 그 자리에 그림이 나옵니다. 코드는 바꿀 수 있습니다.</p>
+                <p class="site-help">설명을 적은 그림은 "그림 목록"으로 모델에 알려 줍니다. 그래야 모델이 답에 그림을 넣을 수 있습니다. 설명이 빈 그림은 목록에서 빠집니다. 목록은 변환 결과 탭에서 볼 수 있습니다.</p>
                 <div
                     class="site-drop"
                     class:is-over={dragging}
@@ -318,7 +319,7 @@
                 <p class="site-help">루나톡의 "매 응답에 적용할 규칙"입니다. 상태창, 수치, 턴 종료 로직처럼 답할 때마다 지켜야 하는 것을 적습니다. 에덴챗에는 이 칸이 없으니, 에덴챗 프롬에서 그런 부분을 떼어 여기에 적으면 됩니다.</p>
                 <label class="site-field"><span>매 응답 규칙</span><textarea class="site-input min-h-[20rem]" data-site-field="rule" bind:value={work.rule} placeholder="매 응답시 AI가 지켜야 할 규칙이나 기믹(상태창 등)"></textarea></label>
             {:else}
-                <p class="site-help">저장하면 봇에 이렇게 들어갑니다. 모델에 들어가는 글은 적은 그대로이고, 방주가 붙이는 것은 설명 칸의 구분용 제목 <code>{WORLD_HEADING}</code>, <code>{characterHeading('이름')}</code> 두 가지와 로어북 맨 위의 <code>@@</code> 표시 줄뿐입니다.</p>
+                <p class="site-help">저장하면 봇에 이렇게 들어갑니다. 방주가 붙이는 글은 세 가지뿐입니다: 설명 칸의 구분용 제목 <code>{WORLD_HEADING}</code>, <code>{characterHeading('이름')}</code>, 로어북 맨 위의 <code>@@</code> 표시 줄, 그리고 설명이 적힌 그림이 있을 때의 "{IMAGE_LIST_NAME}" 항목. 에덴챗의 무작위 문법은 RisuAI 문법으로 바뀌고(바뀌면 아래에 알립니다), 그 밖의 글은 적은 그대로입니다.</p>
                 {#if converted.notes.length}
                     <section class="site-card" data-site-notes>
                         <span class="text-sm font-semibold">옮기지 못했거나 확인할 것 {converted.notes.length}개</span>
@@ -341,6 +342,14 @@
                         <pre class="site-pre" data-site-result="lore">{entry.content}</pre>
                     {/each}
                 </section>
+                {#if converted.scripts.length}
+                    <section class="site-card">
+                        <span class="text-sm font-semibold">화면 표시 규칙 {converted.scripts.length}개 (모델에 들어가지 않음 · 화면에 그릴 때만 바꿔 보여 줌)</span>
+                        <ul class="list-disc pl-5 text-sm" data-site-result="scripts">
+                            {#each converted.scripts as script (script.comment)}<li>{script.comment.slice(DISPLAY_RULE_MARK.length)}</li>{/each}
+                        </ul>
+                    </section>
+                {/if}
                 <section class="site-card"><span class="text-sm font-semibold">그림 {converted.assets.length}장</span><pre class="site-pre" data-site-result="assets">{converted.assets.map(([name]) => name).join(', ') || '(없음)'}</pre></section>
             {/if}
         </div>

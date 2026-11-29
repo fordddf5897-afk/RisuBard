@@ -13,6 +13,20 @@ export const SITE_WORK_VERSION = 1
 export const WORLD_HEADING = '[세계관]'
 export const characterHeading = (name: string) => `[등장인물: ${name}]`
 
+/**
+ * 그림 목록(D-2). 사이트는 올린 그림의 코드와 설명을 뒤에서 모델에 알려 주지만 RisuAI에는 그 장치가 없다.
+ * 그래서 설명이 적힌 그림이 있을 때만, 아래 두 줄과 `코드: 설명` 줄들을 항상 켜지는 로어북 항목 하나로 넣는다.
+ * 모델에 들어가는 글이고, 문구는 승인받은 그대로다. 한 글자도 승인 없이 바꾸지 않는다.
+ */
+export const IMAGE_LIST_NAME = '그림 목록'
+export const IMAGE_LIST_HEADING = '[그림]'
+export const IMAGE_LIST_RULE = '답에 그림을 넣을 때는 {{img::코드}} 라고 쓴다. 아래 목록에 있는 코드만 쓴다.'
+/** 그림이 이보다 많으면 목록이 길어진다고 알린다. */
+export const IMAGE_LIST_WARN = 100
+
+/** 방주가 만든 화면 표시 규칙의 이름 앞머리. 다시 저장할 때 이 앞머리가 붙은 규칙만 갈아 끼운다. */
+export const DISPLAY_RULE_MARK = '방주 · '
+
 export interface SiteCharacter {
     id: string
     name: string
@@ -97,6 +111,16 @@ export interface ConvertedLore {
     extentions: { bangju: true }
 }
 
+/** A display-only regex script as RisuAI stores it. It changes what the screen shows, never the stored text or the request. */
+export interface ConvertedScript {
+    comment: string
+    in: string
+    out: string
+    type: 'editdisplay'
+    flag: string
+    ableFlag: true
+}
+
 export interface ConvertedWork {
     name: string
     desc: string
@@ -114,6 +138,8 @@ export interface ConvertedWork {
     /** [name, path, ext], as in character.additionalAssets. */
     assets: [string, string, string][]
     lore: ConvertedLore[]
+    /** 화면 표시 규칙: 사이트 문법으로 적힌 그림·이름표를 화면에서만 바꿔 보여 준다. */
+    scripts: ConvertedScript[]
     subtitle: string
     startTitles: string[]
     startDescriptions: string[]
@@ -222,6 +248,71 @@ export function mergeSiteLore<T extends { extentions?: Record<string, unknown> }
     return [...(existing ?? []).filter((entry) => entry.extentions?.[BANGJU_KEY] !== true), ...converted]
 }
 
+/** The bot's regex scripts after saving the form: the display rules the form made are replaced, every other script stays. */
+export function mergeSiteScripts<T extends { comment?: string }>(existing: readonly T[] | undefined, converted: readonly ConvertedScript[]): (T | ConvertedScript)[] {
+    return [...(existing ?? []).filter((script) => !(script.comment ?? '').startsWith(DISPLAY_RULE_MARK)), ...converted]
+}
+
+/**
+ * 에덴챗의 무작위 문법을 RisuAI 문법으로 바꾼다. 붙여 넣은 글 자체가 바뀌므로 몇 곳을 바꿨는지 센다.
+ *   {{random:1-100}} → {{randint::1::100}}     (두 수 사이의 정수 하나)
+ *   {{pick:A|B|C}}   → {{random::A::B::C}}     (여럿 중 하나)
+ * RisuAI 문법({{random::…}}, {{pick::…}})으로 이미 적힌 것은 건드리지 않는다.
+ */
+export function convertSiteSyntax(input: string): { text: string; changed: number } {
+    let changed = 0
+    const text = input
+        .replace(/\{\{random:\s*(-?\d+)\s*-\s*(-?\d+)\s*\}\}/g, (_full, low: string, high: string) => {
+            changed += 1
+            return `{{randint::${low}::${high}}}`
+        })
+        .replace(/\{\{pick:(?!:)([^{}]*)\}\}/g, (_full, body: string) => {
+            changed += 1
+            const options = body.split('|').map((option) => option.trim()).filter(Boolean)
+            return options.length > 1 ? `{{random::${options.join('::')}}}` : (options[0] ?? '')
+        })
+    return { text, changed }
+}
+
+/** The always-on lorebook text that tells the model which pictures exist. '' when no picture has a description. */
+export function imageListText(work: SiteWork): string {
+    const lines: string[] = []
+    const seen = new Set<string>()
+    work.assets.forEach((asset, at) => {
+        const code = asset.code.trim() || String(at + 1)
+        const description = asset.description.trim().replace(/\s+/g, ' ')
+        if (!asset.path || !description || seen.has(code)) return
+        seen.add(code)
+        lines.push(`${code}: ${description}`)
+    })
+    return lines.length ? [IMAGE_LIST_HEADING, IMAGE_LIST_RULE, ...lines].join('\n') : ''
+}
+
+/** 사이트 표시(<<나레이션>>, 줄 맨 앞의 <<이름>>)가 글 어딘가에 쓰였는가. */
+const SITE_MARKER = /<<나레이션>>|^[ \t]*<<[^<>\n]{1,40}>>/m
+
+/**
+ * 화면 표시 규칙. 저장된 글과 모델에 가는 글은 그대로 두고, 화면에 그릴 때만 바꾼다.
+ * 그림 규칙은 올린 그림이 있을 때, 이름표 규칙은 글에 사이트 표시가 쓰였을 때만 만든다.
+ */
+export function siteDisplayScripts(work: SiteWork, texts: readonly string[]): ConvertedScript[] {
+    const script = (name: string, input: string, out: string, flag: string): ConvertedScript => ({ comment: `${DISPLAY_RULE_MARK}${name}`, in: input, out, type: 'editdisplay', flag, ableFlag: true })
+    const scripts: ConvertedScript[] = []
+    if (work.assets.some((asset) => asset.path)) {
+        // 루나톡: {img:번호}. `{{img::코드}}` 안쪽은 건드리지 않는다.
+        scripts.push(script('그림 {img:번호}', '(?<!\\{)\\{img:(?!:)\\s*([^{}:\\s]+)\\s*\\}(?!\\})', '{{img::$1}}', 'g'))
+        // 에덴챗: <<이미지>> 코드
+        scripts.push(script('그림 <<이미지>> 코드', '<<이미지>>[ \\t]*([^\\s<>{}]+)', '{{img::$1}}', 'g'))
+    }
+    if (texts.some((value) => SITE_MARKER.test(value))) {
+        // 지문 표시는 떼기만 한다. 지문은 RisuAI에서 그냥 글이다.
+        scripts.push(script('지문 표시 <<나레이션>>', '<<나레이션>>[ \\t]*', '', 'g'))
+        // 줄 맨 앞의 <<이름>>은 굵은 이름으로.
+        scripts.push(script('이름표 <<이름>>', '^([ \\t]*)<<(?!이미지>>)([^<>\\n]{1,40})>>[ \\t]*', '$1**$2** ', 'gm'))
+    }
+    return scripts
+}
+
 /**
  * RisuAI keeps the entries with a higher number when the lorebook budget runs out.
  * 루나톡 counts the other way (낮을수록 우선), so its order is turned around.
@@ -233,10 +324,18 @@ export const loreOrder = (order: number | null): number => (order === null ? DEF
 export function convertSiteWork(work: SiteWork): ConvertedWork {
     const notes: string[] = []
     const sections: string[] = []
-    if (work.world.trim()) sections.push(`${WORLD_HEADING}\n${work.world.trim()}`)
+    // 무작위 문법은 모델에 가는 칸마다 바꾸고, 바꾼 곳을 센다. 적어 둔 원문(봇 안의 사이트 칸)은 그대로다.
+    let syntaxChanged = 0
+    const moved = (value: string): string => {
+        const result = convertSiteSyntax(value)
+        syntaxChanged += result.changed
+        return result.text
+    }
+    const world = moved(work.world.trim())
+    if (world) sections.push(`${WORLD_HEADING}\n${world}`)
     for (const character of work.characters) {
         const name = character.name.trim()
-        const detail = character.detail.trim()
+        const detail = moved(character.detail.trim())
         if (!name && !detail) continue
         sections.push(`${characterHeading(name || '이름 없음')}${detail ? `\n${detail}` : ''}`)
     }
@@ -259,7 +358,7 @@ export function convertSiteWork(work: SiteWork): ConvertedWork {
             secondkey: '',
             insertorder: loreOrder(entry.order),
             comment: name,
-            content: [...decorators, entry.content.trim()].join('\n'),
+            content: [...decorators, moved(entry.content.trim())].join('\n'),
             mode: 'normal',
             alwaysActive: entry.always,
             selective: false,
@@ -272,10 +371,24 @@ export function convertSiteWork(work: SiteWork): ConvertedWork {
         lore.push({
             key: '', secondkey: '', insertorder: DEFAULT_LORE_ORDER,
             comment: `보조 프롬프트 · ${start.title.trim() || `시작 상황 ${at + 1}`}`,
-            content: `@@is_greeting ${at}\n${start.extra.trim()}`,
+            content: `@@is_greeting ${at}\n${moved(start.extra.trim())}`,
             mode: 'normal', alwaysActive: true, selective: false, extentions: { bangju: true },
         })
     })
+    // 그림 목록: 설명이 적힌 그림이 있을 때만. 어떤 그림이 있는지 모델이 알 방법이 이것뿐이다.
+    const pictures = work.assets.filter((asset) => asset.path)
+    const imageList = imageListText(work)
+    if (imageList) {
+        lore.push({
+            key: '', secondkey: '', insertorder: DEFAULT_LORE_ORDER, comment: IMAGE_LIST_NAME, content: imageList,
+            mode: 'normal', alwaysActive: true, selective: false, extentions: { bangju: true },
+        })
+    } else if (pictures.length) {
+        notes.push('그림에 설명이 하나도 없어서 그림 목록을 만들지 않았습니다. 모델은 어떤 그림이 있는지 모릅니다. 미디어 에셋 탭에서 설명을 적으면 목록이 만들어집니다.')
+    }
+    const undescribed = pictures.filter((asset) => !asset.description.trim()).length
+    if (imageList && undescribed) notes.push(`설명이 없는 그림 ${undescribed}장은 그림 목록에서 뺐습니다. 직접 적은 곳에서는 그대로 나옵니다.`)
+    if (pictures.length > IMAGE_LIST_WARN) notes.push(`그림이 ${pictures.length}장입니다. 그림 목록이 길어져서 답할 때마다 그만큼 입력 토큰을 씁니다.`)
 
     const tags: string[] = []
     for (const tag of [work.genre, ...work.tags]) {
@@ -287,17 +400,23 @@ export function convertSiteWork(work: SiteWork): ConvertedWork {
     const repeated = codes.filter((code, at) => codes.indexOf(code) !== at)
     if (repeated.length) notes.push(`그림 코드가 겹칩니다: ${[...new Set(repeated)].join(', ')}. 겹친 그림은 먼저 올린 것만 불립니다.`)
 
+    const bodies = starts.map((start) => moved(start.body))
+    const rule = moved(work.rule.trim())
+    if (syntaxChanged) notes.push(`에덴챗 무작위 문법 ${syntaxChanged}곳을 RisuAI 문법으로 바꿨습니다({{random:1-100}} → {{randint::1::100}}, {{pick:A|B}} → {{random::A::B}}). 바뀐 글은 아래 칸에 그대로 보입니다.`)
+    const scripts = siteDisplayScripts(work, [sections.join('\n'), ...bodies, ...lore.map((entry) => entry.content), rule])
+
     return {
         name: work.title.trim() || '이름 없는 작품',
         desc: sections.join('\n\n'),
-        firstMessage: starts[0]?.body ?? '',
-        alternateGreetings: starts.slice(1).map((start) => start.body),
+        firstMessage: bodies[0] ?? '',
+        alternateGreetings: bodies.slice(1),
         creatorNotes: [work.intro.trim(), work.comment.trim()].filter(Boolean).join('\n\n'),
-        rule: work.rule.trim(),
+        rule,
         tags,
         image: work.cover || work.characters.find((character) => character.image)?.image || '',
         assets,
         lore,
+        scripts,
         subtitle: work.subtitle.trim(),
         startTitles: starts.map((start) => start.title.trim()),
         startDescriptions: starts.map((start) => start.description.trim()),

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-    BANGJU_KEY, WORLD_HEADING, characterHeading, convertSiteWork, emptyLore, emptySiteWork, isSiteBased, loreOrder,
-    mergeSiteAssets, mergeSiteLore, readSiteWork, sanitizeSiteWork, siteAssets, siteWorkEntry, splitKeys, type SiteWork,
+    BANGJU_KEY, DISPLAY_RULE_MARK, IMAGE_LIST_HEADING, IMAGE_LIST_NAME, IMAGE_LIST_RULE, WORLD_HEADING, characterHeading,
+    convertSiteSyntax, convertSiteWork, emptyLore, emptySiteWork, imageListText, isSiteBased, loreOrder,
+    mergeSiteAssets, mergeSiteLore, mergeSiteScripts, readSiteWork, sanitizeSiteWork, siteAssets, siteDisplayScripts, siteWorkEntry, splitKeys,
+    type ConvertedScript, type SiteWork,
 } from './siteWork'
 
 function sample(): SiteWork {
@@ -61,15 +63,19 @@ describe('site work conversion', () => {
 
     it('turns lorebook settings into RisuAI marks and reports what has no counterpart', () => {
         const converted = convertSiteWork(sample())
-        const [vault, rules, extra] = converted.lore
-        expect(converted.lore).toHaveLength(3)
+        const [vault, rules, extra, pictures] = converted.lore
+        expect(converted.lore).toHaveLength(4)
+        expect(pictures.comment).toBe(IMAGE_LIST_NAME)
         expect(vault).toMatchObject({ key: '서고,봉인', comment: '서고', alwaysActive: false, mode: 'normal', insertorder: loreOrder(2), extentions: { bangju: true } })
         expect(vault.content).toBe('@@exclude_keys 꿈\n@@scan_depth 5\n@@activate_only_after 3\n봉인된 서고다.')
         // always on: keywords and the search window do not apply
         expect(rules).toMatchObject({ key: '', alwaysActive: true, content: '마법이 있다.' })
         // 보조 프롬프트 of the second start: only in chats begun from it
         expect(extra).toMatchObject({ key: '', alwaysActive: true, comment: '보조 프롬프트 · 시작 상황 2', content: '@@is_greeting 1\n이 시작에서는 밤이다.' })
-        expect(converted.notes).toEqual(['로어북 "서고": 최대 턴(20)은 RisuAI에 맞는 기능이 없어 옮기지 못했습니다. 적어 둔 값은 남아 있습니다.'])
+        expect(converted.notes).toEqual([
+            '로어북 "서고": 최대 턴(20)은 RisuAI에 맞는 기능이 없어 옮기지 못했습니다. 적어 둔 값은 남아 있습니다.',
+            '설명이 없는 그림 1장은 그림 목록에서 뺐습니다. 직접 적은 곳에서는 그대로 나옵니다.',
+        ])
     })
 
     it('warns about an entry that can never turn on and about repeated picture codes', () => {
@@ -155,5 +161,121 @@ describe('saving the form again', () => {
         const entries: { key: string; content: string; extentions?: Record<string, unknown> }[] = [mine, old, plain]
         expect(mergeSiteLore(entries, made)).toEqual([mine, plain, ...made])
         expect(mergeSiteLore(undefined, made)).toEqual(made)
+    })
+})
+
+/** Applies display rules the way RisuAI does: in order, each one over the whole text. */
+function shown(text: string, scripts: ConvertedScript[]): string {
+    return scripts.reduce((value, script) => value.replace(new RegExp(script.in, script.flag), script.out), text)
+}
+
+describe('the picture list (D-2)', () => {
+    it('is the approved wording, then one line per described picture', () => {
+        expect(IMAGE_LIST_HEADING).toBe('[그림]')
+        expect(IMAGE_LIST_RULE).toBe('답에 그림을 넣을 때는 {{img::코드}} 라고 쓴다. 아래 목록에 있는 코드만 쓴다.')
+        const work = sample()
+        work.assets = [
+            { id: 'a1', code: '1', path: 'assets/1.png', ext: 'png', description: '미소', fileName: '1.png' },
+            { id: 'a2', code: '', path: 'assets/2.png', ext: 'png', description: ' 놀람 ', fileName: '2.png' },
+            { id: 'a3', code: 'smi02', path: 'assets/3.png', ext: 'png', description: '화난\n얼굴', fileName: '3.png' },
+            { id: 'a4', code: '4', path: 'assets/4.png', ext: 'png', description: '', fileName: '4.png' },
+        ]
+        expect(imageListText(work)).toBe('[그림]\n답에 그림을 넣을 때는 {{img::코드}} 라고 쓴다. 아래 목록에 있는 코드만 쓴다.\n1: 미소\n2: 놀람\nsmi02: 화난 얼굴')
+        const entry = convertSiteWork(work).lore.find((item) => item.comment === IMAGE_LIST_NAME)
+        expect(entry).toMatchObject({ key: '', alwaysActive: true, content: imageListText(work), extentions: { bangju: true } })
+    })
+
+    it('adds nothing when there is no picture, and says so when no picture has a description', () => {
+        const none = sample()
+        none.assets = []
+        expect(imageListText(none)).toBe('')
+        expect(convertSiteWork(none).lore.some((item) => item.comment === IMAGE_LIST_NAME)).toBe(false)
+        expect(convertSiteWork(none).notes.some((note) => note.includes('그림'))).toBe(false)
+
+        const blank = sample()
+        blank.assets = blank.assets.map((asset) => ({ ...asset, description: '' }))
+        const converted = convertSiteWork(blank)
+        expect(converted.lore.some((item) => item.comment === IMAGE_LIST_NAME)).toBe(false)
+        expect(converted.notes.some((note) => note.includes('그림 목록을 만들지 않았습니다'))).toBe(true)
+    })
+
+    it('lists a repeated code once and warns when the list gets long', () => {
+        const work = sample()
+        work.assets = Array.from({ length: 101 }, (_, at) => ({ id: `a${at}`, code: at < 2 ? 'same' : '', path: `assets/${at}.png`, ext: 'png', description: `그림 ${at}`, fileName: `${at}.png` }))
+        const text = imageListText(work)
+        expect(text.split('\n').filter((line) => line.startsWith('same:'))).toEqual(['same: 그림 0'])
+        expect(convertSiteWork(work).notes.some((note) => note.includes('그림이 101장'))).toBe(true)
+    })
+})
+
+describe('에덴챗 random syntax (D-2)', () => {
+    it('becomes RisuAI syntax, and RisuAI syntax is left alone', () => {
+        expect(convertSiteSyntax('주사위 {{random:1-100}} / {{ random: 5 - 10 }}')).toEqual({ text: '주사위 {{randint::1::100}} / {{ random: 5 - 10 }}', changed: 1 })
+        expect(convertSiteSyntax('{{random: 5 - 10}}').text).toBe('{{randint::5::10}}')
+        expect(convertSiteSyntax('{{pick:맑음|비| 눈 }}')).toEqual({ text: '{{random::맑음::비::눈}}', changed: 1 })
+        expect(convertSiteSyntax('{{pick:하나}}').text).toBe('하나')
+        expect(convertSiteSyntax('{{random::a::b}} {{pick::a::b}} {{randint::1::6}} {{user}}')).toEqual({ text: '{{random::a::b}} {{pick::a::b}} {{randint::1::6}} {{user}}', changed: 0 })
+    })
+
+    it('is applied to every field the model reads, counted once in the notes, and the stored original stays', () => {
+        const work = sample()
+        work.world = '날씨는 {{pick:맑음|비}}.'
+        work.characters[0].detail = '기분 {{random:1-10}}'
+        work.starts[0].body = '주사위 {{random:1-6}}'
+        work.starts[1].extra = '밤 {{pick:깊다|얕다}}'
+        work.lore[0].content = '봉인 {{random:1-3}}'
+        work.rule = '매번 {{random:1-100}}'
+        const converted = convertSiteWork(work)
+        expect(converted.desc).toContain('날씨는 {{random::맑음::비}}.')
+        expect(converted.desc).toContain('기분 {{randint::1::10}}')
+        expect(converted.firstMessage).toBe('주사위 {{randint::1::6}}')
+        expect(converted.lore.find((item) => item.comment.startsWith('보조 프롬프트'))?.content).toBe('@@is_greeting 1\n밤 {{random::깊다::얕다}}')
+        expect(converted.lore[0].content.endsWith('봉인 {{randint::1::3}}')).toBe(true)
+        expect(converted.rule).toBe('매번 {{randint::1::100}}')
+        expect(converted.notes.filter((note) => note.includes('무작위 문법 6곳'))).toHaveLength(1)
+        // the form's own text is not rewritten
+        expect(work.rule).toBe('매번 {{random:1-100}}')
+        expect(convertSiteWork(sample()).notes.some((note) => note.includes('무작위 문법'))).toBe(false)
+    })
+})
+
+describe('display rules (D-2)', () => {
+    it('are display-only scripts, marked so that saving again replaces only them', () => {
+        const scripts = convertSiteWork(sample()).scripts
+        expect(scripts.map((script) => script.comment)).toEqual(['방주 · 그림 {img:번호}', '방주 · 그림 <<이미지>> 코드', '방주 · 지문 표시 <<나레이션>>', '방주 · 이름표 <<이름>>'])
+        expect(scripts.every((script) => script.type === 'editdisplay' && script.ableFlag === true && script.comment.startsWith(DISPLAY_RULE_MARK))).toBe(true)
+        for (const script of scripts) expect(() => new RegExp(script.in, script.flag)).not.toThrow()
+    })
+
+    it('picture rules exist only with pictures, name rules only when the text uses the site marks', () => {
+        const plain = sample()
+        plain.assets = []
+        plain.starts[0].body = '문이 열렸다.'
+        expect(convertSiteWork(plain).scripts).toEqual([])
+        plain.assets = sample().assets
+        expect(convertSiteWork(plain).scripts.map((script) => script.comment)).toEqual(['방주 · 그림 {img:번호}', '방주 · 그림 <<이미지>> 코드'])
+        plain.assets = []
+        plain.rule = '답은 이렇게 쓴다.\n<<하와>> "대사"'
+        expect(convertSiteWork(plain).scripts.map((script) => script.comment)).toEqual(['방주 · 지문 표시 <<나레이션>>', '방주 · 이름표 <<이름>>'])
+    })
+
+    it('every way of writing a picture ends as {{img::코드}}, and a finished one is not touched', () => {
+        const scripts = siteDisplayScripts(sample(), [])
+        expect(shown('{img:3} / {img: smi02 } / <<이미지>> smi02 / <<이미지>>7', scripts)).toBe('{{img::3}} / {{img::smi02}} / {{img::smi02}} / {{img::7}}')
+        expect(shown('이미 {{img::3}} 과 {{img::smi02}}', scripts)).toBe('이미 {{img::3}} 과 {{img::smi02}}')
+    })
+
+    it('the narration mark is dropped and a name at the start of a line becomes a bold name', () => {
+        const scripts = siteDisplayScripts(sample(), ['<<나레이션>> x'])
+        const text = '<<나레이션>> 문이 열렸다.\n<<하와>> "왔어?"\n  <<리노>>"응."\n책 <<금서 목록>> 을 폈다.\n<<이미지>> 3'
+        expect(shown(text, scripts)).toBe('문이 열렸다.\n**하와** "왔어?"\n  **리노** "응."\n책 <<금서 목록>> 을 폈다.\n{{img::3}}')
+    })
+
+    it('saving again swaps the rules the form made and keeps the user\'s own scripts', () => {
+        const mine = { comment: '내 정규식', in: 'a', out: 'b', type: 'editdisplay' }
+        const old = { comment: '방주 · 옛 규칙', in: 'x', out: 'y', type: 'editdisplay' }
+        const scripts = convertSiteWork(sample()).scripts
+        expect(mergeSiteScripts([mine, old], scripts)).toEqual([mine, ...scripts])
+        expect(mergeSiteScripts(undefined, [])).toEqual([])
     })
 })

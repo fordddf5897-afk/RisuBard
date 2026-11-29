@@ -3,8 +3,8 @@
 import { DBState } from 'src/ts/stores.svelte'
 import { createNewCharacter } from 'src/ts/characters'
 import { saveAsset } from 'src/ts/globalApi.svelte'
-import type { character, loreBook } from 'src/ts/storage/database.svelte'
-import { BANGJU_KEY, convertSiteWork, mergeSiteAssets, mergeSiteLore, readSiteWork, siteWorkEntry, type ConvertedWork, type SiteWork } from './siteWork'
+import type { character, customscript, loreBook } from 'src/ts/storage/database.svelte'
+import { BANGJU_KEY, convertSiteWork, mergeSiteAssets, mergeSiteLore, mergeSiteScripts, readSiteWork, siteWorkEntry, type ConvertedWork, type SiteWork } from './siteWork'
 import { withEasyMeta } from './works'
 import { saveWorkEdit } from './chatStart'
 
@@ -18,7 +18,7 @@ function findCharacter(chaId: string): character | null {
 
 /**
  * Writes the site work into the bot. The site form is the source: description, opening messages,
- * rule, tags and cover are replaced. Pictures and lorebook entries the form did not make are kept.
+ * rule, tags and cover are replaced. Pictures, lorebook entries and regex scripts the form did not make are kept.
  */
 export function applySiteWork(chaId: string, input: SiteWork): ConvertedWork {
     const target = findCharacter(chaId)
@@ -39,6 +39,8 @@ export function applySiteWork(chaId: string, input: SiteWork): ConvertedWork {
     // A picture the form no longer lists goes; pictures and lorebook entries made elsewhere stay.
     target.additionalAssets = mergeSiteAssets(target.additionalAssets as [string, string, string][] | undefined, before, converted.assets)
     target.globalLore = mergeSiteLore(target.globalLore, converted.lore) as loreBook[]
+    // Display rules only: they change what the screen draws, not the stored text or the request.
+    target.customscript = mergeSiteScripts(target.customscript, converted.scripts) as customscript[]
     target.extentions = withEasyMeta(
         { ...(target.extentions ?? {}), [BANGJU_KEY]: siteWorkEntry(work) },
         { subtitle: converted.subtitle || undefined, startTitles: converted.startTitles, startDescriptions: converted.startDescriptions },

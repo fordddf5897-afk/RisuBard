@@ -1,5 +1,7 @@
 'use strict';
 // 사이트 프롬으로 작품 만들기(묶음 D-1: K1 기반 표시, K2 붙여넣기로 만들기)를 실제 앱과 실제 브라우저로 본다.
+// D-2: 그림 목록 항목, 무작위 문법 변환, 화면 표시 규칙. 실제 대화 화면에서 {img:번호}·<<이미지>> 코드가 그림으로,
+// <<나레이션>>·<<이름>>이 표시 없이 나오는지, 저장된 글은 그대로인지를 본다.
 // 앱을 먼저 지어 둬야 한다(dist). 사용: node page-site.cjs <base> <root>   (seed2 자료 12개)
 // 서버에 저장된 것은 디스크의 봇 파일에서 읽는다. API로 읽으면 그 순간 앱의 세션을 가져가서, 앱이 하려던 저장이 거절된다.
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path'); const zlib = require('node:zlib');
@@ -115,7 +117,7 @@ function png(red, green, blue) {
 
     await tab('starts');
     await fill(field('start-title'), '첫 만남');
-    await fill(field('start-body'), '<<나레이션>> 문이 열렸다.');
+    await fill(field('start-body'), '<<나레이션>> 문이 열렸다. {img:1}\n<<하와>> "왔어?" 주사위 {{random:1-6}}\n<<이미지>> smi02');
     await press('[data-site-add-start]');
     await fill(field('start-body'), '두 번째 시작', 1);
     await fill(field('start-extra'), '이 시작에서는 밤이다.', 1);
@@ -135,10 +137,14 @@ function png(red, green, blue) {
 
     // what will go into the bot is shown before saving
     await tab('result');
-    const result = await page.evaluate(() => ({ desc: document.querySelector('[data-site-result="desc"]').textContent, lore: [...document.querySelectorAll('[data-site-result="lore"]')].map(item => item.textContent), notes: document.querySelector('[data-site-notes]')?.textContent.replace(/\s+/g, ' ') || '', assets: document.querySelector('[data-site-result="assets"]').textContent }));
+    const result = await page.evaluate(() => ({ first: document.querySelector('[data-site-result="first"]').textContent, scripts: [...document.querySelectorAll('[data-site-result="scripts"] li')].map(item => item.textContent.trim()).join(' | '), desc: document.querySelector('[data-site-result="desc"]').textContent, lore: [...document.querySelectorAll('[data-site-result="lore"]')].map(item => item.textContent), notes: document.querySelector('[data-site-notes]')?.textContent.replace(/\s+/g, ' ') || '', assets: document.querySelector('[data-site-result="assets"]').textContent }));
     ok('the result shows the description exactly as it will be stored', result.desc === '[세계관]\n왕도 지하에 서고가 있다.\n\n[등장인물: 하와]\n대사서. 조용하다.\n\n[등장인물: 리노]\n견습 사서.', JSON.stringify(result.desc));
-    ok('and the lorebook marks, the start-only prompt, the pictures and what could not be carried over', result.lore.join(' / ') === '@@exclude_keys 꿈\n@@scan_depth 5\n봉인된 서고다. / @@is_greeting 1\n이 시작에서는 밤이다.'
-        && result.assets === '1, smi02, 3, 하와' && result.notes.includes('최대 턴(20)') && result.notes.includes('1개'), JSON.stringify(result));
+    const PICTURES = '[그림]\n답에 그림을 넣을 때는 {{img::코드}} 라고 쓴다. 아래 목록에 있는 코드만 쓴다.\n1: smile\nsmi02: angry\n3: dropped';
+    const FIRST = '<<나레이션>> 문이 열렸다. {img:1}\n<<하와>> "왔어?" 주사위 {{randint::1::6}}\n<<이미지>> smi02';
+    ok('and the lorebook marks, the start-only prompt, the pictures and what could not be carried over', result.lore.join(' / ') === '@@exclude_keys 꿈\n@@scan_depth 5\n봉인된 서고다. / @@is_greeting 1\n이 시작에서는 밤이다. / ' + PICTURES
+        && result.assets === '1, smi02, 3, 하와' && result.notes.includes('최대 턴(20)') && result.notes.includes('2개'), JSON.stringify(result));
+    ok('D-2: the result shows the picture list as approved, the changed random syntax, and the display rules', result.lore[2] === PICTURES && result.first === FIRST && result.notes.includes('무작위 문법 1곳')
+        && result.scripts === '그림 {img:번호} | 그림 <<이미지>> 코드 | 지문 표시 <<나레이션>> | 이름표 <<이름>>', JSON.stringify({ first: result.first, scripts: result.scripts, notes: result.notes }));
 
     await press('[data-site-save]');
     await page.waitForSelector('[data-easy-edit-site]', { timeout: 15000 });
@@ -147,10 +153,14 @@ function png(red, green, blue) {
     // what the server holds, once the app has saved
     const stored = await until(() => botsOnDisk().find(c => c.name === '에덴하임의 사서' && c.desc), 30000);
     const site = stored?.extentions?.bangju?.site;
-    ok('the bot holds the converted fields', Boolean(stored) && stored.desc === result.desc && stored.firstMessage === '<<나레이션>> 문이 열렸다.' && JSON.stringify(stored.alternateGreetings) === '["두 번째 시작"]'
+    ok('the bot holds the converted fields', Boolean(stored) && stored.desc === result.desc && stored.firstMessage === FIRST && JSON.stringify(stored.alternateGreetings) === '["두 번째 시작"]'
         && JSON.stringify(stored.depth_prompt) === '{"depth":0,"prompt":"상태창을 매번 출력한다."}' && !stored.postHistoryInstructions && stored.creatorNotes === '도서관 이야기' && JSON.stringify(stored.tags) === '["판타지","도서관","사서"]', JSON.stringify({ desc: stored?.desc, tags: stored?.tags, rule: stored?.depth_prompt }));
-    ok('its lorebook entries carry the marks and are tagged as made by the form', stored.globalLore.length === 2 && stored.globalLore[0].key === '서고,봉인' && stored.globalLore[0].insertorder === 998 && stored.globalLore[0].extentions?.bangju === true
+    ok('its lorebook entries carry the marks and are tagged as made by the form', stored.globalLore.length === 3 && stored.globalLore[0].key === '서고,봉인' && stored.globalLore[0].insertorder === 998 && stored.globalLore[0].extentions?.bangju === true
         && stored.globalLore[1].alwaysActive === true && stored.globalLore[1].content.startsWith('@@is_greeting 1'), JSON.stringify(stored.globalLore.map(l => [l.key, l.insertorder, l.alwaysActive])));
+    const rules = stored.customscript || [];
+    ok('D-2: the picture list is an always-on lorebook entry, and the display rules are display-only scripts', stored.globalLore[2].comment === '그림 목록' && stored.globalLore[2].alwaysActive === true && stored.globalLore[2].content === PICTURES && stored.globalLore[2].extentions?.bangju === true
+        && rules.length === 4 && rules.every(rule => rule.type === 'editdisplay' && rule.comment.startsWith('방주 · ') && rule.ableFlag === true), JSON.stringify({ list: stored.globalLore[2], rules: rules.map(rule => [rule.comment, rule.type]) }));
+    ok('D-2: the form keeps the text as it was typed', site.starts[0].body === '<<나레이션>> 문이 열렸다. {img:1}\n<<하와>> "왔어?" 주사위 {{random:1-6}}\n<<이미지>> smi02', JSON.stringify(site.starts[0].body));
     const assets = stored.additionalAssets || [];
     ok('the pictures are the bot\'s own assets, under their codes and the character\'s name, and the cover is set', assets.map(a => a[0]).join() === '1,smi02,3,하와' && assets.every(a => /^assets\//.test(a[1]) && a[2] === 'png')
         && new Set(assets.map(a => a[1])).size === 4 && stored.image === assets[3][1], JSON.stringify(assets));
@@ -158,6 +168,23 @@ function png(red, green, blue) {
         && site.assets.length === 3 && site.starts[1].extra === '이 시작에서는 밤이다.' && stored.extentions.risuEasy.subtitle === '봉인된 서고' && JSON.stringify(stored.extentions.risuEasy.startTitles) === '["첫 만남",""]', JSON.stringify(stored.extentions).slice(0, 300));
     const others = botsOnDisk().filter(c => c.name !== '에덴하임의 사서');
     ok('no other bot was given the value', others.length === before && others.every(c => !c.extentions?.bangju));
+
+    // D-2 on the real chat screen: the first message as the app draws it
+    ok('a new chat starts from the work page', await pressButton('새로운 대화 시작') && !!(await until(() => page.$('[data-easy-chat] .chattext'), 15000)));
+    const drawn = await until(async () => {
+        const state = await page.evaluate(() => {
+            const body = document.querySelector('[data-easy-chat] .chattext');
+            const pictures = [...body.querySelectorAll('img')];
+            return { text: body.innerText.replace(/\s+/g, ' ').trim(), pictures: pictures.length, loaded: pictures.filter(picture => picture.complete && picture.naturalWidth > 0).length, sources: new Set(pictures.map(picture => picture.src)).size, bold: [...body.querySelectorAll('strong')].map(item => item.textContent).join(',') };
+        });
+        return state.pictures === 2 && state.loaded === 2 && state;
+    }, 15000);
+    const seen = drawn || await page.evaluate(() => { const body = document.querySelector('[data-easy-chat] .chattext'); return { text: body.innerText, html: body.innerHTML.slice(0, 600) }; });
+    ok('D-2: {img:번호} and <<이미지>> 코드 are drawn as the two pictures', !!drawn && drawn.sources === 2, JSON.stringify(seen));
+    ok('D-2: the narration mark is gone, the name is a bold name, and the dice shows a number from 1 to 6', !!drawn && !drawn.text.includes('<<') && !drawn.text.includes('{img') && !drawn.text.includes('{{') && drawn.bold === '하와'
+        && /^문이 열렸다\. 하와 ["“]왔어\?["”] 주사위 [1-6]$/.test(drawn.text), JSON.stringify(seen));
+    const afterChat = botsOnDisk().find(c => c.name === '에덴하임의 사서');
+    ok('D-2: drawing changed nothing in the stored bot', afterChat.firstMessage === FIRST, JSON.stringify(afterChat.firstMessage));
 
     // after a reload: the home marks it, and the site editor opens with what was written
     ok('the app opens again', await open());
@@ -181,7 +208,8 @@ function png(red, green, blue) {
     await page.waitForSelector('[data-easy-edit-site]', { timeout: 15000 });
     const edited = await until(() => botsOnDisk().find(c => c.name === '에덴하임의 사서' && c.desc.includes('열쇠는 하나다')) || null, 30000);
     const last = edited || botsOnDisk().find(c => c.name === '에덴하임의 사서');
-    ok('the edit replaces what the form made and removes the dropped picture from the bot', Boolean(edited) && edited.additionalAssets.map(a => a[0]).join() === '1,smi02,하와' && edited.globalLore.length === 2 && edited.extentions.bangju.site.assets.length === 2,
+    ok('the edit replaces what the form made and removes the dropped picture from the bot', Boolean(edited) && edited.additionalAssets.map(a => a[0]).join() === '1,smi02,하와' && edited.globalLore.length === 3 && edited.extentions.bangju.site.assets.length === 2
+        && edited.globalLore[2].content === PICTURES.replace('\n3: dropped', '') && edited.customscript.length === 4,
         JSON.stringify({ saved: Boolean(edited), desc: last?.desc?.slice(-30), assets: last?.additionalAssets?.map(a => a[0]), lore: last?.globalLore?.length, siteAssets: last?.extentions?.bangju?.site?.assets?.length, editorOpen: await page.$('[data-site-editor]') !== null, dialogs: await page.$$eval('[role="alertdialog"], [role="dialog"]', list => list.map(item => item.textContent.trim().slice(0, 60)).join(' | ')) }));
 
     // K1 on the home: a chip shows only the site-based works
