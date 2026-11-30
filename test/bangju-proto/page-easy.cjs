@@ -50,7 +50,9 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const clickText = (selector, text) => page.evaluate((s, t) => { const hit = [...document.querySelectorAll(s)].find(node => node.textContent.replace(/\s+/g, ' ').trim().startsWith(t)); if (hit) hit.click(); return !!hit; }, selector, text);
     const answerInput = async text => { await page.waitForSelector('#alert-input', { timeout: 10000 }); await page.type('#alert-input', text); await page.keyboard.press('Enter'); await sleep(400); };
     const closeSheet = async () => { await page.evaluate(() => document.querySelector('[data-easy-sheet] header button')?.click()); await sleep(300); };
-    const answerYes = async () => { await sleep(400); await page.evaluate(() => { const buttons = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].filter(button => /^(yes|예|네)$/i.test(button.textContent.trim())); buttons.at(-1)?.click(); }); await sleep(500); };
+    // Waits for the question to be on screen before pressing its yes button.
+    const yesButtons = () => page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].filter(button => /^(yes|예|네)$/i.test(button.textContent.trim())).length);
+    const answerYes = async () => { await until(yesButtons, 5000); await sleep(150); await page.evaluate(() => { const buttons = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].filter(button => /^(yes|예|네)$/i.test(button.textContent.trim())); buttons.at(-1)?.click(); }); await sleep(500); };
     // the folder editor: which list is open, the three counts, and the rows as "name[✓][ · note]"
     const views = () => page.$$eval('[data-easy-folder-view]', list => list.map(button => `${button.getAttribute('aria-selected') === 'true' ? '*' : ''}${button.textContent.replace(/\s+/g, ' ').trim()}`).join(' | '));
     const folderRows = () => page.$$eval('[data-easy-folder-work]', list => list.map(row => { const note = row.querySelector('[data-easy-folder-note]'); return `${row.querySelector('span.block').textContent.trim()}${row.getAttribute('aria-checked') === 'true' ? '✓' : ''}${note ? ' · ' + note.textContent.trim() : ''}`; }).join(','));
@@ -183,10 +185,17 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         && otherRows === "Bot 0003 · 지금은 '모험' 폴더,Bot 0007 · 지금은 '모험' 폴더"
         && movedOver === "Bot 0003✓ · '모험' 폴더에서 옮겨 옴,Bot 0007 · 지금은 '모험' 폴더 / 폴더 없는 작품 238 | *다른 폴더 작품 1 | 이 폴더 작품 1"
         && movedBack === "Bot 0003 · 지금은 '모험' 폴더,Bot 0007 · 지금은 '모험' 폴더 / 폴더 없는 작품 238 | *다른 폴더 작품 2 | 이 폴더 작품 0", `${secondOpened} // ${otherRows} // ${movedOver} // ${movedBack}`);
-    await page.$eval('[data-easy-folder-sort-by="new"]', button => button.click());
+    await page.$eval('[data-easy-sort="folder"] [data-easy-sort-by="new"]', button => button.click());
     await sleep(200);
-    ok('the list can be put in newest-first order', await page.$eval('[data-easy-folder-sort-by="new"]', button => button.getAttribute('aria-checked')) === 'true' && (await folderRows()).split(',').length === 2);
-    await page.click('[data-easy-folder-delete]');
+    ok('the list can be put in newest-first order', await page.$eval('[data-easy-sort="folder"] [data-easy-sort-by="new"]', button => button.getAttribute('aria-checked')) === 'true' && (await folderRows()).split(',').length === 2);
+    await page.$eval('[data-easy-sort="folder"] [data-easy-sort-by="name"]', button => button.click());
+    await sleep(200);
+    const folderForward = await folderRows();
+    await page.$eval('[data-easy-sort="folder"] [data-easy-sort-flip]', button => button.click());
+    await sleep(200);
+    const folderFlipped = await folderRows();
+    ok('the up-down button turns the list upside down', folderForward.startsWith('Bot 0003') && folderFlipped.startsWith('Bot 0007') && await page.$eval('[data-easy-sort="folder"] [data-easy-sort-flip]', button => button.getAttribute('aria-pressed')) === 'true', `${folderForward} → ${folderFlipped}`);
+    await page.$eval('[data-easy-folder-delete]', button => button.click());   // by script: the long list above it is still growing, so a click by position can land on a row
     await answerYes();
     const afterSecond = await until(async () => (await chips()) === '새 폴더 | 모든 폴더 | 모험 2 | 폴더 없음 238' && chips(), 8000);
     ok('deleting the second folder leaves the first as it was', afterSecond === '새 폴더 | 모든 폴더 | 모험 2 | 폴더 없음 238', String(afterSecond || await chips()));
@@ -234,11 +243,9 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     // deleting the folder keeps the works
     await page.click('[data-easy-folder-edit]');
     await page.waitForSelector('[data-easy-folder-delete]');
-    await page.click('[data-easy-folder-delete]');
-    await sleep(500);
-    await page.evaluate(() => { const buttons = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].filter(button => /^(yes|예|네)$/i.test(button.textContent.trim())); buttons.at(-1)?.click(); });
-    await sleep(600);
-    const afterDelete = await chips();
+    await page.$eval('[data-easy-folder-delete]', button => button.click());   // by script: the long list above it is still growing, so a click by position can land on a row
+    await answerYes();
+    const afterDelete = await until(async () => (await chips()) === '새 폴더' && chips(), 8000) || await chips();
     ok('deleting a folder removes only the folder', afterDelete === '새 폴더' && await cards() === 60, `${afterDelete} / cards ${await cards()}`);
     const gone = await until(() => !savedFolder('모험') && savedOrder().length, 20000);
     ok('every work is still in the list on the server', gone === 240, `entries ${gone}`);
@@ -309,6 +316,26 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await page.$eval('[data-easy-tag-manage]', button => button.click());
     await page.waitForSelector('[data-easy-tag-manager="*"]', { timeout: 10000 });
     ok('"태그 관리" is the first chip of the tag row and opens the tag screen', firstChip === '태그 관리' && await chosenCount() === '0개 고름', `${firstChip} / ${await chosenCount()}`);
+    // known tags follow what is being typed: the matching ones first and marked, and one press (or Tab) finishes the tag
+    const knownTitle = () => page.$eval('[data-easy-tag-known-title]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const suggested = () => page.$$eval('[data-easy-tag-suggest]', list => list.map(item => ({ tag: item.dataset.easyTagSuggest, match: item.classList.contains('is-match') })));
+    const idleTitle = await knownTitle();
+    await typeInto('[data-easy-tag-input]', '판타지, 공');
+    const whileTyping = await suggested();
+    const typingTitle = await knownTitle();
+    await page.$eval('[data-easy-tag-suggest="공통"]', button => button.click());
+    await sleep(200);
+    const completed = await page.$eval('[data-easy-tag-input]', box => box.value);
+    ok('while a tag is typed, the known tags that match come first and are marked; one press finishes it', idleTitle.startsWith('이미 쓰는 태그') && whileTyping.length >= 1 && whileTyping[0].tag === '공통' && whileTyping.every(item => item.match && item.tag.includes('공'))
+        && typingTitle.startsWith('"공"에 맞는 태그') && completed === '판타지, 공통, ', `${typingTitle} / ${JSON.stringify(whileTyping.slice(0, 3))} / "${completed}"`);
+    await typeInto('[data-easy-tag-input]', '공');
+    await page.keyboard.press('Tab');
+    await sleep(200);
+    const tabbed = await page.$eval('[data-easy-tag-input]', box => box.value);
+    await typeInto('[data-easy-tag-input]', '없는태그zz');
+    const noMatch = `${await knownTitle()} / ${(await suggested()).length}`;
+    ok('Tab finishes it too, and a tag nobody uses yet is simply a new tag', tabbed === '공통, ' && noMatch === '"없는태그zz"에 맞는 태그가 아직 없어요. 새 태그로 들어갑니다. / 0', `"${tabbed}" / ${noMatch}`);
+
     await typeInto('[data-easy-tag-input]', '판타지, #모험물,, 판타지');
     const typedTags = await page.$eval('[data-easy-tag-typed]', item => item.textContent.trim());
     await typeInto('[data-easy-tag-search]', 'Bot 001');
@@ -361,8 +388,56 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const untaggedLabel = await page.$eval('[data-easy-tag-choose-shown]', button => button.textContent.trim());
     // the ten of Bot 004x got "공통" just now, so ten fewer are without a tag
     ok('"태그 없는 작품만" narrows the list to works without any tag', untaggedLabel === `보이는 ${untaggedAtStart - 10}개 모두 고르기` && untaggedAtStart > 20, `${untaggedLabel} (untagged at the start: ${untaggedAtStart})`);
+    await page.$eval('[data-easy-tag-untagged]', box => box.click());
+    await sleep(300);
+    // orders of the list: similar tags together, biggest first, and the up-down button
+    const groupHeads = () => page.$$eval('[data-easy-tag-group]', list => list.map(item => item.textContent.replace(/\s+/g, ' ').trim()));
+    const rowNames = () => page.$$eval('[data-easy-tag-work-name]', list => list.map(item => item.textContent.trim()));
+    const sortBy = async value => { await page.$eval(`[data-easy-sort="tags"] [data-easy-sort-by="${value}"]`, button => button.click()); await sleep(400); };
+    const flip = async () => { await page.$eval('[data-easy-sort="tags"] [data-easy-sort-flip]', button => button.click()); await sleep(400); };
+    const byName = await rowNames();
+    await flip();
+    const byNameFlipped = await rowNames();
+    await flip();
+    ok('the up-down button turns the name order upside down', byName[0] === 'Bot 0001' && byNameFlipped[0] === 'Bot 0240' && (await rowNames())[0] === 'Bot 0001', `${byName[0]} → ${byNameFlipped[0]}`);
+    await sortBy('tags');
+    const heads = await groupHeads();
+    const firstGroupTags = await page.$$eval('[data-easy-tag-work-tags]', list => list.slice(0, 5).map(item => item.textContent.trim()));
+    await flip();
+    const headsFlipped = await groupHeads();
+    await flip();
+    ok('"태그" puts works with similar tags together under a heading, the most used tag first', /^#공통 \d+개$/.test(heads[0]) && firstGroupTags.every(text => text.includes('#공통')) && headsFlipped[0].startsWith('태그 없음 ')
+        && (await page.$eval('[data-easy-tag-order-note]', item => item.textContent)).includes('비슷한 태그끼리'), `${JSON.stringify(heads.slice(0, 3))} / ${JSON.stringify(firstGroupTags.slice(0, 2))} / flipped: ${headsFlipped[0]}`);
+    await sortBy('size');
+    const toBytes = text => { const value = parseFloat(text); return text.endsWith('MB') ? value * 1048576 : text.endsWith('KB') ? value * 1024 : value; };
+    const shownSizes = (await page.$$eval('[data-easy-tag-work-size]', list => list.slice(0, 12).map(item => item.textContent.trim())));
+    await flip();
+    const smallestFirst = (await page.$$eval('[data-easy-tag-work-size]', list => list.slice(0, 12).map(item => item.textContent.trim())));
+    await flip();
+    ok('"용량" shows each work\'s size, biggest first, or smallest first when flipped', shownSizes.length === 12 && shownSizes.every((text, at) => /^\d+(\.\d)?(B|KB|MB)$/.test(text) && (at === 0 || toBytes(shownSizes[at - 1]) >= toBytes(text)))
+        && smallestFirst.every((text, at) => at === 0 || toBytes(smallestFirst[at - 1]) <= toBytes(text)) && toBytes(shownSizes[0]) > toBytes(smallestFirst[0])
+        && (await page.$eval('[data-easy-tag-order-note]', item => item.textContent)).includes('앱을 열 때 받는 크기'), `${shownSizes.slice(0, 4).join(',')} / flipped ${smallestFirst.slice(0, 4).join(',')}`);
+    await sortBy('name');
+    ok('no group heading or size is shown in the name order', (await groupHeads()).length === 0 && !(await page.$('[data-easy-tag-work-size]')) && !(await page.$('[data-easy-tag-order-note]')));
     await closeSheet();
     ok('the new tag is a chip on the home', !!(await until(() => page.$('[data-easy-tag="모험물"]'), 5000)));
+
+    // the home has the up-down button too, and remembers it
+    const homeNames = () => page.$$eval('[data-easy-work-card]', list => list.map(card => card.querySelector('p').textContent.trim()));
+    await typeInto('input[type=search]', 'Bot 001');
+    await page.$eval('[role=radiogroup][aria-label="정렬"] button:nth-child(3)', button => button.click());   // 이름순
+    await sleep(300);
+    const homeForward = await homeNames();
+    await page.$eval('[data-easy-home-flip]', button => button.click());
+    await sleep(300);
+    const homeFlipped = await homeNames();
+    const remembered = await page.evaluate(() => Object.keys(localStorage).map(key => localStorage.getItem(key)).some(value => typeof value === 'string' && value.includes('"homeFlip":true')));
+    await page.$eval('[data-easy-home-flip]', button => button.click());
+    await sleep(300);
+    ok('the home\'s up-down button turns the chosen order upside down and is remembered', homeForward.length === 10 && homeForward[0] === 'Bot 0010' && homeFlipped.join() === [...homeForward].reverse().join() && remembered && (await homeNames()).join() === homeForward.join(),
+        `${homeForward[0]}…${homeForward.at(-1)} → ${homeFlipped[0]}…${homeFlipped.at(-1)}, remembered ${remembered}`);
+    await page.$eval('[role=radiogroup][aria-label="정렬"] button:nth-child(1)', button => button.click());   // back to 최근 대화
+    await typeInto('input[type=search]', '');
 
     // one work's tags, from its own page
     await page.type('input[type=search]', 'Bot 0011');

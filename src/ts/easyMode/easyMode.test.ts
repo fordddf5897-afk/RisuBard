@@ -15,6 +15,10 @@ describe('easy-mode preferences', () => {
             .toEqual({ ...defaultEasyPrefs, enabled: false, autoIllustrate: true })
         expect(parseEasyPrefs(JSON.stringify({ illustrateEvery: 5, homeSort: 'name' })))
             .toEqual({ ...defaultEasyPrefs, illustrateEvery: 5, homeSort: 'name' })
+        // 방주: the flip is off unless it was saved as on
+        expect(defaultEasyPrefs.homeFlip).toBe(false)
+        expect(parseEasyPrefs(JSON.stringify({ homeFlip: true })).homeFlip).toBe(true)
+        expect(parseEasyPrefs(JSON.stringify({ homeFlip: 'yes' })).homeFlip).toBe(false)
     })
 
     test('URL switches override the saved mode', () => {

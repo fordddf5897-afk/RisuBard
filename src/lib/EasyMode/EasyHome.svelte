@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
+    import { ArrowDownIcon, ArrowUpIcon, FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
     import { untrack } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertInput, alertNormal } from 'src/ts/alert'
@@ -51,10 +51,12 @@
     let siteOnly = $state(false)
     const siteCount = $derived(works.filter((work) => work.siteBased).length)
     $effect(() => { if (siteCount === 0) siteOnly = false })
-    const shown = $derived(sortWorks(
+    const sorted = $derived(sortWorks(
         filterWorks(filterByFolder(works, DBState.db.characterOrder, activeFolder), { query, tag: activeTag }).filter((work) => !siteOnly || work.siteBased),
         easyPrefs.homeSort,
     ))
+    // 방주: the same order, turned upside down when the flip button is on.
+    const shown = $derived(easyPrefs.homeFlip ? [...sorted].reverse() : sorted)
     const searching = $derived(query.trim().length > 0 || activeTag !== null || siteOnly)
 
     // Only the first cards are drawn; more are drawn as the end of the grid comes into view.
@@ -62,7 +64,7 @@
     const drawn = $derived(shown.slice(0, limit))
     $effect(() => {
         // A new search, tag, folder or order starts from the top again.
-        void query; void activeTag; void activeFolder; void easyPrefs.homeSort; void siteOnly
+        void query; void activeTag; void activeFolder; void easyPrefs.homeSort; void easyPrefs.homeFlip; void siteOnly
         untrack(() => { limit = LIST_PAGE })
     })
 
@@ -92,6 +94,11 @@
 
     function setSort(value: EasyWorkSort) {
         easyPrefs.homeSort = value
+        saveEasyPrefs()
+    }
+
+    function flipSort() {
+        easyPrefs.homeFlip = !easyPrefs.homeFlip
         saveEasyPrefs()
     }
 
@@ -216,6 +223,10 @@
                         </button>
                     {/each}
                 </div>
+                <!-- 방주: 위아래 단추. 고른 정렬을 거꾸로 세운다. -->
+                <button type="button" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-darkborderc bg-darkbg text-textcolor2 hover:border-borderc hover:text-textcolor" aria-pressed={easyPrefs.homeFlip} aria-label="순서 뒤집기" title="순서 뒤집기" data-easy-home-flip onclick={flipSort}>
+                    {#if easyPrefs.homeFlip}<ArrowUpIcon size={14} />{:else}<ArrowDownIcon size={14} />{/if}
+                </button>
             </div>
 
             {#if shown.length}

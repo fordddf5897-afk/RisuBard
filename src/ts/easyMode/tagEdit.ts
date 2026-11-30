@@ -16,6 +16,42 @@ export function parseTagInput(input: string): string[] {
     return tags
 }
 
+/** The piece being typed right now: what follows the last comma or line break. */
+export function typingFragment(input: string): string {
+    return clean(input.slice(Math.max(input.lastIndexOf(','), input.lastIndexOf('\n')) + 1))
+}
+
+export interface TagSuggestion {
+    tag: string
+    count: number
+    /** Where the typed piece sits in the tag: at its start, inside it, or (nothing typed) nowhere. */
+    match: 'start' | 'inside' | null
+}
+
+/**
+ * Known tags for the piece being typed, ignoring upper and lower case: the ones that start with it first,
+ * then the ones that contain it; each part keeps the given order (most used first). Nothing typed: the given order.
+ */
+export function suggestTags(known: readonly { tag: string; count: number }[], fragment: string, limit = 60): TagSuggestion[] {
+    const typed = clean(fragment).toLocaleLowerCase()
+    if (!typed) return known.slice(0, limit).map((item) => ({ ...item, match: null }))
+    const starts: TagSuggestion[] = []
+    const inside: TagSuggestion[] = []
+    for (const item of known) {
+        const at = item.tag.toLocaleLowerCase().indexOf(typed)
+        if (at === 0) starts.push({ ...item, match: 'start' })
+        else if (at > 0) inside.push({ ...item, match: 'inside' })
+    }
+    return [...starts, ...inside].slice(0, limit)
+}
+
+/** The box after a suggestion is chosen: the piece being typed becomes the tag, ready for the next one. */
+export function completeTag(input: string, tag: string): string {
+    const cut = Math.max(input.lastIndexOf(','), input.lastIndexOf('\n')) + 1
+    const before = parseTagInput(input.slice(0, cut)).filter((item) => item !== clean(tag))
+    return `${[...before, clean(tag)].join(', ')}, `
+}
+
 /** The work's tags with the new ones at the end. Tags it already has are left where they are. */
 export function addTags(current: readonly string[] | undefined, tags: readonly string[]): { tags: string[]; changed: boolean } {
     const next = [...(current ?? [])]

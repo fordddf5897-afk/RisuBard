@@ -5,10 +5,13 @@
     import { CheckIcon, SearchIcon, Undo2Icon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertConfirm } from 'src/ts/alert'
-    import { listWorks, matchesQuery, popularTags, sortWorks } from 'src/ts/easyMode/works'
+    import { listWorks, matchesQuery, popularTags } from 'src/ts/easyMode/works'
+    import { groupCounts, orderWorks, type WorkOrder } from 'src/ts/easyMode/workOrder'
+    import { formatBytes, sizeOfCharacter } from 'src/ts/easyMode/workSize'
     import { NO_FOLDER, folderOfWorks, listFolders } from 'src/ts/easyMode/folders'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
-    import { parseTagInput, planTags, type TagMode } from 'src/ts/easyMode/tagEdit'
+    import { completeTag, parseTagInput, planTags, suggestTags, typingFragment, type TagMode } from 'src/ts/easyMode/tagEdit'
+    import EasySortBar from './EasySortBar.svelte'
     import { applyTags, undoTags, type TagUndo } from 'src/ts/easyMode/tagApply'
 
     interface Props {
@@ -21,11 +24,14 @@
     const works = $derived(listWorks(DBState.db.characters))
     const folders = $derived(listFolders(DBState.db.characterOrder, works))
     const where = $derived(folderOfWorks(DBState.db.characterOrder))
-    const known = $derived(popularTags(works, 60))
+    // Every tag in use, most used first. While a tag is being typed, the ones that match it come first.
+    const known = $derived(popularTags(works, Number.MAX_SAFE_INTEGER))
     const single = $derived(only ? works.find((work) => work.chaId === only) : undefined)
 
     let typed = $state('')
     const tags = $derived(parseTagInput(typed))
+    const fragment = $derived(typingFragment(typed))
+    const suggestions = $derived(suggestTags(known, fragment, 60))
 
     // svelte-ignore state_referenced_locally
     let chosen = $state<Set<string>>(new Set(only ? [only] : []))
@@ -39,13 +45,35 @@
     let message = $state('')
     let lastUndo = $state<TagUndo | null>(null)
 
-    const rows = $derived(sortWorks(works.filter((work) =>
+    // The order of the list: by name, newest first, biggest first, or works with similar tags together; any of them flipped.
+    const ORDERS: { value: WorkOrder; label: string }[] = [
+        { value: 'name', label: '이름' },
+        { value: 'new', label: '새로 추가' },
+        { value: 'size', label: '용량' },
+        { value: 'tags', label: '태그' },
+    ]
+    let order = $state<WorkOrder>('name')
+    let flipped = $state(false)
+    // Sizes are worked out the first time the size order is asked for (it reads every bot once).
+    let sizes = $state<Map<string, number> | null>(null)
+
+    function setOrder(value: WorkOrder) {
+        if (value === 'size' && !sizes) {
+            sizes = new Map(DBState.db.characters.filter((item) => item?.chaId).map((item) => [item.chaId, sizeOfCharacter(item)]))
+        }
+        order = value
+        resetList()
+    }
+
+    const ordered = $derived(orderWorks(works.filter((work) =>
         matchesQuery(work, query)
         && (folderFilter === '*' || (where.get(work.chaId) ?? NO_FOLDER) === folderFilter)
         && (!untaggedOnly || work.tags.length === 0)
         && (!chosenOnly || chosen.has(work.chaId)),
-    ), 'name'))
+    ), order, { flipped, sizes: sizes ?? undefined }))
+    const rows = $derived(ordered.works)
     const drawn = $derived(rows.slice(0, limit))
+    const groupSizes = $derived(ordered.lead ? groupCounts(rows, ordered.lead) : null)
     // Only works that still exist count (one may have been removed while the screen was open).
     const chosenIds = $derived(works.filter((work) => chosen.has(work.chaId)).map((work) => work.chaId))
     const adding = $derived(planTags(works, chosen, tags, 'add'))
@@ -70,9 +98,10 @@
         chosenOnly = false
     }
 
+    /** Puts a known tag in the box. While a tag is being typed, it takes the place of what was typed so far. */
     function useKnown(tag: string) {
-        if (tags.includes(tag)) return
-        typed = typed.trim() ? `${typed.trim().replace(/,+$/, '')}, ${tag}` : tag
+        if (!fragment && tags.includes(tag)) return
+        typed = completeTag(fragment ? typed : (typed.trim() ? `${typed.trim().replace(/,+$/, '')}, ` : ''), tag)
     }
 
     const shownTags = (list: readonly string[]) => list.map((tag) => `#${tag}`).join(' ')
@@ -139,17 +168,25 @@
             aria-label="태그"
             autocomplete="off"
             data-easy-tag-input
-            onkeydown={(event) => { if (event.key === 'Enter' && only) void run('add') }}
+            onkeydown={(event) => {
+                if (event.key === 'Enter' && only) void run('add')
+                // Tab finishes the tag being typed with the first suggestion.
+                else if (event.key === 'Tab' && !event.shiftKey && fragment && suggestions.length) { event.preventDefault(); useKnown(suggestions[0].tag) }
+            }}
         />
         {#if tags.length}
             <p class="mt-2 text-sm" data-easy-tag-typed>{shownTags(tags)}</p>
         {/if}
         {#if known.length}
             <div class="mt-3">
-                <span class="text-xs text-textcolor2">이미 쓰는 태그 (누르면 위 칸에 들어갑니다)</span>
+                <span class="text-xs text-textcolor2" data-easy-tag-known-title>
+                    {#if !fragment}이미 쓰는 태그 (누르면 위 칸에 들어갑니다)
+                    {:else if suggestions.length}"{fragment}"에 맞는 태그 {suggestions.length}개 (누르거나 Tab을 치면 들어갑니다)
+                    {:else}"{fragment}"에 맞는 태그가 아직 없어요. 새 태그로 들어갑니다.{/if}
+                </span>
                 <div class="mt-1 flex flex-wrap gap-2" data-easy-tag-known>
-                    {#each known as item (item.tag)}
-                        <button type="button" class="easy-tag-pill hover:border-borderc" class:is-on={tags.includes(item.tag)} onclick={() => useKnown(item.tag)}>
+                    {#each suggestions as item (item.tag)}
+                        <button type="button" class="easy-tag-pill hover:border-borderc" class:is-on={!fragment && tags.includes(item.tag)} class:is-match={item.match !== null} data-easy-tag-suggest={item.tag} onclick={() => useKnown(item.tag)}>
                             #{item.tag} <span class="opacity-70">{item.count}</span>
                         </button>
                     {/each}
@@ -201,10 +238,22 @@
                 <button type="button" class="easy-tag-pill hover:border-borderc" disabled={!rows.length} data-easy-tag-choose-shown onclick={chooseShown}>보이는 {rows.length}개 모두 고르기</button>
                 <button type="button" class="easy-tag-pill hover:border-borderc" disabled={!chosenIds.length} data-easy-tag-clear onclick={clearChosen}>고른 것 모두 풀기</button>
             </div>
+            <div class="mt-3">
+                <EasySortBar name="tags" options={ORDERS} value={order} {flipped} onChange={setOrder} onFlip={() => { flipped = !flipped; resetList() }} />
+                {#if order === 'size'}
+                    <p class="mt-1 text-xs text-textcolor2" data-easy-tag-order-note>앱을 열 때 받는 크기입니다(대화와 그림 파일은 빼고). "무엇이 큰가" 화면의 숫자와 같은 뜻이고, 보관함의 용량과는 다릅니다.</p>
+                {:else if order === 'tags'}
+                    <p class="mt-1 text-xs text-textcolor2" data-easy-tag-order-note>비슷한 태그끼리 모았습니다. 작품마다 가장 많이 쓰이는 태그로 묶고, 그 안에서 다음 태그가 같은 것끼리 붙입니다.</p>
+                {/if}
+            </div>
 
             <div class="mt-3 flex flex-col overflow-hidden rounded-xl border border-darkborderc bg-darkbg">
-                {#each drawn as work (work.chaId)}
+                {#each drawn as work, at (work.chaId)}
                     {@const on = chosen.has(work.chaId)}
+                    {@const group = ordered.lead ? (ordered.lead.get(work.chaId) ?? '') : null}
+                    {#if group !== null && (at === 0 || group !== (ordered.lead?.get(drawn[at - 1].chaId) ?? ''))}
+                        <div class="easy-tag-group" data-easy-tag-group={group}>{group ? `#${group}` : '태그 없음'} <span class="font-normal opacity-70">{groupSizes?.get(group) ?? 0}개</span></div>
+                    {/if}
                     <button type="button" role="checkbox" aria-checked={on} class="easy-tag-row" data-easy-tag-work={work.chaId} onclick={() => toggle(work.chaId)}>
                         <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border" class:border-primary={on} class:bg-primary={on} class:text-accenttext={on} class:border-darkborderc={!on}>
                             {#if on}<CheckIcon size={13} />{/if}
@@ -213,6 +262,9 @@
                             <span class="block truncate text-sm" data-easy-tag-work-name>{work.name}</span>
                             <span class="block truncate text-xs text-textcolor2" data-easy-tag-work-tags>{work.tags.length ? shownTags(work.tags) : '태그 없음'}</span>
                         </span>
+                        {#if order === 'size' && sizes}
+                            <span class="shrink-0 text-xs tabular-nums text-textcolor2" data-easy-tag-work-size>{formatBytes(sizes.get(work.chaId) ?? 0)}</span>
+                        {/if}
                     </button>
                 {:else}
                     <p class="p-6 text-center text-sm text-textcolor2">{works.length ? '조건에 맞는 작품이 없어요.' : '아직 작품이 없어요.'}</p>
@@ -266,8 +318,17 @@
         padding: 0.5rem 0.9rem;
         text-align: start;
     }
-    .easy-tag-row + .easy-tag-row {
+    .easy-tag-row + .easy-tag-row,
+    .easy-tag-group + .easy-tag-row,
+    .easy-tag-row + .easy-tag-group {
         border-top: 1px solid var(--color-darkborderc);
+    }
+    .easy-tag-group {
+        padding: 0.4rem 0.9rem;
+        background: var(--color-selected);
+        color: var(--color-textcolor);
+        font-size: 0.8125rem;
+        font-weight: 600;
     }
     .easy-tag-row:hover {
         background: var(--color-selected);
@@ -286,6 +347,12 @@
     }
     .easy-tag-pill.is-on {
         border-color: var(--color-primary);
+    }
+    /* a known tag that matches what is being typed */
+    .easy-tag-pill.is-match {
+        border-color: var(--color-primary);
+        background: var(--color-selected);
+        font-weight: 600;
     }
     .easy-tag-pill:disabled {
         opacity: 0.4;

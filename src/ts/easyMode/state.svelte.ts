@@ -15,6 +15,8 @@ export interface EasyPrefs {
     illustrateEvery: number
     /** Home grid sort. */
     homeSort: 'recent' | 'new' | 'name'
+    /** 방주: the home grid in the opposite order of the chosen sort. */
+    homeFlip: boolean
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -22,6 +24,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     autoIllustrate: false,
     illustrateEvery: 3,
     homeSort: 'recent',
+    homeFlip: false,
 }
 
 export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
@@ -34,6 +37,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             autoIllustrate: value.autoIllustrate === true,
             illustrateEvery: Number.isInteger(every) && every >= 1 && every <= 50 ? every : defaultEasyPrefs.illustrateEvery,
             homeSort: value.homeSort === 'new' || value.homeSort === 'name' ? value.homeSort : 'recent',
+            homeFlip: value.homeFlip === true,
         }
     } catch {
         return { ...defaultEasyPrefs }

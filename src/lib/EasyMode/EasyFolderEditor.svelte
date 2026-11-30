@@ -4,7 +4,9 @@
     import { CheckIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertConfirm, alertNormal } from 'src/ts/alert'
-    import { listWorks, matchesQuery, sortWorks, type EasyWorkSort } from 'src/ts/easyMode/works'
+    import { listWorks, matchesQuery, type EasyWorkSort } from 'src/ts/easyMode/works'
+    import { orderWorks } from 'src/ts/easyMode/workOrder'
+    import EasySortBar from './EasySortBar.svelte'
     import { NO_FOLDER, deleteFolder, folderNameProblem, folderOfWorks, listFolders, moveWorkToFolder, renameFolder } from 'src/ts/easyMode/folders'
     import { PICKER_VIEWS, defaultView, pickerCounts, pickerRows, takeSnapshot, tapTarget, type PickerSnapshot, type PickerView } from 'src/ts/easyMode/folderPicker'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
@@ -32,6 +34,7 @@
     // instead of jumping to another place; switching parts takes a fresh look.
     let view = $state<PickerView>('none')
     let sort = $state<EasyWorkSort>('name')
+    let flipped = $state(false)
     let snapshot = $state<PickerSnapshot>(new Map())
     const counts = $derived(pickerCounts(works, where, folderId))
 
@@ -51,14 +54,14 @@
         }
     })
 
-    const rows = $derived(sortWorks(pickerRows(works, snapshot, where, folderId, view).filter((work) => matchesQuery(work, query)), sort))
+    const rows = $derived(orderWorks(pickerRows(works, snapshot, where, folderId, view).filter((work) => matchesQuery(work, query)), sort, { flipped }).works)
     const drawn = $derived(rows.slice(0, limit))
 
     function resetList() {
         limit = LIST_PAGE
     }
 
-    const SORTS: { value: EasyWorkSort; label: string }[] = [{ value: 'name', label: '이름순' }, { value: 'new', label: '새로 추가한 순' }]
+    const SORTS: { value: EasyWorkSort; label: string }[] = [{ value: 'name', label: '이름' }, { value: 'new', label: '새로 추가' }]
     const viewHelp: Record<PickerView, string> = {
         none: '누르면 이 폴더에 넣습니다. 다시 누르면 뺍니다.',
         other: '누르면 지금 있는 폴더에서 이 폴더로 옮깁니다. 다시 누르면 원래 폴더로 돌려놓습니다.',
@@ -128,6 +131,16 @@
             {/if}
         </section>
 
+        <!-- 방주: before the list, which can be hundreds of rows long. -->
+        <section aria-labelledby="easy-folder-delete-title">
+            <h3 id="easy-folder-delete-title" class="text-base font-bold">폴더 지우기</h3>
+            <p class="mt-1 text-sm text-textcolor2">폴더만 지워져요. 안에 있던 작품은 지워지지 않고 폴더 밖으로 나옵니다.</p>
+            <button type="button" class="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-darkborderc bg-darkbg px-3.5 text-sm text-draculared hover:border-borderc" data-easy-folder-delete onclick={remove}>
+                <Trash2Icon size={16} />
+                이 폴더 지우기
+            </button>
+        </section>
+
         <section aria-labelledby="easy-folder-works-title">
             <h3 id="easy-folder-works-title" class="text-base font-bold">
                 작품 넣고 빼기 <span class="text-sm font-normal text-textcolor2">이 폴더에 {folder.count}개</span>
@@ -157,12 +170,8 @@
                     </button>
                 {/if}
             </label>
-            <div class="mt-2 flex items-center gap-1 text-xs" role="radiogroup" aria-label="정렬" data-easy-folder-sort>
-                {#each SORTS as item (item.value)}
-                    <button type="button" role="radio" aria-checked={sort === item.value} class="rounded-full px-2.5 py-1" class:bg-selected={sort === item.value} class:text-textcolor={sort === item.value} class:text-textcolor2={sort !== item.value} data-easy-folder-sort-by={item.value} onclick={() => { sort = item.value; resetList() }}>
-                        {item.label}
-                    </button>
-                {/each}
+            <div class="mt-2">
+                <EasySortBar name="folder" options={SORTS} value={sort} {flipped} onChange={(value) => { sort = value; resetList() }} onFlip={() => { flipped = !flipped; resetList() }} />
             </div>
 
             <div class="mt-3 flex flex-col overflow-hidden rounded-xl border border-darkborderc bg-darkbg">
@@ -191,15 +200,6 @@
                     {/key}
                 {/if}
             </div>
-        </section>
-
-        <section aria-labelledby="easy-folder-delete-title">
-            <h3 id="easy-folder-delete-title" class="text-base font-bold">폴더 지우기</h3>
-            <p class="mt-1 text-sm text-textcolor2">폴더만 지워져요. 안에 있던 작품은 지워지지 않고 폴더 밖으로 나옵니다.</p>
-            <button type="button" class="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-full border border-darkborderc bg-darkbg px-3.5 text-sm text-draculared hover:border-borderc" data-easy-folder-delete onclick={remove}>
-                <Trash2Icon size={16} />
-                이 폴더 지우기
-            </button>
         </section>
     </div>
 {/if}
