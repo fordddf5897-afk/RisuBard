@@ -90,6 +90,12 @@ function client(base, password = 'test1234') {
             const buf = Buffer.from(await r.arrayBuffer());
             return { status: r.status, bytes: buf.length, tail: buf.subarray(-8).toString('utf8') };
         },
+        // Any picture address, fetched the way an <img> tag does (session cookie only). `signedIn: false` leaves the cookie out.
+        async image(url, { signedIn = true, etag = '' } = {}) {
+            const r = await rfetch(`${base}${url}`, { headers: { ...(signedIn ? { cookie } : {}), ...(etag ? { 'if-none-match': etag } : {}) } });
+            const buffer = Buffer.from(await r.arrayBuffer());
+            return { status: r.status, type: r.headers.get('content-type') || '', etag: r.headers.get('etag') || '', cache: r.headers.get('cache-control') || '', bytes: buffer.length, buffer };
+        },
         async get(url) {
             const r = await rfetch(`${base}${url}`, { headers: headers() });
             const text = await r.text();

@@ -67,7 +67,30 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         throw new Error(`could not type "${text}" into ${selector}`);
     };
 
+    // E2 작은 표지: Bot 0003 gets a real, big picture as its cover; Bot 0006 keeps the seed's unreadable one.
+    const vips = await require(path.join(__dirname, '../../node_modules/wasm-vips'))();
+    const noise = vips.Image.gaussnoise(1200, 1600, { mean: 128, sigma: 60 }).cast('uchar');
+    const bigCover = Buffer.from(noise.writeToBuffer('.png'));
+    noise.delete();
+    const coverApi = await client(base).login();
+    await coverApi.writeKey('assets/bot3.png', bigCover);
+
     ok('the app opens on the easy-mode home', await open());
+
+    const cardPicture = async name => {
+        await typeInto('input[type=search]', name);
+        return until(() => page.evaluate(wanted => {
+            const card = [...document.querySelectorAll('[data-easy-work-card]')].find(item => item.textContent.includes(wanted));
+            const picture = card?.querySelector('img');
+            if (!picture || !picture.complete) return null;
+            return { path: new URL(picture.src).pathname.split('/').slice(0, -1).join('/'), kind: picture.dataset.easyImage, width: picture.naturalWidth, height: picture.naturalHeight };
+        }, name), 15000);
+    };
+    const smallCard = await cardPicture('Bot 0003');
+    ok('E2: a home card shows the small cover, not the 1200x1600 original', smallCard?.path === '/api/bangju/cover' && smallCard.kind === 'small' && smallCard.width === 480 && smallCard.height === 640, JSON.stringify(smallCard));
+    const fallbackCard = await until(async () => { const seen = await cardPicture('Bot 0006'); return seen?.kind === 'original' && seen; }, 15000);
+    ok('E2: when the server cannot make one, the card goes back to the original picture', fallbackCard?.path === '/api/asset' && fallbackCard.kind === 'original', JSON.stringify(fallbackCard));
+    await typeInto('input[type=search]', '');
 
     // E2: only the first cards are drawn; more come as the end is reached
     const first = await cards();

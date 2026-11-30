@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방주 · 무엇이 큰가</title>
+<style>
+  :root { color-scheme: light dark; --line: #8883; --soft: #8881; --accent: #3d6fe0; --muted: #808590; --danger: #c0392b; --bar: #3d6fe055; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0 auto; padding: 12px 12px 48px; max-width: 780px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin: 2px 0 10px; flex-wrap: wrap; }
+  h1 { font-size: 19px; margin: 0; flex: 1; }
+  h2 { font-size: 16px; margin: 0 0 6px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header a { font-size: 14px; }
+  .note { color: var(--muted); font-size: 13px; margin: 0; }
+  .box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+  .big { font-size: 22px; font-weight: 700; }
+  input, button { font: inherit; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.small { padding: 3px 10px; font-size: 13px; }
+  .rows { margin: 8px 0 0; padding: 0; list-style: none; }
+  .row { position: relative; display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 8px; overflow: hidden; }
+  .row + .row { margin-top: 2px; }
+  .row .fill { position: absolute; inset: 0 auto 0 0; background: var(--bar); border-radius: 8px; z-index: 0; }
+  .row > span { position: relative; z-index: 1; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .parts { display: block; color: var(--muted); font-size: 12px; white-space: normal; }
+  .row .size { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+  .row .share { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); font-size: 13px; width: 3.2em; text-align: right; }
+  details summary { cursor: pointer; }
+  .warn { color: var(--danger); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>무엇이 큰가</h1>
+  <a href="/bangju/archive">보관함</a>
+  <a href="/bangju/update">업데이트</a>
+  <a href="/">앱 열기</a>
+</header>
+<p class="note">앱은 열릴 때마다 봇 전부(대화 내용은 빼고), 모듈, 프리셋, 설정을 한 덩어리로 받습니다. 그 덩어리에서 무엇이 자리를 차지하는지 보여 줍니다. 이 화면은 아무것도 바꾸지 않습니다. 줄이려면 큰 봇을 보관함으로 옮기거나, 안 쓰는 모듈·프리셋을 앱에서 지웁니다.</p>
+
+<div id="login" class="box">
+  <label>리스버드 비밀번호 (평소 앱을 열 때 넣는 것) <input id="password" type="password" autocomplete="current-password"></label>
+  <button id="loginButton" class="primary">들어가기</button>
+  <span id="loginError" class="note"></span>
+</div>
+
+<div id="main" class="hidden">
+  <div class="box" id="total"></div>
+  <div class="box" id="bots"></div>
+  <div id="groups"></div>
+  <div class="box" id="rest"></div>
+  <p class="note"><button id="again" class="small">다시 재기</button> <span id="foot"></span></p>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const esc = text => String(text ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const size = bytes => { const n = Number(bytes) || 0; return n >= 1048576 ? (n / 1048576).toFixed(n >= 104857600 ? 0 : 1) + 'MB' : n >= 1024 ? Math.round(n / 1024) + 'KB' : n + 'B'; };
+  const share = (part, whole) => (whole > 0 ? (part / whole * 100) : 0);
+  const percent = value => (value >= 10 ? Math.round(value) : value >= 1 ? value.toFixed(1) : value > 0 ? '<1' : '0') + '%';
+  const BOT_PAGE = 30;
+  let token = null, data = null, botLimit = BOT_PAGE;
+
+  // 서버(RisuBard)는 들어가기를 30초에 10번까지만 받는다. 한 번 누른 것이 여러 번으로 나가지 않게 한다.
+  let signingIn = false;
+  async function login() {
+    if (signingIn) return;
+    signingIn = true;
+    $('loginButton').disabled = true;
+    $('loginError').textContent = '';
+    try {
+      // 앱과 같은 방식: 비밀번호를 그대로 보내지 않고, 서버가 만들어 준 요약값을 보낸다.
+      const digested = await fetch('/api/crypto', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ data: $('password').value }) });
+      if (!digested.ok) throw new Error('비밀번호를 확인하지 못했습니다 (' + digested.status + ').');
+      const response = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: await digested.text() }) });
+      if (response.status === 429) {
+        const reset = Number(response.headers.get('ratelimit-reset'));
+        const wait = reset > 0 && reset <= 60 ? Math.ceil(reset) : 30;
+        throw new Error('들어가기 시도가 너무 많아 서버가 잠시 막았습니다. ' + wait + '초쯤 뒤에 다시 눌러 주세요.');
+      }
+      const json = await response.json();
+      if (!json.token) throw new Error('비밀번호가 맞지 않습니다.');
+      token = json.token;
+      await load();
+      $('login').classList.add('hidden');
+      $('main').classList.remove('hidden');
+    } catch (error) { $('loginError').textContent = error.message; }
+    finally { signingIn = false; $('loginButton').disabled = false; }
+  }
+
+  async function load() {
+    const answer = await fetch('/api/bangju/size', { headers: { 'risu-auth': token }, cache: 'no-store' });
+    const json = await answer.json().catch(() => ({}));
+    if (!answer.ok) throw new Error(json.error || '크기를 재지 못했습니다 (' + answer.status + ').');
+    data = json;
+    botLimit = BOT_PAGE;
+    show();
+  }
+
+  const row = (name, bytes, whole, detail) => {
+    const part = share(bytes, whole);
+    return '<li class="row"><span class="fill" style="width:' + Math.min(100, part).toFixed(1) + '%"></span>'
+      + '<span class="name">' + name + (detail ? '<span class="parts">' + detail + '</span>' : '') + '</span>'
+      + '<span class="size">' + size(bytes) + '</span><span class="share">' + percent(part) + '</span></li>';
+  };
+
+  function show() {
+    const whole = data.bytes;
+    const sent = data.sent ? '실제로 받는 크기 <b>' + size(data.sent) + '</b>' + (data.compressed ? ', 전송할 때는 압축되어 <b>' + size(data.compressed) + '</b>' : '') + '.' : '';
+    // 한눈에: 어느 묶음이 얼마나 차지하는지, 큰 것부터.
+    const split = [{ label: '봇', bytes: data.bots.bytes }, ...data.groups.map(group => ({ label: group.label, bytes: group.bytes })), { label: '설정과 그 밖', bytes: data.rest.bytes }]
+      .filter(part => part.bytes > 0).sort((a, b) => b.bytes - a.bytes)
+      .map(part => esc(part.label) + ' ' + size(part.bytes) + ' (' + percent(share(part.bytes, whole)) + ')').join(' · ');
+    $('total').innerHTML = '<h2>앱을 열 때마다 받는 양</h2><div class="big" id="totalSize">약 ' + size(whole) + '</div>'
+      + '<p id="split">' + split + '</p>'
+      + '<p class="note">' + sent + ' 아래 숫자는 부분마다의 크기를 견주려고 같은 방식(글자로 적었을 때의 크기)으로 잰 것이라 실제 크기와 조금 다릅니다.</p>';
+
+    const bots = data.bots;
+    const shown = bots.items.slice(0, botLimit);
+    $('bots').innerHTML = '<h2>봇 <span class="note" id="botSummary">' + bots.count + '개 · ' + size(bots.bytes) + ' · 전체의 ' + percent(share(bots.bytes, whole)) + '</span></h2>'
+      + '<p class="note">큰 것부터입니다. 줄 아래의 작은 글씨는 그 봇에서 큰 칸입니다. 대화 내용은 여기에 들어 있지 않습니다(채팅을 열 때 따로 받습니다).</p>'
+      + (shown.length ? '<ul class="rows" id="botRows">' + shown.map(bot => row(
+          esc(bot.name) + (bot.group ? ' <span class="note">(그룹)</span>' : '') + (bot.trashed ? ' <span class="note">(휴지통)</span>' : ''),
+          bot.bytes, whole,
+          [bot.parts.map(part => esc(part.label) + ' ' + size(part.bytes)).join(' · '), bot.chats ? '채팅 ' + bot.chats + '개' : ''].filter(Boolean).join(' · '),
+        )).join('') + '</ul>' : '<p class="note">봇이 없습니다.</p>')
+      + (bots.items.length > botLimit ? '<p><button id="moreBots" class="small">더 보기 (' + (bots.items.length - botLimit) + '개 남음)</button></p>' : '');
+    const more = $('moreBots');
+    if (more) more.onclick = () => { botLimit += BOT_PAGE * 2; show(); };
+
+    $('groups').innerHTML = data.groups.map(group => '<div class="box" data-group="' + esc(group.key) + '"><details><summary><b>' + esc(group.label) + '</b> <span class="note">' + group.count + '개 · ' + size(group.bytes) + ' · 전체의 ' + percent(share(group.bytes, whole)) + '</span></summary>'
+      + '<ul class="rows">' + group.items.slice(0, 60).map(item => row(esc(item.name), item.bytes, whole)).join('') + '</ul>'
+      + (group.items.length > 60 ? '<p class="note">큰 것 60개만 보입니다.</p>' : '') + '</details></div>').join('');
+
+    const rest = data.rest;
+    $('rest').innerHTML = '<details><summary><b>설정과 그 밖의 것</b> <span class="note">' + size(rest.bytes) + ' · 전체의 ' + percent(share(rest.bytes, whole)) + '</span></summary>'
+      + (rest.items.length ? '<p class="note">저장 파일 안의 칸 이름 그대로입니다. 1KB보다 작은 칸은 뺐습니다.</p><ul class="rows">' + rest.items.map(item => row('<code>' + esc(item.key) + '</code>', item.bytes, whole)).join('') + '</ul>' : '<p class="note">눈에 띄게 큰 것이 없습니다.</p>')
+      + '</details>';
+
+    const time = new Date(data.measuredAt);
+    $('foot').textContent = (Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString('ko-KR') + '에 잼. ') + (data.source === 'disk' ? '서버를 켠 뒤 앱이 아직 열리지 않아 디스크에서 읽어 쟀습니다.' : '');
+  }
+
+  $('loginButton').addEventListener('click', login);
+  $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
+  $('again').addEventListener('click', async () => {
+    $('again').disabled = true;
+    try { await load(); } catch (error) { $('foot').textContent = error.message; }
+    finally { $('again').disabled = false; }
+  });
+})();
+</script>
+</body>
+</html>

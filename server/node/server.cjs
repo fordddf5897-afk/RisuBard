@@ -4741,6 +4741,20 @@ const bangjuArchive = require('./bangju/archive-routes.cjs').registerBangjuArchi
 // bangju: 업데이트 확인 화면(U2). 코드는 server/node/bangju/에 있다.
 require('./bangju/update-routes.cjs').registerBangjuUpdateRoutes(app, { auth: checkAuth, dataRoot: savePath, logger });
 
+// bangju: 저장 파일에서 무엇이 큰지 보여 주는 화면(읽기만 함). 코드는 server/node/bangju/에 있다.
+require('./bangju/size-routes.cjs').registerBangjuSizeRoutes(app, {
+    auth: checkAuth,
+    queue: queueStorageOperation,
+    repository: userDataRepository,
+    isBlocked: () => externalEditSession.isActive() || !canonicalProjectionReady || risuAccountImport.isBlocking(),
+    activeDatabase: () => dbCache[DB_HEX_KEY],
+    encode: database => encodeRisuSaveLegacyBuffer(database),
+    logger,
+});
+
+// bangju: 간편 모드 홈의 작은 표지(E2). 원본 그림은 그대로 두고 줄인 그림을 따로 내준다. 코드는 server/node/bangju/에 있다.
+require('./bangju/cover-routes.cjs').registerBangjuCoverRoutes(app, { sessionAuth: sessionAuthMiddleware, kv: { get: kvGet, updatedAt: kvGetUpdatedAt }, vips: getVips, dataRoot: savePath, logger });
+
 require('./asset-store-routes.cjs').registerAssetStoreRoutes(app, {
     auth: checkAuth,
     activeSession: checkActiveSession,
