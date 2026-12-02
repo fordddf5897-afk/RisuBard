@@ -17,6 +17,7 @@
     import ChatScreen from '../ChatScreens/ChatScreen.svelte'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
     import EasyImage from './EasyImage.svelte'
+    import EasyNoteSwitches from './EasyNoteSwitches.svelte'
 
     interface Props {
         onBack: () => void
@@ -106,6 +107,8 @@
                 삽화 그리는 중
             </span>
         {/if}
+        <!-- 방주(S8): 프리셋 노트 스위치. 노트가 있는 사이트 기반 작품에서만 단추가 보인다. -->
+        <EasyNoteSwitches />
         <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="세이브" title="세이브" onclick={() => requestSaveSlots('save')}>
             <SaveIcon size={19} />
         </button>

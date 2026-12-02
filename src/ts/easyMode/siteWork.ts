@@ -18,6 +18,8 @@ export const characterHeading = (name: string) => `[등장인물: ${name}]`
  * 그래서 설명이 적힌 그림이 있을 때만, 아래 두 줄과 `코드: 설명` 줄들을 항상 켜지는 로어북 항목 하나로 넣는다.
  * 모델에 들어가는 글이고, 문구는 승인받은 그대로다. 한 글자도 승인 없이 바꾸지 않는다.
  */
+/** 매 응답 규칙이 비어 있을 때 프리셋 노트를 담는 로어북 항목의 이름. */
+export const NOTES_LORE_NAME = '프리셋 노트'
 export const IMAGE_LIST_NAME = '그림 목록'
 export const IMAGE_LIST_HEADING = '[그림]'
 export const IMAGE_LIST_RULE = '답에 그림을 넣을 때는 {{img::코드}} 라고 쓴다. 아래 목록에 있는 코드만 쓴다.'
@@ -76,6 +78,18 @@ export interface SiteLore {
     maxTurn: number | null
 }
 
+/**
+ * 프리셋 노트(S8): 대화하다가 켜고 끄는 글쓰기 지시. 켜져 있는 동안만 그 내용이 모델에 간다.
+ * 켜고 끈 상태는 채팅마다 따로, RisuAI의 채팅 변수(`bangju_note_<id>`: '1' 켬, '0' 끔, 없으면 `on`의 값)에 둔다.
+ */
+export interface SiteNote {
+    id: string
+    name: string
+    content: string
+    /** 새 채팅에서 처음부터 켜 둘지. */
+    on: boolean
+}
+
 export interface SiteWork {
     version: number
     title: string
@@ -95,6 +109,8 @@ export interface SiteWork {
     lore: SiteLore[]
     /** 매 응답에 적용할 규칙 (루나톡). */
     rule: string
+    /** 프리셋 노트(S8). */
+    notes: SiteNote[]
 }
 
 /** A lorebook entry as RisuAI stores it (the fields this file fills). */
@@ -131,8 +147,13 @@ export interface ConvertedWork {
      * 매 응답 규칙. Stored as the bot's depth prompt at depth 0: RisuAI then sends it at the very end of
      * every request in every chat, whatever preset is in use. (RisuAI's "post history instructions" field
      * is copied into one chat's note only, so a new chat would not get the rule.)
+     * 여기 값은 적은 그대로(무작위 문법만 바뀜)이고 화면에 보여 주는 값이다. 봇에 적는 값은 storedRule.
      */
     rule: string
+    /** 봇에 실제로 적는 값: 매 응답 규칙 뒤에, 켜져 있을 때만 들어가는 프리셋 노트가 이어진다. 노트가 없으면 rule과 같다. */
+    storedRule: string
+    /** 쓸 수 있는 프리셋 노트(내용이 있는 것). 내용은 무작위 문법이 바뀐 뒤의 글. */
+    presetNotes: SiteNote[]
     tags: string[]
     image: string
     /** [name, path, ext], as in character.additionalAssets. */
@@ -163,8 +184,11 @@ export function emptySiteWork(): SiteWork {
         starts: [{ id: newId(), title: '', description: '', body: '', extra: '' }],
         lore: [],
         rule: '',
+        notes: [],
     }
 }
+
+export const emptyNote = (): SiteNote => ({ id: newId(), name: '', content: '', on: false })
 
 export const emptyLore = (): SiteLore => ({ id: newId(), name: '', content: '', always: false, onKeys: [], offKeys: [], turns: null, order: null, minTurn: null, maxTurn: null })
 
@@ -202,7 +226,35 @@ export function sanitizeSiteWork(raw: unknown): SiteWork {
             id: text(item.id) || newId(), name: text(item.name), content: text(item.content), always: item.always === true,
             onKeys: words(item.onKeys), offKeys: words(item.offKeys), turns: count(item.turns), order: count(item.order), minTurn: count(item.minTurn), maxTurn: count(item.maxTurn),
         })),
+        notes: list(value.notes).map(record).map((item) => ({ id: noteId(text(item.id)) || newId(), name: text(item.name), content: text(item.content), on: item.on === true })),
     }
+}
+
+/** A note's id as it may appear in a variable name: letters, digits, _ and - only. */
+const noteId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, '')
+
+/** The chat variable that holds whether a note is on in that chat. */
+export const noteVariable = (id: string): string => `bangju_note_${noteId(id)}`
+
+/** Whether a note is on, given what its chat variable holds ('null' or anything else = not chosen yet in this chat). */
+export const noteIsOn = (note: Pick<SiteNote, 'on'>, value: string | null | undefined): boolean => (value === '1' ? true : value === '0' ? false : note.on)
+
+/** The notes that can do something: the ones with content. A nameless note is called by its number in the form ("노트 2"), as the editor shows it. */
+export function usableNotes(work: Pick<SiteWork, 'notes'>): SiteNote[] {
+    return work.notes
+        .map((note, at) => ({ ...note, id: noteId(note.id), name: note.name.trim() || `노트 ${at + 1}`, content: note.content.trim() }))
+        .filter((note) => note.content && note.id)
+}
+
+/**
+ * 노트 하나를 "켜져 있을 때만 들어가는 글"로 감싼다. RisuAI의 조건 문법이고, 꺼져 있으면 한 글자도 남지 않는다.
+ * 방주가 노트 앞뒤에 붙이는 글은 없다(승인: 적은 내용만 그대로). 줄바꿈 하나만 노트를 앞글과 떼어 놓는다.
+ *   after: 앞글(매 응답 규칙) 뒤에 이어 붙일 때. 줄바꿈이 앞에 온다.
+ *   alone: 노트만 따로 둘 때. 줄바꿈이 뒤에 온다.
+ */
+function noteBlock(note: SiteNote, place: 'after' | 'alone'): string {
+    const condition = `{{getvar::${noteVariable(note.id)}}}::${note.on ? 'isnot::0' : 'is::1'}`
+    return `{{#when::keep::${condition}}}${place === 'after' ? `\n${note.content}` : `${note.content}\n`}{{/when}}`
 }
 
 /** The site data kept in a bot, or null when the bot is RisuAI-based. */
@@ -402,6 +454,18 @@ export function convertSiteWork(work: SiteWork): ConvertedWork {
 
     const bodies = starts.map((start) => moved(start.body))
     const rule = moved(work.rule.trim())
+    // 프리셋 노트: 매 응답 규칙이 있으면 그 바로 뒤에 이어 붙인다(같은 자리, 맨 끝).
+    // 규칙이 비어 있으면 노트만 맨 끝에 들어가는 로어북 항목 하나로 둔다. 다 꺼져 있으면 그 항목은 빈 글이 되어 들어가지 않는다.
+    const presetNotes = usableNotes(work).map((note) => ({ ...note, content: moved(note.content) }))
+    const storedRule = rule && presetNotes.length ? rule + presetNotes.map((note) => noteBlock(note, 'after')).join('') : rule
+    if (!rule && presetNotes.length) {
+        lore.push({
+            key: '', secondkey: '', insertorder: DEFAULT_LORE_ORDER, comment: NOTES_LORE_NAME, content: `@@depth 0\n${presetNotes.map((note) => noteBlock(note, 'alone')).join('')}`,
+            mode: 'normal', alwaysActive: true, selective: false, extentions: { bangju: true },
+        })
+    }
+    const blankNotes = work.notes.length - presetNotes.length
+    if (blankNotes > 0) notes.push(`내용이 빈 프리셋 노트 ${blankNotes}개는 넣지 않았습니다.`)
     if (syntaxChanged) notes.push(`에덴챗 무작위 문법 ${syntaxChanged}곳을 RisuAI 문법으로 바꿨습니다({{random:1-100}} → {{randint::1::100}}, {{pick:A|B}} → {{random::A::B}}). 바뀐 글은 아래 칸에 그대로 보입니다.`)
     const scripts = siteDisplayScripts(work, [sections.join('\n'), ...bodies, ...lore.map((entry) => entry.content), rule])
 
@@ -412,6 +476,8 @@ export function convertSiteWork(work: SiteWork): ConvertedWork {
         alternateGreetings: bodies.slice(1),
         creatorNotes: [work.intro.trim(), work.comment.trim()].filter(Boolean).join('\n\n'),
         rule,
+        storedRule,
+        presetNotes,
         tags,
         image: work.cover || work.characters.find((character) => character.image)?.image || '',
         assets,

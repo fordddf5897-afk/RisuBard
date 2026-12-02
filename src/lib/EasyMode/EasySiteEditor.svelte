@@ -7,7 +7,7 @@
     import { alertConfirm, alertNormal, notifyError } from 'src/ts/alert'
     import {
         convertSiteWork, emptyLore, emptySiteWork, newId, readSiteWork, splitKeys,
-        DISPLAY_RULE_MARK, IMAGE_LIST_NAME, WORLD_HEADING, characterHeading, type SiteAsset, type SiteLore, type SiteWork,
+        DISPLAY_RULE_MARK, IMAGE_LIST_NAME, NOTES_LORE_NAME, WORLD_HEADING, characterHeading, emptyNote, type SiteAsset, type SiteLore, type SiteWork,
     } from 'src/ts/easyMode/siteWork'
     import { applySiteWork, createSiteWork, saveSiteImage, SITE_IMAGE_TYPES } from 'src/ts/easyMode/siteWorkApply'
     import EasyImage from './EasyImage.svelte'
@@ -28,7 +28,7 @@
     let dragging = $state(false)
     let saving = $state(false)
 
-    type Tab = 'intro' | 'world' | 'characters' | 'assets' | 'starts' | 'lore' | 'rule' | 'result'
+    type Tab = 'intro' | 'world' | 'characters' | 'assets' | 'starts' | 'lore' | 'rule' | 'notes' | 'result'
     const tabs: { value: Tab; label: string }[] = [
         { value: 'intro', label: '작품 소개' },
         { value: 'world', label: '상세 설정' },
@@ -37,6 +37,7 @@
         { value: 'starts', label: '시작 상황' },
         { value: 'lore', label: '로어북' },
         { value: 'rule', label: '매 응답 규칙' },
+        { value: 'notes', label: '프리셋 노트' },
         { value: 'result', label: '변환 결과' },
     ]
     let tab = $state<Tab>('intro')
@@ -318,6 +319,21 @@
             {:else if tab === 'rule'}
                 <p class="site-help">루나톡의 "매 응답에 적용할 규칙"입니다. 상태창, 수치, 턴 종료 로직처럼 답할 때마다 지켜야 하는 것을 적습니다. 에덴챗에는 이 칸이 없으니, 에덴챗 프롬에서 그런 부분을 떼어 여기에 적으면 됩니다.</p>
                 <label class="site-field"><span>매 응답 규칙</span><textarea class="site-input min-h-[20rem]" data-site-field="rule" bind:value={work.rule} placeholder="매 응답시 AI가 지켜야 할 규칙이나 기믹(상태창 등)"></textarea></label>
+            {:else if tab === 'notes'}
+                <p class="site-help">대화하다가 켜고 끄는 글쓰기 지시입니다. 대화 화면의 "노트" 단추에서 켜고 끄며, 켜고 끈 상태는 채팅마다 따로 기억합니다.</p>
+                <p class="site-help">켜져 있는 동안만 그 내용이 AI에게 갑니다. 매 응답 규칙 바로 뒤에, 적은 그대로 들어가고 방주가 덧붙이는 글은 없습니다.</p>
+                {#each work.notes as note, at (note.id)}
+                    <section class="site-card" data-site-note>
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-sm font-semibold">노트 {at + 1}</span>
+                            <button type="button" class="site-button" data-site-remove-note onclick={() => { work.notes.splice(at, 1) }}><Trash2Icon size={16} /> 빼기</button>
+                        </div>
+                        <label class="site-field"><span>이름 (스위치에 보이는 이름)</span><input class="site-input" data-site-field="note-name" bind:value={note.name} placeholder="예: 전투 묘사 길게" /></label>
+                        <label class="site-field"><span>내용 * (켜져 있을 때 AI에게 가는 글)</span><textarea class="site-input min-h-24" data-site-field="note-content" bind:value={note.content} placeholder="예: 전투 장면은 길고 자세하게 쓴다."></textarea></label>
+                        <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-site-field="note-on" bind:checked={note.on} /> 새 채팅에서 처음부터 켜 두기</label>
+                    </section>
+                {/each}
+                <button type="button" class="site-button self-start" data-site-add-note onclick={() => { work.notes.push(emptyNote()) }}><PlusIcon size={16} /> 노트 추가</button>
             {:else}
                 <p class="site-help">저장하면 봇에 이렇게 들어갑니다. 방주가 붙이는 글은 세 가지뿐입니다: 설명 칸의 구분용 제목 <code>{WORLD_HEADING}</code>, <code>{characterHeading('이름')}</code>, 로어북 맨 위의 <code>@@</code> 표시 줄, 그리고 설명이 적힌 그림이 있을 때의 "{IMAGE_LIST_NAME}" 항목. 에덴챗의 무작위 문법은 RisuAI 문법으로 바뀌고(바뀌면 아래에 알립니다), 그 밖의 글은 적은 그대로입니다.</p>
                 {#if converted.notes.length}
@@ -332,6 +348,23 @@
                 <section class="site-card"><span class="text-sm font-semibold">설명 (모델에 들어감)</span><pre class="site-pre" data-site-result="desc">{converted.desc || '(비어 있음)'}</pre></section>
                 <section class="site-card"><span class="text-sm font-semibold">첫 메시지 {converted.alternateGreetings.length ? `외 ${converted.alternateGreetings.length}개` : ''}</span><pre class="site-pre" data-site-result="first">{converted.firstMessage || '(비어 있음)'}</pre></section>
                 <section class="site-card"><span class="text-sm font-semibold">매 응답 규칙 (모델에 들어감 · 모든 채팅에서 답할 때마다 맨 끝에)</span><pre class="site-pre" data-site-result="rule">{converted.rule || '(비어 있음)'}</pre></section>
+                {#if converted.presetNotes.length}
+                    <section class="site-card">
+                        <span class="text-sm font-semibold">프리셋 노트 {converted.presetNotes.length}개 (켜져 있는 동안만 모델에 들어감 · 매 응답 규칙 바로 뒤에, 적은 그대로)</span>
+                        {#each converted.presetNotes as note (note.id)}
+                            <div class="text-sm">
+                                <span class="font-semibold">{note.name}</span>
+                                <span class="text-textcolor2"> · {note.on ? '새 채팅에서 처음부터 켜 둠' : '새 채팅에서는 꺼 둠'}</span>
+                            </div>
+                            <pre class="site-pre" data-site-result="note">{note.content}</pre>
+                        {/each}
+                        <details>
+                            <summary class="cursor-pointer text-sm text-textcolor2">봇에 실제로 적히는 값 보기</summary>
+                            <p class="site-help mt-2">켜고 끄는 장치는 RisuAI의 조건 문법(<code>{'{{#when…}}'}</code>)으로 봇에 적힙니다. 이 문법은 보내기 전에 풀려서 모델에는 가지 않습니다. 켜진 노트의 내용만 갑니다.</p>
+                            <pre class="site-pre" data-site-result="stored-notes">{converted.rule ? converted.storedRule : (converted.lore.find((entry) => entry.comment === NOTES_LORE_NAME)?.content ?? '')}</pre>
+                        </details>
+                    </section>
+                {/if}
                 <section class="site-card">
                     <span class="text-sm font-semibold">로어북 {converted.lore.length}개</span>
                     {#each converted.lore as entry, at (at)}

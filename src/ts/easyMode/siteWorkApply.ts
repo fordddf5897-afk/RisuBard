@@ -33,7 +33,7 @@ export function applySiteWork(chaId: string, input: SiteWork): ConvertedWork {
     target.alternateGreetings = converted.alternateGreetings
     target.creatorNotes = converted.creatorNotes
     // Sent at the very end of every request, in every chat (see ConvertedWork.rule).
-    target.depth_prompt = { depth: 0, prompt: converted.rule }
+    target.depth_prompt = { depth: 0, prompt: converted.storedRule }
     target.tags = converted.tags
     if (converted.image) target.image = converted.image
     // A picture the form no longer lists goes; pictures and lorebook entries made elsewhere stay.

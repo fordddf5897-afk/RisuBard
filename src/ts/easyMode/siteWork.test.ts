@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-    BANGJU_KEY, DISPLAY_RULE_MARK, IMAGE_LIST_HEADING, IMAGE_LIST_NAME, IMAGE_LIST_RULE, WORLD_HEADING, characterHeading,
+    BANGJU_KEY, DISPLAY_RULE_MARK, IMAGE_LIST_HEADING, IMAGE_LIST_NAME, IMAGE_LIST_RULE, NOTES_LORE_NAME, WORLD_HEADING, characterHeading,
+    emptyNote, noteIsOn, noteVariable, usableNotes,
     convertSiteSyntax, convertSiteWork, emptyLore, emptySiteWork, imageListText, isSiteBased, loreOrder,
     mergeSiteAssets, mergeSiteLore, mergeSiteScripts, readSiteWork, sanitizeSiteWork, siteAssets, siteDisplayScripts, siteWorkEntry, splitKeys,
     type ConvertedScript, type SiteWork,
@@ -277,5 +278,89 @@ describe('display rules (D-2)', () => {
         const scripts = convertSiteWork(sample()).scripts
         expect(mergeSiteScripts([mine, old], scripts)).toEqual([mine, ...scripts])
         expect(mergeSiteScripts(undefined, [])).toEqual([])
+    })
+})
+
+describe('프리셋 노트 (S8)', () => {
+    const withNotes = () => {
+        const work = sample()
+        work.notes = [
+            { id: 'n1', name: '전투 묘사 길게', content: ' 전투 장면은 길고 자세하게 쓴다. ', on: false },
+            { id: 'n2', name: '', content: '답은 세 문단을 넘기지 않는다.', on: true },
+            { id: 'n3', name: '빈 노트', content: '   ', on: true },
+        ]
+        return work
+    }
+
+    it('a new note is off and empty, and old works without notes read as having none', () => {
+        expect(emptyNote()).toMatchObject({ name: '', content: '', on: false })
+        expect(emptySiteWork().notes).toEqual([])
+        const old = JSON.parse(JSON.stringify(sample())) as Record<string, unknown>
+        delete old.notes
+        expect(sanitizeSiteWork(old).notes).toEqual([])
+        expect(sanitizeSiteWork({ notes: [{ id: 'a b::c}', name: 3, content: '글', on: 'yes' }, 'x'] }).notes.map((note) => [note.id, note.name, note.content, note.on])).toEqual([['abc', '', '글', false], [expect.any(String), '', '', false]])
+    })
+
+    it('only notes with content count; a note without a name gets a number', () => {
+        expect(usableNotes(withNotes()).map((note) => [note.id, note.name, note.content, note.on])).toEqual([
+            ['n1', '전투 묘사 길게', '전투 장면은 길고 자세하게 쓴다.', false],
+            ['n2', '노트 2', '답은 세 문단을 넘기지 않는다.', true],
+        ])
+        // the number is the note's place in the form, as the editor shows it, even when an earlier note is left out
+        expect(usableNotes({ notes: [{ id: 'a', name: '', content: '', on: false }, { id: 'b', name: '', content: '글', on: false }] }).map((note) => note.name)).toEqual(['노트 2'])
+    })
+
+    it('a note is on or off by its chat variable, and by its own setting until one is chosen', () => {
+        expect(noteVariable('n1')).toBe('bangju_note_n1')
+        expect(noteVariable('a b::c}')).toBe('bangju_note_abc')
+        expect(noteIsOn({ on: false }, '1')).toBe(true)
+        expect(noteIsOn({ on: true }, '0')).toBe(false)
+        expect(noteIsOn({ on: true }, 'null')).toBe(true)
+        expect(noteIsOn({ on: false }, 'null')).toBe(false)
+        expect(noteIsOn({ on: true }, undefined)).toBe(true)
+    })
+
+    it('with a rule, the notes follow it in the same place: the rule as written, then each note only while it is on', () => {
+        const converted = convertSiteWork(withNotes())
+        expect(converted.rule).toBe('상태창을 매번 출력한다.')
+        expect(converted.storedRule).toBe(
+            '상태창을 매번 출력한다.'
+            + '{{#when::keep::{{getvar::bangju_note_n1}}::is::1}}\n전투 장면은 길고 자세하게 쓴다.{{/when}}'
+            + '{{#when::keep::{{getvar::bangju_note_n2}}::isnot::0}}\n답은 세 문단을 넘기지 않는다.{{/when}}',
+        )
+        expect(converted.lore.some((entry) => entry.comment === NOTES_LORE_NAME)).toBe(false)
+        expect(converted.notes).toContain('내용이 빈 프리셋 노트 1개는 넣지 않았습니다.')
+    })
+
+    it('without a rule, the notes are one always-on entry at the very end that is empty while every note is off', () => {
+        const work = withNotes()
+        work.rule = ''
+        const converted = convertSiteWork(work)
+        expect(converted.storedRule).toBe('')
+        const entry = converted.lore.find((item) => item.comment === NOTES_LORE_NAME)
+        expect(entry).toMatchObject({ key: '', alwaysActive: true, extentions: { bangju: true } })
+        expect(entry?.content).toBe(
+            '@@depth 0\n'
+            + '{{#when::keep::{{getvar::bangju_note_n1}}::is::1}}전투 장면은 길고 자세하게 쓴다.\n{{/when}}'
+            + '{{#when::keep::{{getvar::bangju_note_n2}}::isnot::0}}답은 세 문단을 넘기지 않는다.\n{{/when}}',
+        )
+    })
+
+    it('a work without notes is stored exactly as before', () => {
+        const converted = convertSiteWork(sample())
+        expect(converted.storedRule).toBe(converted.rule)
+        expect(converted.presetNotes).toEqual([])
+        expect(converted.lore.some((entry) => entry.comment === NOTES_LORE_NAME)).toBe(false)
+        expect(converted.notes.some((note) => note.includes('프리셋 노트'))).toBe(false)
+    })
+
+    it('에덴챗 random syntax inside a note is changed like everywhere else, and the form keeps what was typed', () => {
+        const work = sample()
+        work.notes = [{ id: 'n1', name: '주사위', content: '판정은 {{random:1-20}} 으로 한다.', on: false }]
+        const converted = convertSiteWork(work)
+        expect(converted.presetNotes[0].content).toBe('판정은 {{randint::1::20}} 으로 한다.')
+        expect(converted.storedRule.endsWith('\n판정은 {{randint::1::20}} 으로 한다.{{/when}}')).toBe(true)
+        expect(work.notes[0].content).toBe('판정은 {{random:1-20}} 으로 한다.')
+        expect(readSiteWork({ extentions: { [BANGJU_KEY]: siteWorkEntry(work) } })?.notes).toEqual(work.notes)
     })
 })
