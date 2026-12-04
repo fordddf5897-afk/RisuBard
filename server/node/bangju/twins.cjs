@@ -5,11 +5,14 @@
 //
 // "똑같다"의 뜻: 카드에 적힌 내용이 전부 같다(이름, 설명, 첫 메시지, 로어북, 정규식, 트리거, 그림 목록 등).
 // 쓰다 보면 바뀌는 값과 가져올 때마다 새로 붙는 번호는 내용으로 치지 않는다. 채팅도 견주지 않는다.
+// 태그도 내용으로 치지 않는다: 쓰는 사람이 정리하려고 붙이는 이름표라서, 태그만 다른 두 카드는 같은 봇이다.
 // 한 글자라도 다르면 같다고 하지 않는다(놓치는 쪽으로 틀리지, 다른 봇을 같다고 하지는 않는다).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const PRINT_VERSION = 2;
 
 // Not content: state that changes with use, and ids given anew at every import.
 const NOT_CONTENT = new Set([
@@ -42,6 +45,14 @@ function contentPrint(metadata) {
     if (!text(metadata.name) || (!text(metadata.desc) && !text(metadata.firstMessage))) return '';
     const content = {};
     for (const key of Object.keys(metadata)) if (!NOT_CONTENT.has(key)) content[key] = metadata[key];
+    // Tags are the user's own sorting labels (edited in the easy mode and in the archive): two cards that
+    // differ only in their tags are still the same bot. A site-based work keeps the same labels in its form.
+    delete content.tags;
+    const bangju = content.extentions?.bangju;
+    if (bangju && typeof bangju === 'object' && !Array.isArray(bangju) && bangju.site && typeof bangju.site === 'object' && !Array.isArray(bangju.site)) {
+        const { genre: _genre, tags: _tags, ...form } = bangju.site;
+        content.extentions = { ...content.extentions, bangju: { ...bangju, site: form } };
+    }
     // Imported voice data gets a random id each time.
     if (content.vits && typeof content.vits === 'object' && !Array.isArray(content.vits)) {
         const { id: _id, ...rest } = content.vits;
@@ -65,7 +76,8 @@ function createTwins({ cacheFile, logger = console } = {}) {
             prints = new Map();
             try {
                 const stored = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-                if (stored?.schemaVersion === 1) for (const [key, value] of Object.entries(stored.prints || {})) prints.set(key, value);
+                // Version 2: tags no longer count as content. Prints kept by version 1 are made again.
+                if (stored?.schemaVersion === PRINT_VERSION) for (const [key, value] of Object.entries(stored.prints || {})) prints.set(key, value);
             } catch { /* nothing kept yet */ }
         }
         return prints;
@@ -76,7 +88,7 @@ function createTwins({ cacheFile, logger = console } = {}) {
         try {
             fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
             const temporary = `${cacheFile}.tmp`;
-            fs.writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, prints: Object.fromEntries(known()) }));
+            fs.writeFileSync(temporary, JSON.stringify({ schemaVersion: PRINT_VERSION, prints: Object.fromEntries(known()) }));
             fs.renameSync(temporary, cacheFile);
         } catch (error) { logger.warn?.('[bangju] could not keep the content prints:', error?.message || error); }
     }

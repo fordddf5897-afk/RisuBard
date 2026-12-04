@@ -27,6 +27,12 @@ ok('a different name is a different bot', contentPrint(card({ name: '아리아 2
 ok('a number that differs is a different bot', contentPrint(card({ globalLore: [{ key: '도서관', content: '오래된 도서관이다.', insertorder: 200, alwaysActive: false }] })) !== base);
 ok('the order of lorebook entries matters', contentPrint(card({ globalLore: [{ key: 'a', content: '1' }, { key: 'b', content: '2' }] })) !== contentPrint(card({ globalLore: [{ key: 'b', content: '2' }, { key: 'a', content: '1' }] })));
 ok('imported voice data differs only by its random id: the same', contentPrint(card({ vits: { name: 'Imported VITS', files: { a: 'x' }, id: 'r1' } })) === contentPrint(card({ vits: { name: 'Imported VITS', files: { a: 'x' }, id: 'r2' } })));
+ok('tags are sorting labels, not content: a card with other tags, or none, is the same bot', contentPrint(card({ tags: ['판타지', '즐겨찾기'] })) === base && contentPrint(card({ tags: [] })) === base && contentPrint(Object.fromEntries(Object.entries(card()).filter(([key]) => key !== 'tags'))) === base);
+{
+    const site = change => card({ extentions: { bangju: { base: 'site', site: { title: '사서', genre: '판타지', tags: ['도서관'], world: '오래된 도서관', ...change } } } });
+    ok('a site-based work keeps the same labels in its form: they do not count either, the rest of the form does',
+        contentPrint(site({ genre: '', tags: ['도서관', '새 태그'] })) === contentPrint(site({})) && contentPrint(site({ world: '새 도서관' })) !== contentPrint(site({})) && contentPrint(site({})) !== base);
+}
 ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: 'x', name: '새 캐릭터', desc: '', firstMessage: '' }) === '' && contentPrint({ name: '', desc: 'x' }) === '' && contentPrint(null) === '' && contentPrint([]) === '');
 
 (async () => {
@@ -46,7 +52,16 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
     ok('a bot in use and the archived bots with the same content find each other', JSON.stringify(found.active) === '{"a1":["r1","r3"]}' && JSON.stringify(found.archived) === '{"r1":["a1"],"r3":["a1"]}', JSON.stringify(found));
     ok('two archived bots alike with nothing in use alike would not be reported', !('r2' in found.archived) && !('a2' in found.active));
     const kept = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 1 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
+    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 2 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
+    {
+        // prints kept by the earlier rule (tags counted as content) are not reused
+        const old = path.join(path.dirname(cacheFile), 'old-prints.json');
+        fs.writeFileSync(old, JSON.stringify({ schemaVersion: 1, prints: { 'a:a1': { stamp: 'x', print: 'stale' } } }));
+        const again = createTwins({ cacheFile: old });
+        again.look(active, archived, { force: true });
+        await settle(again);
+        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 2, JSON.stringify(again.twins()));
+    }
 
     // a restart: nothing is read again while the files are unchanged
     const again = createTwins({ cacheFile });

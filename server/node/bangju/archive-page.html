@@ -7,7 +7,7 @@
 <style>
   :root { color-scheme: light dark; --line: #8883; --soft: #8881; --accent: #3d6fe0; --muted: #808590; --danger: #c0392b; }
   * { box-sizing: border-box; }
-  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0 auto; padding: 12px 12px 96px; max-width: 780px; }
+  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0 auto; padding: 12px 12px 150px; max-width: 780px; }
   header { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 10px; }
   h1 { font-size: 19px; margin: 0; flex: 1; }
   header a { color: var(--accent); text-decoration: none; font-size: 14px; }
@@ -53,9 +53,25 @@
   .dock .inner { max-width: 756px; margin: 0 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dock .picked-note { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
   .dock button { flex: 1 1 0; white-space: nowrap; }
+  .dock .top { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; min-height: 28px; }
+  .dock .top .picked-note { flex: 1 1 auto; }
+  .dock .top button { flex: 0 0 auto; font-size: 13px; padding: 3px 10px; }
+  .dock #editNote { color: inherit; }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; margin: 0; font-family: inherit; }
   details summary { cursor: pointer; }
   .hidden { display: none !important; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 16px; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); background: Canvas; color: CanvasText; }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog h2 { margin: 0 0 6px; font-size: 17px; }
+  dialog input[type=text], dialog select { width: 100%; margin: 8px 0 0; }
+  dialog .modes { display: flex; gap: 6px; margin: 10px 0 0; }
+  dialog .modes button { flex: 1; }
+  dialog .modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; max-height: 170px; overflow: auto; }
+  .chips button { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+  .chips button.start { border-color: var(--accent); }
+  .chips button i { font-style: normal; color: var(--muted); }
+  dialog .actions { justify-content: flex-end; margin: 12px 0 0; }
 </style>
 </head>
 <body>
@@ -113,12 +129,40 @@
   </details>
   <div class="dock">
     <div class="inner">
-      <span id="selected" class="picked-note"></span>
+      <div class="top">
+        <span id="selected" class="picked-note"></span>
+        <button id="undoButton" type="button" class="hidden">방금 고친 것 되돌리기</button>
+      </div>
+      <div id="editNote" class="picked-note hidden"></div>
       <button id="keepOnlyButton">고른 것만 남기기</button>
+      <button id="tagsButton" type="button">태그 고치기</button>
+      <button id="folderButton" type="button">폴더 바꾸기</button>
       <button id="moveButton" class="primary"></button>
     </div>
   </div>
 </div>
+
+<!-- 보관된 봇 고치기: 태그 넣기·빼기 -->
+<dialog id="tagsDialog">
+  <h2>보관된 봇의 태그 고치기</h2>
+  <p class="note" id="tagsNote"></p>
+  <div class="modes">
+    <button type="button" id="tagsModeAdd" aria-pressed="true">넣기</button>
+    <button type="button" id="tagsModeRemove" aria-pressed="false">빼기</button>
+  </div>
+  <input id="tagsInput" type="text" autocomplete="off" placeholder="태그를 쉼표로 나눠 적기 (예: 판타지, 완결)">
+  <div class="chips" id="tagsSuggest"></div>
+  <p class="note" id="tagsPlan"></p>
+  <div class="actions"><button type="button" id="tagsCancel">닫기</button><button type="button" id="tagsApply" class="primary">적용</button></div>
+</dialog>
+<!-- 보관된 봇 고치기: 불러올 때 들어갈 폴더 -->
+<dialog id="folderDialog">
+  <h2>불러올 때 들어갈 폴더</h2>
+  <p class="note" id="folderNote"></p>
+  <select id="folderChoice" aria-label="들어갈 폴더"></select>
+  <p class="note" id="folderPlan" style="margin-top:8px"></p>
+  <div class="actions"><button type="button" id="folderCancel">닫기</button><button type="button" id="folderApply" class="primary">적용</button></div>
+</dialog>
 
 <script>
 (() => {
@@ -178,6 +222,7 @@
       $('main').classList.remove('hidden');
       await refresh();
       await showLastRun();
+      await loadUndo();
     } catch (error) { $('loginError').textContent = error.message; }
     finally { signingIn = false; $('loginButton').disabled = false; }
   }
@@ -472,9 +517,18 @@
   function count() {
     const items = tab === 'active' ? data.active : data.archived;
     const bytes = items.filter(item => picked.has(item.id)).reduce((total, item) => total + (item.cardBytes || 0), 0);
-    $('selected').textContent = picked.size ? picked.size + '개 고름 · ' + mb(bytes) : '옮길 봇을 고르세요';
+    $('selected').textContent = picked.size ? picked.size + '개 고름 · ' + mb(bytes) : (tab === 'active' ? '옮길 봇을 고르세요' : '불러오거나 고칠 봇을 고르세요');
     $('moveButton').disabled = busy || !picked.size;
     $('keepOnlyButton').disabled = busy || !picked.size;
+    // 태그와 들어갈 폴더는 보관된 봇만 여기서 고친다(쓰는 봇은 간편 모드에서).
+    for (const id of ['tagsButton', 'folderButton']) {
+      $(id).classList.toggle('hidden', tab !== 'archived');
+      $(id).disabled = busy || !picked.size;
+    }
+    $('undoButton').disabled = busy;
+    // 되돌리기 단추는 고친 것이 있는 보관함 탭에서만 보인다.
+    $('undoButton').classList.toggle('hidden', tab !== 'archived' || !lastEdit);
+    $('editNote').classList.toggle('hidden', tab !== 'archived' || !$('editNote').textContent);
   }
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -486,6 +540,8 @@
     'Bot folder not found': '봇 폴더를 찾지 못했습니다.',
     'Archived folder not found': '보관된 폴더를 찾지 못했습니다.',
     'Bot is not in the archive': '보관함에 없는 봇입니다.',
+    'Card file does not match its checksum': '봇 파일이 검사값과 달라서 건드리지 않았습니다(앱 밖에서 바뀐 파일입니다).',
+    'Card file is not readable': '봇 파일을 읽지 못했습니다.',
   };
   // 옮기기 전에 받아 둔 목록에서 이름을 찾는다(결과가 올 때는 아직 목록을 새로 받기 전이다).
   const nameOfBot = id => ((data && (data.active.find(item => item.id === id) || data.archived.find(item => item.id === id))) || {}).name || id;
@@ -695,6 +751,227 @@
     finally { busy = false; count(); $('recheckButton').disabled = false; try { await refresh(); } catch {} }
   }
 
+  // --- 보관된 봇 고치기: 태그, 불러올 때 들어갈 폴더 ---
+  // 서버가 고치기를 받지 않은 까닭(서버의 영어 문구 → 화면에 보일 말).
+  const EDIT_ERRORS = {
+    'A move is still being settled; try again in a few seconds': '방금 옮긴 것을 서버가 정리하는 중입니다. 몇 초 뒤에 다시 눌러 주세요.',
+    'Storage is busy; try again shortly': '저장소가 다른 일을 하는 중입니다. 잠시 뒤에 다시 눌러 주세요.',
+    'An interrupted move must be continued or dismissed first': '중간에 끊긴 옮기기가 있습니다. 위의 "이어서 하기"나 "그만두기"를 먼저 눌러 주세요.',
+    'Folder not found': '그 폴더가 앱에 없습니다. 이 화면을 새로 고친 뒤 다시 골라 주세요.',
+    'No tag given': '태그를 적어 주세요.',
+    'A tag is too long': '태그가 너무 깁니다(100자까지).',
+    'Too many tags at once': '한 번에 50개까지 넣거나 뺄 수 있습니다.',
+    'Nothing to undo': '되돌릴 것이 없습니다.',
+  };
+  // 간편 모드와 같은 규칙: 쉼표나 줄바꿈으로 나누고, 앞의 #과 빈칸, 되풀이는 뺀다.
+  const cleanTag = tag => tag.trim().replace(/^#+/, '').trim();
+  const parseTags = input => { const tags = []; for (const part of input.split(/[,\n]/)) { const tag = cleanTag(part); if (tag && !tags.includes(tag)) tags.push(tag); } return tags; };
+  const typingPiece = input => cleanTag(input.slice(Math.max(input.lastIndexOf(','), input.lastIndexOf('\n')) + 1));
+
+  // 마지막으로 고친 것을 되돌리는 단추(아래 띠에 있어 언제나 보인다). 서버가 기억하고 있으므로 화면을 다시 열어도 남아 있다.
+  let lastEdit = null;
+  const describeEdit = last => (last.kind === 'tags'
+    ? '태그 ' + (last.mode === 'add' ? '넣기' : '빼기') + ' [' + (last.tags || []).join(', ') + ']'
+    : '들어갈 폴더를 "' + (last.folderId ? (last.folderName || '(이름 없는 폴더)') : '폴더 없음') + '"로 정한 것') + ' · ' + last.count + '개';
+  function showUndo(last) {
+    lastEdit = last || null;
+    $('undoButton').title = lastEdit ? describeEdit(lastEdit) : '';
+    if (data) count();
+  }
+  async function loadUndo() { try { showUndo((await call('/api/bangju/archive/status')).lastEdit); } catch {} }
+  // 고친 결과의 첫 줄을 아래 띠에도 잠깐 보여 준다(자세한 결과는 목록 아래에 있다). 다음 일을 시작하면 지운다.
+  function noteEdit(text) { $('editNote').textContent = text || ''; if (data) count(); }
+
+  // 고치기 요청 하나를 보내고 결과를 보여 준다. 많으면 오래 걸리므로 몇 개째인지 물어 가며 기다린다.
+  async function edit(waitingWord, url, body, describe) {
+    if (busy) return;
+    $('editNote').textContent = waitingWord + ' 중입니다…';
+    busy = true; count();
+    const kept = new Set(picked);
+    const startedAt = Date.now();
+    let progress = '';
+    const waiting = () => { $('result').textContent = waitingWord + ' 중입니다… ' + Math.round((Date.now() - startedAt) / 1000) + '초 지남' + (progress ? '\n' + progress : ''); };
+    waiting();
+    const timer = setInterval(waiting, 1000);
+    const poller = setInterval(async () => {
+      try {
+        const status = await call('/api/bangju/archive/status');
+        if (status.running && status.running.total) progress = status.running.done + ' / ' + status.running.total + '개';
+        else if (status.queued) progress = '앞선 작업이 끝나기를 기다리는 중';
+      } catch {}
+    }, 2000);
+    try {
+      const answer = await call(url, body);
+      const lines = describe(answer);
+      for (const item of (answer.failed || []).slice(0, 10)) lines.push('  못 고침: ' + (item.name || nameOfBot(item.id)) + ' — ' + (FAIL_REASONS[item.error] || item.error));
+      if ((answer.failed || []).length > 10) lines.push('  … 그 밖에 ' + (answer.failed.length - 10) + '개');
+      $('result').textContent = lines.join('\n');
+      $('editNote').textContent = lines[0];
+      showUndo(answer.undo || null);
+    } catch (error) {
+      $('result').textContent = '고치지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message);
+      $('editNote').textContent = $('result').textContent;
+    } finally {
+      clearInterval(timer); clearInterval(poller);
+      busy = false;
+      try {
+        await refresh();
+        // 고른 것은 그대로 둔다(이어서 다른 것을 고칠 수 있게).
+        if (tab === 'archived') { picked = new Set(data.archived.filter(item => kept.has(item.id)).map(item => item.id)); render(); }
+      } catch { count(); }
+    }
+  }
+
+  // 태그 고치는 창. 고른 봇이 가진 태그는 100개 이하를 골랐을 때 서버에서 전부 읽어 온다(목록에는 봇마다 앞의 8개만 있다).
+  let tagMode = 'add';
+  let tagsOfPicked = new Map();   // 봇 id -> 태그들
+  let tagsExact = false;
+  const pickedArchived = () => data.archived.filter(item => picked.has(item.id));
+  // 아는 태그와 그 태그를 가진 봇 수, 많은 순. 넣기: 쓰는 것과 보관함 전체에서. 빼기: 고른 봇에서.
+  function knownTags() {
+    const counts = new Map();
+    const lists = tagMode === 'add' ? data.active.concat(data.archived).map(item => item.tags || []) : [...tagsOfPicked.values()];
+    for (const list of lists) for (const tag of new Set(list.map(cleanTag))) if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([tag, count]) => ({ tag, count }));
+  }
+  function drawTags() {
+    $('tagsModeAdd').setAttribute('aria-pressed', String(tagMode === 'add'));
+    $('tagsModeRemove').setAttribute('aria-pressed', String(tagMode === 'remove'));
+    const typed = typingPiece($('tagsInput').value).toLocaleLowerCase();
+    const written = new Set(parseTags($('tagsInput').value));
+    const starts = [], inside = [];
+    for (const item of knownTags()) {
+      const at = typed ? item.tag.toLocaleLowerCase().indexOf(typed) : 0;
+      if (written.has(item.tag) && item.tag.toLocaleLowerCase() !== typed) continue;
+      if (at === 0) starts.push({ ...item, start: Boolean(typed) }); else if (at > 0) inside.push(item);
+    }
+    const box = $('tagsSuggest');
+    box.textContent = '';
+    for (const item of starts.concat(inside).slice(0, 60)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      if (item.start) chip.className = 'start';
+      chip.dataset.tag = item.tag;
+      chip.append(item.tag + ' ');
+      const number = document.createElement('i');
+      number.textContent = item.count;
+      chip.append(number);
+      // 고르면 적고 있던 조각이 그 태그로 바뀌고, 다음 태그를 적을 자리가 된다.
+      chip.addEventListener('click', () => {
+        const input = $('tagsInput');
+        const cut = Math.max(input.value.lastIndexOf(','), input.value.lastIndexOf('\n')) + 1;
+        input.value = parseTags(input.value.slice(0, cut)).filter(tag => tag !== item.tag).concat(item.tag).join(', ') + ', ';
+        input.focus();
+        drawTags();
+      });
+      box.append(chip);
+    }
+    if (!box.children.length) {
+      const none = document.createElement('span');
+      none.className = 'note';
+      none.textContent = tagMode === 'remove' && !tagsOfPicked.size ? '고른 봇에 태그가 없습니다.' : (typed ? '비슷한 태그가 없습니다. 적은 그대로 새 태그가 됩니다.' : '아직 쓰는 태그가 없습니다.');
+      if (tagMode === 'remove' && typed) none.textContent = '고른 봇에 그런 태그가 보이지 않습니다.';
+      box.append(none);
+    }
+    const tags = parseTags($('tagsInput').value);
+    const total = picked.size;
+    let plan = '';
+    if (tags.length && tagsExact) {
+      let change = 0;
+      for (const list of tagsOfPicked.values()) {
+        const have = new Set(list.map(cleanTag));
+        if (tagMode === 'add' ? tags.some(tag => !have.has(tag)) : tags.some(tag => have.has(tag))) change += 1;
+      }
+      plan = '바뀌는 봇 ' + change + '개 · 이미 그런 봇 ' + (total - change) + '개';
+    } else if (tags.length) plan = '고른 ' + total + '개에 적용합니다. 이미 그런 봇은 그대로 둡니다.';
+    $('tagsPlan').textContent = plan;
+    $('tagsApply').disabled = !tags.length;
+    $('tagsApply').textContent = tagMode === 'add' ? '넣기' : '빼기';
+  }
+  async function openTags() {
+    if (busy || tab !== 'archived' || !picked.size) return;
+    noteEdit('');
+    const items = pickedArchived();
+    tagMode = 'add';
+    tagsOfPicked = new Map(items.map(item => [item.id, item.tags || []]));
+    tagsExact = false;
+    $('tagsInput').value = '';
+    $('tagsNote').textContent = '고른 보관 봇 ' + items.length + '개. 쓰는 봇의 태그는 간편 모드에서 고칩니다.';
+    drawTags();
+    $('tagsDialog').showModal();
+    if (items.length <= 100) {
+      try {
+        const answer = await call('/api/bangju/archive/tags/read', { ids: items.map(item => item.id) });
+        if (!$('tagsDialog').open) return;
+        for (const [id, tags] of Object.entries(answer.tags || {})) tagsOfPicked.set(id, tags);
+        tagsExact = items.every(item => Array.isArray((answer.tags || {})[item.id]));
+      } catch { /* 목록에 보이는 태그로 한다 */ }
+    }
+    if (!tagsExact) $('tagsNote').textContent += ' 목록에는 봇마다 앞의 태그 8개까지만 보입니다. 그 뒤의 태그도 이름을 적으면 뺄 수 있습니다.';
+    drawTags();
+  }
+  function applyTags() {
+    const tags = parseTags($('tagsInput').value);
+    if (!tags.length) return;
+    const mode = tagMode;
+    const ids = pickedArchived().map(item => item.id);
+    $('tagsDialog').close();
+    const word = '태그 ' + (mode === 'add' ? '넣기' : '빼기');
+    edit(word, '/api/bangju/archive/tags/edit', { ids, mode, tags }, answer => [
+      word + ' [' + answer.tags.join(', ') + ']: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+        + ' (' + ((answer.totalMs || 0) / 1000).toFixed(1) + '초)',
+      '보관된 봇의 파일에 적었습니다. 불러오면 이 태그 그대로 돌아옵니다.',
+    ]);
+  }
+
+  // 들어갈 폴더 정하는 창. 앱에 지금 있는 폴더와 "폴더 없음" 가운데서 고른다. 폴더 자체는 여기서 만들거나 고치지 않는다.
+  function openFolder() {
+    if (busy || tab !== 'archived' || !picked.size) return;
+    noteEdit('');
+    const items = pickedArchived();
+    const choice = $('folderChoice');
+    choice.textContent = '';
+    const options = (data.folders || []).map(folder => [folder.id, folder.name || '(이름 없는 폴더)']).concat([['', '폴더 없음']]);
+    for (const [id, name] of options) { const option = document.createElement('option'); option.value = id; option.textContent = name; choice.append(option); }
+    // 고른 봇이 모두 같은 폴더에 있으면 그 폴더를, 아니면 첫 폴더를 먼저 보여 준다.
+    const now = new Map();
+    for (const item of items) { const key = groupOf(item); now.set(key, (now.get(key) || 0) + 1); }
+    if (now.size === 1) choice.value = [...now.keys()][0];
+    $('folderNote').textContent = '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 폴더를 만들거나 이름을 바꾸는 일은 앱(간편 모드)에서 합니다.'
+      + ((data.folders || []).length ? '' : ' 지금 앱에 폴더가 하나도 없습니다.');
+    $('folderPlan').textContent = '지금: ' + [...now].map(([key, number]) => (key ? folderNames.get(key) : '폴더 없음') + ' ' + number + '개').join(' · ');
+    $('folderDialog').showModal();
+  }
+  function applyFolder() {
+    const folderId = $('folderChoice').value;
+    const ids = pickedArchived().map(item => item.id);
+    $('folderDialog').close();
+    edit('들어갈 폴더 정하기', '/api/bangju/archive/folder', { ids, folderId }, answer => [
+      '들어갈 폴더 "' + (answer.folderId ? (answer.folderName || '(이름 없는 폴더)') : '폴더 없음') + '": 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개'
+        + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+      '불러올 때 이 폴더의 맨 뒤로 들어갑니다. 그때 폴더가 지워져 있으면 폴더 밖으로 들어갑니다.',
+    ]);
+  }
+  function undoEdit() {
+    if (busy || !lastEdit || !confirm(describeEdit(lastEdit) + '\n\n이것을 되돌릴까요? 그 뒤에 또 바뀐 봇은 그대로 둡니다.')) return;
+    edit('되돌리기', '/api/bangju/archive/edit/undo', {}, answer => [
+      '되돌리기: 되돌린 봇 ' + answer.restored + '개' + (answer.skipped ? ', 그 뒤에 또 바뀌었거나 이미 불러온 봇 ' + answer.skipped + '개는 그대로 둠' : '')
+        + (answer.failed.length ? ', 못 되돌린 봇 ' + answer.failed.length + '개' : ''),
+    ]);
+  }
+
+  $('tagsButton').addEventListener('click', openTags);
+  $('folderButton').addEventListener('click', openFolder);
+  $('undoButton').addEventListener('click', undoEdit);
+  $('tagsInput').addEventListener('input', drawTags);
+  $('tagsInput').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); applyTags(); } });
+  $('tagsModeAdd').addEventListener('click', () => { tagMode = 'add'; drawTags(); });
+  $('tagsModeRemove').addEventListener('click', () => { tagMode = 'remove'; drawTags(); });
+  $('tagsApply').addEventListener('click', applyTags);
+  $('tagsCancel').addEventListener('click', () => $('tagsDialog').close());
+  $('folderApply').addEventListener('click', applyFolder);
+  $('folderCancel').addEventListener('click', () => $('folderDialog').close());
+
   $('recheckButton').addEventListener('click', recheck);
   $('loginButton').addEventListener('click', login);
   $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
@@ -724,7 +1001,7 @@
     $('version').textContent = (info.commit ? '버전 ' + info.commit + ' · ' : '') + '코드 ' + (info.code || '?')
       + (info.builtAt ? ' · ' + new Date(info.builtAt).toLocaleString('ko-KR') : '');
   }).catch(() => {});
-  $('moveButton').addEventListener('click', () => move([...picked], tab === 'active' ? 'archive' : 'restore'));
+  $('moveButton').addEventListener('click', () => { noteEdit(''); move([...picked], tab === 'active' ? 'archive' : 'restore'); });
   $('keepOnlyButton').addEventListener('click', () => {
     const rest = data.active.filter(item => !picked.has(item.id)).map(item => item.id);
     move(rest, 'archive', false, '고른 ' + picked.size + '개만 남기고, 나머지 ' + rest.length + '개를 보관할까요?');

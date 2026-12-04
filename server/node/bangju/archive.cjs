@@ -15,6 +15,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const fileStore = require('../file-store.cjs');
+const tagEdit = require('./tag-edit.cjs');
 
 // 작업용 자리: 그림 이름표, 진행 기록, 마지막 결과. 앱의 백업에는 들어가지 않는다.
 const ARCHIVE_DIRECTORY = path.join('bangju', 'archive');
@@ -73,6 +75,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     const referencesRoot = path.join(storeRoot, 'references');
     const indexPath = path.join(storeRoot, 'index.json');
     const journalPath = path.join(archiveRoot, 'journal.json');
+    const editJournalPath = path.join(archiveRoot, 'edit-journal.json');
 
     // Earlier versions kept the bot folders under bangju/archive/. Move them (three
     // renames on the same disk) so that the app's backup carries them.
@@ -418,6 +421,13 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     function recover() {
         const migrated = migrateLayout();
         const journal = readJson(journalPath);
+        // An edit of archived bots (tags) that the server did not finish: every bot's file is whole,
+        // but the list may still show the old tags of the last few. Read those again.
+        const editJournal = readJson(editJournalPath);
+        if (editJournal) {
+            try { if (Array.isArray(editJournal.ids)) repairFacts(editJournal.ids); } catch { /* "다시 확인" or the next edit corrects the list */ }
+            fs.rmSync(editJournalPath, { force: true });
+        }
         const index = reconcileIndex();
         // Kept image names whose bot is not archived (a move stopped half way):
         // give the images back to the app and drop the extra names.
@@ -720,9 +730,181 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         try { return referencedAssets(); } catch { return new Set(); }
     }
 
+    // --- 보관된 봇 고치기: 태그, 그리고 불러올 때 들어갈 폴더 ---
+    // 태그는 보관된 봇 자신의 파일(metadata.json)에 있다. 앱이 그 파일을 쓸 때와 같은 방법으로 쓴다
+    // (file-store: 임시 파일에 써서 확인한 뒤 바꿔 끼우고, 검사값(.sha256)을 새로 적고, 직전 내용은 .bak으로 남긴다).
+    // 목록(index.json)의 태그는 보여 주기용 사본이라 같이 고친다. 봇의 다른 파일(채팅, 그림)은 건드리지 않는다.
+    // 들어갈 폴더는 목록에만 적혀 있는 값(order)이라 목록만 고친다.
+    function cardRelative(entry) {
+        inside(archivedCharacters, path.join(archivedCharacters, entry.directory));
+        return path.join(STORE_DIRECTORY, 'characters', entry.directory, 'metadata.json');
+    }
+    function readCard(entry) {
+        let card;
+        try { card = fileStore.readVerifiedJson(root, cardRelative(entry)); }
+        catch (error) {
+            // Refused rather than repaired: a file that differs from its checksum was changed outside the app.
+            if (error?.checksumMismatch) throw new Error('Card file does not match its checksum');
+            if (error?.code === 'ENOENT') throw new Error('Archived folder not found');
+            throw error;
+        }
+        if (!card || typeof card !== 'object' || Array.isArray(card)) throw new Error('Card file is not readable');
+        return card;
+    }
+    function writeCard(entry, card) {
+        const written = fileStore.atomicWriteJson(root, cardRelative(entry), card);
+        entry.tags = listFacts(card).tags;
+        entry.cardBytes = written.bytes;
+    }
+    const namedEntries = ids => {
+        if (!Array.isArray(ids) || !ids.length || ids.some(id => !validId(id))) throw new Error('Invalid bot ID');
+        return [...new Set(ids)];
+    };
+
+    // The list facts (tags, card size) of the named bots, read again from their files.
+    function repairFacts(ids) {
+        const index = reconcileIndex();
+        const byId = new Map(index.characters.map(entry => [entry.id, entry]));
+        let repaired = 0;
+        for (const id of ids) {
+            const entry = byId.get(id);
+            if (!entry) continue;
+            try {
+                const file = path.join(archivedCharacters, entry.directory, 'metadata.json');
+                const facts = listFacts(JSON.parse(fs.readFileSync(file, 'utf8')));
+                const cardBytes = fs.statSync(file).size;
+                if (JSON.stringify(entry.tags || []) !== JSON.stringify(facts.tags) || entry.cardBytes !== cardBytes) {
+                    entry.tags = facts.tags;
+                    entry.cardBytes = cardBytes;
+                    repaired += 1;
+                }
+            } catch { /* unreadable: left as listed */ }
+        }
+        if (repaired) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        return repaired;
+    }
+
+    // Runs `change(card, entry) -> { changed, before, after }` on each named bot's card and keeps the list in step.
+    // One bot at a time; a bot whose card cannot be read or written is reported and the rest go on.
+    async function editCards(ids, change, pause) {
+        const unique = namedEntries(ids);
+        const index = reconcileIndex();
+        const characters = index.characters;
+        const byId = new Map(characters.map(entry => [entry.id, entry]));
+        const saveIndex = () => atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters });
+        const edited = [];
+        const failed = [];
+        let unchanged = 0;
+        atomicWriteJson(editJournalPath, { schemaVersion: 1, startedAt: Date.now(), ids: unique });
+        let step = 0;
+        let unsaved = 0;
+        for (const id of unique) {
+            step += 1;
+            const entry = byId.get(id);
+            try {
+                if (!entry) throw new Error('Bot is not in the archive');
+                const card = readCard(entry);
+                const result = change(card, entry);
+                if (!result.changed) unchanged += 1;
+                else {
+                    writeCard(entry, card);
+                    unsaved += 1;
+                    edited.push({ id, name: entry.name || entry.directory, before: result.before, after: result.after });
+                }
+            } catch (error) {
+                failed.push({ id, name: entry?.name || '', error: String(error?.message || error) });
+            }
+            if (unsaved >= 25 && step < unique.length) { saveIndex(); unsaved = 0; }
+            if (pause && step < unique.length) await pause();
+        }
+        if (unsaved) saveIndex();
+        fs.rmSync(editJournalPath, { force: true });
+        return { edited, unchanged, failed };
+    }
+
+    // Adds tags to, or removes them from, the named archived bots. Bots that already are as wanted are left untouched.
+    function editTags({ ids, mode, tags, pause }) {
+        if (mode !== 'add' && mode !== 'remove') throw new Error('mode must be add or remove');
+        const wanted = tagEdit.requestedTags(tags);
+        return editCards(ids, card => tagEdit.editCard(card, mode, wanted), pause);
+    }
+
+    // Puts back what a tag edit replaced, in the bots that still are as that edit left them.
+    // `edited`: what editTags returned ([{ id, before, after }]). `unchanged` then counts the bots edited again since.
+    async function undoTags({ edited, pause }) {
+        const byId = new Map((Array.isArray(edited) ? edited : []).filter(item => validId(item?.id)).map(item => [item.id, item]));
+        // A bot restored since then is no longer here: it is left alone, like one that was edited again.
+        const archivedNow = new Set(reconcileIndex().characters.map(entry => entry.id));
+        const here = [...byId.keys()].filter(id => archivedNow.has(id));
+        const gone = byId.size - here.length;
+        if (!here.length) return { edited: [], unchanged: gone, failed: [] };
+        const result = await editCards(here, (card, entry) => {
+            const item = byId.get(entry.id);
+            if (!tagEdit.sameState(tagEdit.tagState(card), item.after)) return { changed: false };
+            tagEdit.putTagState(card, item.before);
+            return { changed: true, before: item.after, after: item.before };
+        }, pause);
+        return { ...result, unchanged: result.unchanged + gone };
+    }
+
+    // Every tag of the named archived bots, from their own files (the list keeps only the first few).
+    function fullTags(ids) {
+        const byId = new Map(reconcileIndex().characters.map(entry => [entry.id, entry]));
+        const tags = {};
+        for (const id of namedEntries(ids)) {
+            const entry = byId.get(id);
+            if (!entry) continue;
+            try {
+                const card = JSON.parse(fs.readFileSync(path.join(archivedCharacters, entry.directory, 'metadata.json'), 'utf8'));
+                tags[id] = Array.isArray(card?.tags) ? card.tags.filter(tag => typeof tag === 'string' && tagEdit.clean(tag)).map(tagEdit.clean) : [];
+            } catch { /* left out: the page falls back to what the list shows */ }
+        }
+        return tags;
+    }
+
+    // Where the named bots go when they are restored: `order` is { folderId, folderName, index, chosen: true },
+    // or { index, chosen: true } for outside folders. A bot already remembered in that folder keeps its old place.
+    function setOrder({ ids, order }) {
+        const unique = namedEntries(ids);
+        const wanted = typeof order?.folderId === 'string' ? order.folderId : '';
+        const index = reconcileIndex();
+        const byId = new Map(index.characters.map(entry => [entry.id, entry]));
+        const edited = [];
+        const failed = [];
+        let unchanged = 0;
+        for (const id of unique) {
+            const entry = byId.get(id);
+            if (!entry) { failed.push({ id, name: '', error: 'Bot is not in the archive' }); continue; }
+            // Already there: remembered in that folder, or (no place remembered at all) outside folders, which is where it would go anyway.
+            if ((entry.order?.folderId || '') === wanted && (entry.order || !wanted)) { unchanged += 1; continue; }
+            const before = entry.order ?? null;
+            entry.order = { ...order };
+            edited.push({ id, name: entry.name || entry.directory, before, after: entry.order });
+        }
+        if (edited.length) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        return { edited, unchanged, failed };
+    }
+
+    // Puts back the remembered place a setOrder replaced, in the bots that still are as it left them.
+    function undoOrder({ edited }) {
+        const index = reconcileIndex();
+        const byId = new Map(index.characters.map(entry => [entry.id, entry]));
+        const restored = [];
+        let unchanged = 0;
+        for (const item of Array.isArray(edited) ? edited : []) {
+            const entry = validId(item?.id) ? byId.get(item.id) : null;
+            if (!entry || JSON.stringify(entry.order ?? null) !== JSON.stringify(item.after ?? null)) { unchanged += 1; continue; }
+            if (item.before) entry.order = item.before; else delete entry.order;
+            restored.push({ id: entry.id, name: entry.name || entry.directory, before: item.after, after: item.before ?? null });
+        }
+        if (restored.length) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        return { edited: restored, unchanged, failed: [] };
+    }
+
     return {
         archiveRoot, storeRoot, listArchived, listFacts, archivedCoverPath, archivedCardFile, unprotectedCount, move, recover, recheck,
         pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
+        editTags, undoTags, fullTags, setOrder, undoOrder,
     };
 }
 

@@ -18,6 +18,9 @@ const start = () => execSync(`${path.join(__dirname, 'srv.sh')} ${port1} ${root1
     const ids = ['Bot 0003', 'Bot 0012'].map(name => list0.active.find(c => c.name === name).id);
     const moved = await tab.post('/api/bangju/archive/move', { ids, direction: 'archive' });
     ok('setup: two bots with images archived', moved.json.moved.length === 2 && moved.json.assets.protected === 6, JSON.stringify(moved.json.assets));
+    // edited while archived (t20): a tag in the bot's own file. It must travel with the backup like the rest of the bot.
+    const tagged = await tab.post('/api/bangju/archive/tags/edit', { ids: [ids[0]], mode: 'add', tags: ['백업 태그'] });
+    ok('setup: one archived bot given a tag', tagged.json.changed === 1, JSON.stringify(tagged.json).slice(0, 160));
 
     // 1) put the archive where the earlier version kept it, then start the server again
     stop();
@@ -51,6 +54,7 @@ const start = () => execSync(`${path.join(__dirname, 'srv.sh')} ${port1} ${root1
     tab2 = await client(base2).login();
     const db2 = await tab2.readDb();
     const list2 = (await tab2.get('/api/bangju/archive')).json;
+    ok('a tag given in the archive came back with the backup', list2.archived.find(c => c.name === 'Bot 0003')?.tags.join() === '백업 태그', JSON.stringify(list2.archived.map(c => [c.name, c.tags])));
     ok('the archive came back with the backup', db2.db.characters.length === list0.totals.active - 2 && list2.totals.archived === 2 && list2.archived.some(c => c.name === 'Bot 0012')
         && list2.totals.unprotectedBots === 2, `in use ${db2.db.characters.length}, archived ${list2.totals.archived}, without image names ${list2.totals.unprotectedBots}`);
     await tab2.post('/api/db/orphans/cleanup', {});
@@ -67,4 +71,5 @@ const start = () => execSync(`${path.join(__dirname, 'srv.sh')} ${port1} ${root1
     const chatOnly = await tab2.asset('assets/chatonly-12.png');
     ok('bots restored on the other server, images and chats with them', back.json.moved.length === 2 && db3.characters.length === list0.totals.active && image.status === 200 && chatOnly.status === 200
         && bot12.chats.length === 2, JSON.stringify({ moved: back.json.moved?.length, characters: db3.characters.length, image: image.status, chatOnly: chatOnly.status }));
+    ok('and the bot restored there has the tag', JSON.stringify(db3.characters.find(c => c.name === 'Bot 0003')?.tags) === '["백업 태그"]', JSON.stringify(db3.characters.find(c => c.name === 'Bot 0003')?.tags));
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

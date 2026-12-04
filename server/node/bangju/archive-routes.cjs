@@ -17,6 +17,7 @@ const { createTwins } = require('./twins.cjs');
 const { stableId } = require('../user-data-repository.cjs');
 const { collectDatabaseAssetReferences, collectNestedAssetReferences } = require('../orphan-cleanup.cjs');
 const { atomicWriteJson } = require('../file-store.cjs');
+const tagEdit = require('./tag-edit.cjs');
 
 // 봇을 넣거나 지울 때 앱이 한 번에 서버로 보낼 수 있는 한도(server.cjs의 express.json 한도).
 const SERVER_REQUEST_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -162,8 +163,22 @@ function registerBangjuArchiveRoutes(app, {
         // Lowest old place first: a bot's earlier neighbours are then usually in before it.
         const sorted = entries.filter(entry => entry?.order).sort((a, b) => (a.order.index | 0) - (b.order.index | 0));
         for (const { chaId, order } of sorted) {
-            // Still listed (the app was not opened in between): it never left its place.
-            if (typeof chaId !== 'string' || where.has(chaId)) continue;
+            if (typeof chaId !== 'string') continue;
+            if (where.has(chaId)) {
+                // Still listed (the app was not opened in between): it never left its place.
+                // A folder chosen in the archive since then wins, so the bot is first taken out of that old place
+                // (unless the chosen folder is gone: then it stays where the app lists it).
+                const now = where.get(chaId);
+                if (!order.chosen || (now.folderId || '') === (order.folderId || '')) continue;
+                if (order.folderId && !settings.characterOrder.some(item => isFolder(item, order.folderId))) continue;
+                if (now.folderId) {
+                    const holder = settings.characterOrder.find(item => isFolder(item, now.folderId));
+                    if (holder) holder.data = holder.data.filter(id => id !== chaId);
+                } else {
+                    settings.characterOrder = settings.characterOrder.filter(item => item !== chaId);
+                }
+                where.delete(chaId);
+            }
             const old = order.snapshot ? snapshotOf(order.snapshot) : null;
             if (order.folderId) {
                 const folder = settings.characterOrder.find(item => isFolder(item, order.folderId));
@@ -308,11 +323,11 @@ function registerBangjuArchiveRoutes(app, {
 
     // 어느 설치본이 돌고 있는지 알려 준다(로그인 불필요). build-info.json은 시험용
     // 설치본을 만들 때 워크플로가 넣는다. 본 설치본에는 그 파일이 없으므로, 보관함 코드
-    // 세 파일의 내용으로 만든 표시(code)를 같이 준다. 코드가 같으면 어느 설치본이든 값이 같다.
+    // 네 파일의 내용으로 만든 표시(code)를 같이 준다. 코드가 같으면 어느 설치본이든 값이 같다.
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -346,6 +361,31 @@ function registerBangjuArchiveRoutes(app, {
     let settleTimer = null;
     let settleState = { state: 'idle' };
 
+    // 보관된 봇을 마지막으로 고친 것(태그 또는 들어갈 폴더). 되돌리기에 쓴다.
+    // 파일에는 봇마다의 전·후 값이 들어 있어 클 수 있으므로, 화면에는 요약만 주고 요약은 메모리에 둔다.
+    const LAST_EDIT = 'last-edit.json';
+    const summarizeEdit = record => (record && Array.isArray(record.edited) && record.edited.length
+        ? {
+            kind: record.kind, at: record.at, count: record.edited.length,
+            ...(record.kind === 'tags' ? { mode: record.mode, tags: record.tags } : { folderId: record.folderId || '', folderName: record.folderName || '' }),
+        }
+        : null);
+    let lastEdit;
+    const lastEditSummary = () => {
+        if (lastEdit === undefined) lastEdit = summarizeEdit(recall(LAST_EDIT));
+        return lastEdit;
+    };
+    function rememberEdit(record) {
+        if (!record.edited.length) return lastEditSummary();
+        remember(LAST_EDIT, record);
+        lastEdit = summarizeEdit(record);
+        return lastEdit;
+    }
+    function forgetEdit() {
+        fs.rmSync(path.join(archive.archiveRoot, LAST_EDIT), { force: true });
+        lastEdit = null;
+    }
+
     // Not queued on purpose: it must answer while a move holds the queue.
     app.get('/api/bangju/archive/status', async (req, res) => {
         if (!await auth(req, res)) return;
@@ -362,6 +402,7 @@ function registerBangjuArchiveRoutes(app, {
             last: recall('last-run.json'),
             lastSettle: recall('last-settle.json'),
             lastRecheck: recall('last-recheck.json'),
+            lastEdit: lastEditSummary(),
             interrupted,
         });
     });
@@ -717,6 +758,105 @@ function registerBangjuArchiveRoutes(app, {
             queued -= 1;
             if (mine && running === mine) running = null;
         }
+    });
+
+    // --- 보관된 봇 고치기: 태그, 불러올 때 들어갈 폴더 ---
+    // 쓰는 봇과 앱의 폴더 자체는 여기서 고치지 않는다(그 자료는 열려 있는 앱이 들고 있어서 간편 모드가 맡는다).
+    // 그래서 앱의 저장 자료를 건드리지 않고, 열려 있는 앱 화면을 끊지도 않는다.
+    const validIds = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 5000 && ids.every(id => typeof id === 'string');
+    const pauseBetween = () => new Promise(resolve => setImmediate(resolve));
+    // Where a bot whose folder was chosen here goes in that folder: after everything already in it.
+    const END_OF_FOLDER = 1000000000;
+    // Edits wait until a move has settled: until then the server may still have to put the folders back.
+    function editRefusal() {
+        if (isBlocked()) return { code: 'BANGJU_ARCHIVE_BUSY', error: 'Storage is busy; try again shortly' };
+        if (unsettled.length) return { code: 'BANGJU_ARCHIVE_SETTLING', error: 'A move is still being settled; try again in a few seconds' };
+        if (archive.pendingBatch()) return { code: 'BANGJU_ARCHIVE_INTERRUPTED', error: 'An interrupted move must be continued or dismissed first' };
+        return null;
+    }
+    // Runs one edit inside the storage queue, shown as running (so the page can show progress) and never beside a move.
+    async function runEdit(res, label, total, work) {
+        let mine = null;
+        queued += 1;
+        try {
+            await queue(async () => {
+                const refusal = editRefusal();
+                if (refusal) return res.status(409).json(refusal);
+                mine = { runId: null, direction: label, total, done: 0, current: '', startedAt: new Date().toISOString() };
+                running = mine;
+                const startedAt = performance.now();
+                let answer;
+                try { answer = await work(progress => { mine.done = progress.done; mine.current = progress.name; }); }
+                catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+                res.json({ status: 'done', ...answer, totalMs: elapsed(startedAt) });
+            });
+        } catch (error) {
+            logger?.error?.('[Bangju archive] Edit failed', error);
+            if (!res.headersSent) res.status(500).json({ status: 'failed', code: 'BANGJU_ARCHIVE_FAILED', error: String(error?.message || error) });
+        } finally {
+            queued -= 1;
+            if (mine && running === mine) running = null;
+        }
+    }
+
+    // 고른 보관 봇의 태그 전부(목록에는 앞의 몇 개만 있다). 고치는 창이 적은 수를 골랐을 때만 묻는다.
+    app.post('/api/bangju/archive/tags/read', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const ids = req.body?.ids;
+        if (!validIds(ids) || ids.length > 100) return res.status(400).json({ error: 'ids are required (100 at most)' });
+        try { await queue(async () => { res.json({ tags: archive.fullTags(ids) }); }); }
+        catch (error) { if (!res.headersSent) res.status(400).json({ error: String(error?.message || error) }); }
+    });
+
+    // 고른 보관 봇에 태그를 넣거나 뺀다.
+    app.post('/api/bangju/archive/tags/edit', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const { ids, mode, tags } = req.body || {};
+        if (!validIds(ids) || (mode !== 'add' && mode !== 'remove') || !Array.isArray(tags)) {
+            return res.status(400).json({ error: 'ids, mode (add or remove) and tags are required' });
+        }
+        await runEdit(res, 'tags', ids.length, async onProgress => {
+            const wanted = tagEdit.requestedTags(tags);
+            let done = 0;
+            const result = await archive.editTags({ ids, mode, tags: wanted, pause: () => { done += 1; onProgress({ done, name: '' }); return pauseBetween(); } });
+            const undo = rememberEdit({ kind: 'tags', at: Date.now(), mode, tags: wanted, edited: result.edited });
+            logger?.info?.(`[Bangju archive] tags ${mode} [${wanted.join(', ')}]: changed ${result.edited.length}, already so ${result.unchanged}, failed ${result.failed.length}`);
+            return { kind: 'tags', mode, tags: wanted, changed: result.edited.length, unchanged: result.unchanged, failed: result.failed, undo };
+        });
+    });
+
+    // 고른 보관 봇이 불러올 때 들어갈 폴더를 정한다. folderId ''는 "폴더 없음"이다. 폴더 자체는 만들거나 고치지 않는다.
+    app.post('/api/bangju/archive/folder', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const { ids, folderId } = req.body || {};
+        if (!validIds(ids) || typeof folderId !== 'string') return res.status(400).json({ error: 'ids and folderId are required' });
+        await runEdit(res, 'folder', ids.length, async () => {
+            const folder = folderId ? folderMap().folders.find(item => item.id === folderId) : null;
+            if (folderId && !folder) throw new Error('Folder not found');
+            const order = folder
+                ? { folderId: folder.id, folderName: folder.name, index: END_OF_FOLDER, chosen: true }
+                : { index: END_OF_FOLDER, chosen: true };
+            const result = archive.setOrder({ ids, order });
+            const undo = rememberEdit({ kind: 'folder', at: Date.now(), folderId: folder?.id || '', folderName: folder?.name || '', edited: result.edited });
+            logger?.info?.(`[Bangju archive] folder "${folder?.name || '(none)'}": changed ${result.edited.length}, already so ${result.unchanged}, failed ${result.failed.length}`);
+            return { kind: 'folder', folderId: folder?.id || '', folderName: folder?.name || '', changed: result.edited.length, unchanged: result.unchanged, failed: result.failed, undo };
+        });
+    });
+
+    // 마지막으로 고친 것을 되돌린다. 그 뒤에 또 바뀐 봇은 그대로 둔다.
+    app.post('/api/bangju/archive/edit/undo', async (req, res) => {
+        if (!await auth(req, res)) return;
+        await runEdit(res, 'undo', lastEditSummary()?.count || 0, async onProgress => {
+            const record = recall(LAST_EDIT);
+            if (!record || !Array.isArray(record.edited) || !record.edited.length) throw new Error('Nothing to undo');
+            let done = 0;
+            const result = record.kind === 'tags'
+                ? await archive.undoTags({ edited: record.edited, pause: () => { done += 1; onProgress({ done, name: '' }); return pauseBetween(); } })
+                : archive.undoOrder({ edited: record.edited });
+            forgetEdit();
+            logger?.info?.(`[Bangju archive] undo ${record.kind}: put back ${result.edited.length}, changed since ${result.unchanged}, failed ${result.failed.length}`);
+            return { kind: record.kind, restored: result.edited.length, skipped: result.unchanged, failed: result.failed };
+        });
     });
 
     return archive;

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
 import { addTags, changeSiteTags, changeTags, completeTag, parseTagInput, planTags, removeTags, suggestTags, typingFragment } from './tagEdit'
 
@@ -89,5 +90,74 @@ describe('suggesting known tags while typing', () => {
         expect(completeTag('', 'male')).toBe('male, ')
         expect(completeTag('male, 판타지, ma', 'male')).toBe('판타지, male, ')
         expect(parseTagInput(completeTag('판타지, fem', 'Female'))).toEqual(['판타지', 'Female'])
+    })
+})
+
+// 보관함(서버)은 보관된 봇의 태그를 server/node/bangju/tag-edit.cjs로 고친다. 간편 모드와 같은 답을 내야 한다.
+describe('the archive edits tags by the same rules as the easy mode', () => {
+    const requireServer = createRequire(import.meta.url)
+    const server = requireServer('../../../server/node/bangju/tag-edit.cjs') as {
+        clean: (tag: unknown) => string
+        requestedTags: (list: unknown) => string[]
+        changeTags: (mode: string, current: unknown, tags: string[]) => { tags: string[]; changed: boolean }
+        changeSiteTags: (mode: string, site: { genre: string; tags: string[] }, tags: string[]) => { genre: string; tags: string[] }
+        editCard: (card: Record<string, unknown>, mode: string, tags: string[]) => { changed: boolean; before: unknown; after: unknown }
+        tagState: (card: Record<string, unknown>) => unknown
+        putTagState: (card: Record<string, unknown>, state: unknown) => void
+    }
+    const lists: (string[] | undefined)[] = [undefined, [], ['판타지'], ['판타지', '로맨스', '일상'], ['#판타지', ' 로맨스 '], ['a', 'A', 'a']]
+    const asks = [['판타지'], ['#로맨스', '새 태그'], [' 일상 ', '판타지', '판타지'], ['없는 것'], ['A']]
+
+    it('adding and removing give the same lists', () => {
+        for (const mode of ['add', 'remove'] as const) {
+            for (const current of lists) {
+                for (const ask of asks) {
+                    expect(server.changeTags(mode, current, ask), `${mode} ${JSON.stringify(current)} ${JSON.stringify(ask)}`).toEqual(changeTags(mode, current, ask))
+                }
+            }
+        }
+    })
+
+    it('a site-based work\'s form values change the same way', () => {
+        const forms = [{ genre: '판타지', tags: ['도서관'] }, { genre: '', tags: [] }, { genre: '#로맨스', tags: ['판타지', '일상'] }]
+        for (const mode of ['add', 'remove'] as const) {
+            for (const form of forms) {
+                for (const ask of asks) {
+                    expect(server.changeSiteTags(mode, form, ask), `${mode} ${JSON.stringify(form)} ${JSON.stringify(ask)}`).toEqual(changeSiteTags(mode, form, ask))
+                }
+            }
+        }
+    })
+
+    it('what is typed is read the same way', () => {
+        for (const typed of [' 판타지, #로맨스 ,,\n일상 , 판타지,##학원 ', 'a,b', '#x']) {
+            expect(server.requestedTags(typed.split(/[,\n]/))).toEqual(parseTagInput(typed))
+        }
+        expect(() => server.requestedTags([' ', '#'])).toThrow('No tag given')
+        expect(() => server.requestedTags(['가'.repeat(101)])).toThrow('A tag is too long')
+        expect(() => server.requestedTags(Array.from({ length: 51 }, (_, at) => `t${at}`))).toThrow('Too many tags at once')
+        expect(() => server.requestedTags('판타지')).toThrow('tags must be a list')
+    })
+
+    it('a whole card: only the tag list and a site form\'s two values are touched, and the earlier state can be put back', () => {
+        const card = {
+            name: '사서', desc: '설명', tags: ['판타지'],
+            extentions: { other: { keep: 1 }, bangju: { base: 'site', site: { title: '사서', genre: '판타지', tags: ['도서관'], world: '세계' } } },
+        }
+        const original = JSON.parse(JSON.stringify(card))
+        const removed = server.editCard(card, 'remove', ['판타지'])
+        expect(removed.changed).toBe(true)
+        expect(card).toEqual({ ...original, tags: [], extentions: { ...original.extentions, bangju: { base: 'site', site: { title: '사서', genre: '', tags: ['도서관'], world: '세계' } } } })
+        expect(server.editCard(card, 'remove', ['판타지']).changed).toBe(false)
+        server.putTagState(card, removed.before)
+        expect(card).toEqual(original)
+
+        // a card without a tag list, and one whose bangju entry is not a site form
+        const bare: Record<string, unknown> = { name: '봇', extentions: { bangju: { base: 'risu' } } }
+        const added = server.editCard(bare, 'add', ['새 태그'])
+        expect(bare).toEqual({ name: '봇', tags: ['새 태그'], extentions: { bangju: { base: 'risu' } } })
+        server.putTagState(bare, added.before)
+        expect(bare).toEqual({ name: '봇', extentions: { bangju: { base: 'risu' } } })
+        expect(() => server.editCard(bare, 'swap', ['x'])).toThrow('mode must be add or remove')
     })
 })
