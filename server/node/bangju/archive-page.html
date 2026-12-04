@@ -5,91 +5,179 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>방주 보관함</title>
 <style>
-  :root { color-scheme: light dark; --line: #8883; --soft: #8881; --accent: #3d6fe0; --muted: #808590; --danger: #c0392b; }
+  /* 간편 모드의 기본 색과 모양에 맞춘다(어두운 바탕). 이 화면은 앱을 불러오지 않는 파일 하나짜리 페이지다. */
+  :root {
+    color-scheme: dark;
+    --bg: #292D3E; --darkbg: #202331; --line: #454B61; --line-strong: #7C86A8; --soft: #33394B; --selected: #3A4054;
+    --text: #F7F8FC; --muted: #AEB6CC; --accent: #5B8CFF; --danger: #FF7A72;
+  }
   * { box-sizing: border-box; }
-  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0 auto; padding: 12px 12px 150px; max-width: 780px; }
-  header { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 10px; }
+  html { background: var(--bg); }
+  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0; padding: 0 0 170px; background: var(--bg); color: var(--text); }
+  .page { max-width: 1152px; margin: 0 auto; padding: 0 16px; }
+  /* 위에 붙어 있는 머리: 제목과 검색창 */
+  header.top { position: sticky; top: 0; z-index: 5; background: rgba(41, 45, 62, .95); backdrop-filter: blur(6px); }
+  header.top .top-row { max-width: 1152px; margin: 0 auto; padding: 10px 16px 0; display: flex; align-items: center; gap: 12px; }
+  header.top .top-row:last-child { padding-bottom: 10px; }
   h1 { font-size: 19px; margin: 0; flex: 1; }
-  header a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  header.top a { color: var(--muted); text-decoration: none; font-size: 13px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px; white-space: nowrap; }
+  header.top a:hover { border-color: var(--line-strong); color: var(--text); }
+  header.top input[type=search] { flex: 1; min-width: 0; border-radius: 999px; padding: 9px 16px; background: var(--darkbg); }
   .note { color: var(--muted); font-size: 13px; margin: 0; }
-  .box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+  .box { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 10px 0; background: var(--darkbg); }
   .totals b { font-size: 17px; }
   .meter { height: 6px; border-radius: 3px; background: var(--line); margin: 7px 0 3px; overflow: hidden; }
   .meter i { display: block; height: 100%; background: var(--accent); }
   .meter i.high { background: var(--danger); }
   .warn { color: var(--danger); font-weight: 600; font-size: 13px; }
-  .tabs { display: flex; gap: 6px; margin-top: 12px; }
-  .tabs button { flex: 1; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; }
-  .tabs button[aria-selected=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-  .bar { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 6px; align-items: center; }
-  .bar input[type=search] { flex: 1 1 160px; min-width: 0; }
-  input, select, button { font: inherit; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  .tabs { display: flex; gap: 6px; margin-top: 12px; padding: 4px; border-radius: 14px; background: var(--darkbg); border: 1px solid var(--line); }
+  .tabs button { flex: 1; padding: 9px; border-radius: 10px; border: 0; background: transparent; color: var(--muted); font: inherit; }
+  .tabs button[aria-selected=true] { background: var(--accent); color: var(--text); font-weight: 600; }
+  input, select, button { font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: inherit; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  select option { background: var(--darkbg); color: var(--text); }
   input[type=checkbox] { width: 18px; height: 18px; padding: 0; flex: none; accent-color: var(--accent); }
-  button { cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button { cursor: pointer; background: var(--soft); }
+  button:hover:not(:disabled) { border-color: var(--line-strong); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--text); font-weight: 600; }
   button:disabled { opacity: .45; cursor: default; }
-  label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
-  .list { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--soft); cursor: pointer; }
-  .row:last-child { border-bottom: 0; }
-  .row.picked { background: var(--soft); }
-  .cover { width: 40px; height: 40px; border-radius: 9px; flex: none; background: var(--soft) center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-weight: 600; overflow: hidden; }
-  .list.plain .cover { display: none; }
-  .main { flex: 1; min-width: 0; }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tags { display: flex; gap: 4px; overflow: hidden; margin-top: 2px; }
-  .tags span { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; white-space: nowrap; }
-  .tags span.in-folder { border-color: transparent; background: var(--soft); }
-  .tags span.twin { border-color: #c98a00; color: #8a5a00; background: #fff6df; }
-  .tags span.site { border-color: var(--accent, #4a6cf7); }
-  @media (prefers-color-scheme: dark) { .tags span.twin { color: #f1c56b; background: #3a2f12; border-color: #8a6a1f; } }
-  .group { padding: 7px 12px; font-size: 13px; font-weight: 600; color: var(--muted); background: var(--soft); border-bottom: 1px solid var(--soft); }
-  .side { text-align: right; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
-  .side b { display: block; font-size: 13px; color: inherit; font-weight: 600; }
-  .more { padding: 10px; text-align: center; color: var(--muted); font-size: 13px; }
-  .empty { padding: 28px 12px; text-align: center; color: var(--muted); }
+  label.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  /* 칩 줄(폴더, 태그, 정렬): 마우스 화면에서는 여러 줄로 내려 적고, 터치 화면에서는 한 줄을 옆으로 민다 */
+  .chips-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+  .chips-row:empty { display: none; }
+  .chip { flex-shrink: 0; border: 1px solid var(--line); border-radius: 999px; padding: 5px 13px; font-size: 13px; color: var(--muted); background: var(--darkbg); white-space: nowrap; }
+  .chip i { font-style: normal; opacity: .75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .chip.on { background: var(--accent); border-color: var(--accent); color: var(--text); }
+  .chip.add { border-style: dashed; background: transparent; }
+  .chip.made { border-style: dashed; }
+  .chip.made.on { border-style: solid; }
+  @media (hover: none), (pointer: coarse) {
+    .chips-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: -16px; margin-right: -16px; padding: 0 16px; }
+    .chips-row::-webkit-scrollbar { display: none; }
+  }
+  .sortbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; }
+  .sortbar .spacer { flex: 1; }
+  .sortbar button { font-size: 13px; padding: 5px 11px; border-radius: 999px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; flex: none; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 5px 12px; }
+  .seg button[aria-pressed=true] { background: var(--selected); color: var(--text); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; align-items: center; }
-  .dock { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: Canvas; border-top: 1px solid var(--line); }
-  .dock .inner { max-width: 756px; margin: 0 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .tools .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--text); }
+  .group-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 13px; cursor: default; }
+  .group-chip input { width: 4.2em; font-size: 13px; padding: 2px 6px; border-radius: 8px; background: var(--bg); }
+  .group-chip button { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+  .totals summary { font-size: 14px; color: var(--muted); }
+  .totals[open] summary { margin-bottom: 8px; }
+  .foot { margin: 14px 2px; }
+  /* 목록: 카드(간편 모드 홈과 같은 격자) 또는 줄 */
+  .list { margin-top: 12px; }
+  .row { cursor: pointer; position: relative; }
+  .cover { flex: none; background: var(--darkbg) center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-weight: 600; overflow: hidden; }
+  .main { min-width: 0; }
+  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tags { display: flex; gap: 4px; overflow: hidden; margin-top: 3px; }
+  .tags span { font-size: 11px; line-height: 20px; color: var(--muted); background: var(--soft); border: 1px solid transparent; border-radius: 999px; padding: 0 7px; white-space: nowrap; }
+  .tags span.in-folder { background: transparent; border-color: var(--line); }
+  .tags span.twin { color: #f1c56b; background: #3a2f12; border-color: #8a6a1f; }
+  .tags span.site { border-color: var(--accent); background: transparent; color: var(--text); }
+  .side { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .zoom { flex: none; font-size: 13px; line-height: 1; padding: 6px 8px; border-radius: 999px; background: rgba(32, 35, 49, .85); border: 1px solid var(--line); color: var(--text); }
+  .group { padding: 4px 2px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .more { padding: 12px; text-align: center; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .empty { padding: 36px 12px; text-align: center; color: var(--muted); }
+  /* 줄 보기 */
+  .list.lines { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--darkbg); }
+  .list.lines .row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--soft); }
+  .list.lines .row:last-child { border-bottom: 0; }
+  .list.lines .row.picked { background: var(--selected); }
+  .list.lines .cover { width: 40px; height: 40px; border-radius: 9px; background-color: var(--soft); }
+  .list.lines.plain .cover { display: none; }
+  .list.lines .main { flex: 1; }
+  .list.lines .side { text-align: right; flex: none; }
+  .list.lines .side b { display: block; font-size: 13px; color: var(--text); font-weight: 600; }
+  .list.lines .group { padding: 7px 12px; background: var(--soft); }
+  /* 좁은 화면의 줄 보기: 이름이 잘리지 않게 채팅 수와 날짜는 뺀다(크게 보기에 있다) */
+  @media (max-width: 480px) { .list.lines .side .when { display: none; } }
+  /* 카드 보기: 폰 2열, 넓어질수록 3·4·5·6열(간편 모드 홈과 같다) */
+  .list.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
+  @media (min-width: 640px) { .list.cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 768px) { .list.cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .list.cards { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+  @media (min-width: 1280px) { .list.cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+  .list.cards .row { display: flex; flex-direction: column; min-width: 0; }
+  .list.cards .cover { width: 100%; aspect-ratio: 3 / 4; border-radius: 14px; border: 1px solid var(--line); font-size: 34px; }
+  .list.cards.plain .cover { aspect-ratio: 5 / 2; font-size: 22px; }
+  .list.cards .row.picked .cover { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .list.cards .row > input[type=checkbox] { position: absolute; top: 8px; left: 8px; width: 26px; height: 26px; z-index: 1; appearance: none; -webkit-appearance: none; margin: 0; cursor: pointer;
+    border-radius: 999px; border: 2px solid rgba(247, 248, 252, .85); background: rgba(32, 35, 49, .6) center/16px no-repeat; }
+  .list.cards .row > input[type=checkbox]:checked { border-color: var(--accent); background-color: var(--accent);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3.2 3.2L13 5' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+  .list.cards .zoom { position: absolute; top: 6px; right: 6px; z-index: 1; }
+  .list.cards .main { margin-top: 8px; padding: 0 2px; }
+  .list.cards .name { font-size: 14px; font-weight: 600; }
+  .list.cards .tags { flex-wrap: wrap; max-height: 22px; }
+  .list.cards .side { padding: 3px 2px 0; overflow: hidden; text-overflow: ellipsis; }
+  .list.cards .side b { font-weight: 600; margin-right: 6px; color: var(--text); }
+  .list.cards .group, .list.cards .more, .list.cards .empty { grid-column: 1 / -1; }
+  .list.cards .group { margin-top: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  /* 아래 띠 */
+  .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--darkbg); border-top: 1px solid var(--line); }
+  .dock .inner { max-width: 1120px; margin: 0 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dock .picked-note { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
   .dock button { flex: 1 1 0; white-space: nowrap; }
   .dock .top { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; min-height: 28px; }
   .dock .top .picked-note { flex: 1 1 auto; }
-  .dock .top button { flex: 0 0 auto; font-size: 13px; padding: 3px 10px; }
-  .dock #editNote { color: inherit; }
+  .dock .top button { flex: 0 0 auto; font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+  .dock #editNote { color: var(--text); }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; margin: 0; font-family: inherit; }
   details summary { cursor: pointer; }
   .hidden { display: none !important; }
-  dialog { border: 1px solid var(--line); border-radius: 14px; padding: 16px; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); background: Canvas; color: CanvasText; }
-  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog { border: 1px solid var(--line); border-radius: 16px; padding: 16px; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); background: var(--bg); color: var(--text); }
+  dialog::backdrop { background: rgba(0, 0, 0, .55); }
   dialog h2 { margin: 0 0 6px; font-size: 17px; }
-  dialog input[type=text], dialog select { width: 100%; margin: 8px 0 0; }
+  dialog input[type=text], dialog select { width: 100%; margin: 8px 0 0; background: var(--darkbg); }
   dialog .modes { display: flex; gap: 6px; margin: 10px 0 0; }
   dialog .modes button { flex: 1; }
-  dialog .modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  dialog .modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--text); font-weight: 600; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; max-height: 170px; overflow: auto; }
-  .chips button { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
+  .chips button { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: var(--darkbg); }
   .chips button.start { border-color: var(--accent); }
   .chips button i { font-style: normal; color: var(--muted); }
   dialog .actions { justify-content: flex-end; margin: 12px 0 0; }
+  dialog .actions .left { margin-right: auto; }
+  button.danger { color: var(--danger); }
+  /* 크게 보기: 원본 그림 */
+  #viewer { width: min(720px, calc(100vw - 16px)); padding: 12px; }
+  #viewer .picture { display: grid; place-items: center; min-height: 160px; max-height: 70vh; overflow: auto; border-radius: 12px; background: var(--darkbg); color: var(--muted); }
+  #viewer img { max-width: 100%; max-height: 70vh; display: block; border-radius: 12px; }
+  #viewer h2 { margin: 10px 2px 2px; word-break: break-word; }
+  #viewer .tags { flex-wrap: wrap; margin: 6px 2px 0; }
 </style>
 </head>
 <body>
-<header>
-  <h1>방주 보관함</h1>
-  <a href="/bangju/size">무엇이 큰가</a>
-  <a href="/">앱 열기</a>
+<header class="top">
+  <div class="top-row">
+    <h1>방주 보관함</h1>
+    <a href="/bangju/size">무엇이 큰가</a>
+    <a href="/">앱 열기</a>
+  </div>
+  <div class="top-row hidden" id="searchRow">
+    <input id="search" type="search" placeholder="이름이나 태그로 찾기">
+  </div>
 </header>
-<p class="note">안 쓰는 봇을 보관함으로 옮기면 앱이 가벼워집니다. 채팅과 그림은 같이 보관되고, 불러오면 그대로 돌아옵니다. <span id="version"></span></p>
-
+<div class="page">
 <div id="login" class="box">
   <label>리스버드 비밀번호 (평소 앱을 열 때 넣는 것) <input id="password" type="password" autocomplete="current-password"></label>
   <button id="loginButton" class="primary">들어가기</button>
   <span id="loginError" class="note"></span>
+  <p class="note" id="versionLogin" style="margin-top:8px"></p>
 </div>
 
 <div id="main" class="hidden">
-  <div class="box totals" id="totals"></div>
+  <details class="box totals" id="totalsBox">
+    <summary id="totalsLine"></summary>
+    <div id="totals"></div>
+  </details>
   <div class="box hidden" id="interrupted">
     <pre id="interruptedText"></pre>
     <div class="actions"><button id="resumeButton" class="primary">이어서 하기</button><button id="dismissButton">그만두기</button></div>
@@ -98,10 +186,13 @@
     <button id="tabActive" role="tab" aria-selected="true">쓰는 것</button>
     <button id="tabArchived" role="tab" aria-selected="false">보관함</button>
   </div>
-  <div class="bar">
-    <input id="search" type="search" placeholder="이름이나 태그로 찾기">
-    <select id="folder" aria-label="폴더"><option value="*">모든 폴더</option></select>
-    <select id="sort" aria-label="정렬">
+  <!-- 폴더 줄, 태그 줄, 정렬 줄: 간편 모드 홈과 같은 순서. 고른 값은 숨은 select(folder, sort)가 들고 있다. -->
+  <div class="chips-row" id="folderChips" aria-label="폴더"></div>
+  <select id="folder" class="hidden" aria-label="폴더"><option value="*">모든 폴더</option></select>
+  <div class="chips-row" id="tagChips" aria-label="태그"></div>
+  <div class="chips-row" id="sortChips" aria-label="정렬"></div>
+  <div class="sortbar">
+    <select id="sort" class="hidden" aria-label="정렬">
       <option value="size">용량 큰 순</option>
       <option value="idle">오래 안 쓴 순</option>
       <option value="recent">최근 대화순</option>
@@ -109,17 +200,21 @@
       <option value="folder">폴더별로 묶기</option>
     </select>
     <button id="sortFlip" type="button" title="정렬 순서 뒤집기" aria-label="정렬 순서 뒤집기"></button>
+    <span class="spacer"></span>
+    <span class="seg" role="group" aria-label="보기">
+      <button id="viewCards" type="button" aria-pressed="true">카드</button>
+      <button id="viewLines" type="button" aria-pressed="false">줄</button>
+    </span>
     <label class="toggle"><input id="showCovers" type="checkbox"> 표지 보기</label>
   </div>
-  <div class="actions">
-    <button id="selectAll">찾은 것 모두 고르기</button>
-    <button id="selectNone">고르기 풀기</button>
-    <span class="note">위에서 <input id="topCount" type="number" min="1" value="100" style="width:5em"> 개</span>
-    <button id="selectTop">고르기</button>
-    <button id="twinsOnly" type="button" class="hidden" aria-pressed="false"></button>
-    <button id="siteOnly" type="button" class="hidden" aria-pressed="false"></button>
+  <div class="chips-row tools">
+    <button id="selectAll" class="chip">찾은 것 모두 고르기</button>
+    <button id="selectNone" class="chip">고르기 풀기</button>
+    <span class="chip group-chip">위에서 <input id="topCount" type="number" min="1" value="100" aria-label="위에서 몇 개"> 개 <button id="selectTop">고르기</button></span>
+    <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
+    <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
   </div>
-  <div class="list plain" id="list"></div>
+  <div class="list cards" id="list"></div>
   <div class="box"><pre id="result">아직 옮긴 것이 없습니다.</pre></div>
   <details class="box">
     <summary>보관된 봇 다시 확인</summary>
@@ -127,6 +222,7 @@
     <button id="recheckButton">다시 확인하기</button>
     <pre id="recheckResult"></pre>
   </details>
+  <p class="note foot">안 쓰는 봇을 보관함으로 옮기면 앱이 가벼워집니다. 채팅과 그림은 같이 보관되고, 불러오면 그대로 돌아옵니다. <span id="version"></span></p>
   <div class="dock">
     <div class="inner">
       <div class="top">
@@ -141,6 +237,32 @@
     </div>
   </div>
 </div>
+</div>
+
+<!-- 크게 보기: 원본 그림과 봇의 기본 정보 -->
+<dialog id="viewer">
+  <div class="picture" id="viewerPicture"></div>
+  <h2 id="viewerName"></h2>
+  <p class="note" id="viewerInfo"></p>
+  <div class="tags" id="viewerTags"></div>
+  <div class="actions"><button type="button" id="viewerClose">닫기</button></div>
+</dialog>
+<!-- 새 폴더: 보관함 쪽에만 생기고, 그 폴더의 봇을 처음 불러올 때 앱에도 생긴다 -->
+<dialog id="newFolderDialog">
+  <h2>새 폴더</h2>
+  <p class="note">보관함에서 만든 폴더는 먼저 보관함에만 생깁니다. 그 폴더에 넣어 둔 봇을 처음 불러올 때 앱에도 같은 폴더가 생깁니다.</p>
+  <input id="newFolderName" type="text" autocomplete="off" maxlength="60" placeholder="폴더 이름">
+  <p class="note warn" id="newFolderError" style="margin-top:8px"></p>
+  <div class="actions"><button type="button" id="newFolderCancel">닫기</button><button type="button" id="newFolderApply" class="primary">만들기</button></div>
+</dialog>
+<!-- 보관함에서 만든 폴더 고치기: 이름 바꾸기, 지우기 -->
+<dialog id="editFolderDialog">
+  <h2>폴더 고치기</h2>
+  <p class="note" id="editFolderNote"></p>
+  <input id="editFolderName" type="text" autocomplete="off" maxlength="60" placeholder="폴더 이름">
+  <p class="note warn" id="editFolderError" style="margin-top:8px"></p>
+  <div class="actions"><button type="button" id="editFolderDelete" class="left danger">폴더 지우기</button><button type="button" id="editFolderCancel">닫기</button><button type="button" id="editFolderApply" class="primary">이름 바꾸기</button></div>
+</dialog>
 
 <!-- 보관된 봇 고치기: 태그 넣기·빼기 -->
 <dialog id="tagsDialog">
@@ -160,6 +282,7 @@
   <h2>불러올 때 들어갈 폴더</h2>
   <p class="note" id="folderNote"></p>
   <select id="folderChoice" aria-label="들어갈 폴더"></select>
+  <div class="actions" style="justify-content:flex-start;margin:8px 0 0"><button type="button" id="folderNew" class="chip add">+ 새 폴더</button></div>
   <p class="note" id="folderPlan" style="margin-top:8px"></p>
   <div class="actions"><button type="button" id="folderCancel">닫기</button><button type="button" id="folderApply" class="primary">적용</button></div>
 </dialog>
@@ -169,6 +292,8 @@
   const $ = id => document.getElementById(id);
   const mb = bytes => (bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1) + 'MB';
   let token = null, data = null, tab = 'active', picked = new Set(), busy = false;
+  // 보기: 카드(간편 모드 홈 같은 격자) 또는 줄. 고른 태그 하나로 좁혀 볼 수 있다.
+  let view = 'cards', tagFilter = '', allTags = false;
 
   // 서버의 로그인표는 5분짜리다. 앱처럼 만료된 표로 새 표를 받아 온다.
   async function renewToken() {
@@ -220,6 +345,7 @@
       setInterval(renewToken, 3 * 60 * 1000);
       $('login').classList.add('hidden');
       $('main').classList.remove('hidden');
+      $('searchRow').classList.remove('hidden');
       await refresh();
       await showLastRun();
       await loadUndo();
@@ -271,7 +397,6 @@
     select.textContent = '';
     for (const [value, label] of options) { const option = document.createElement('option'); option.value = value; option.textContent = label; select.append(option); }
     select.value = options.some(([value]) => value === chosen) ? chosen : '*';
-    select.classList.toggle('hidden', options.length <= 2);
   }
 
   // 쓰는 봇의 태그·표지는 앱이 열린 적이 없으면 서버가 뒤에서 읽는다. 다 읽을 때까지 가끔 물어 채운다.
@@ -320,6 +445,7 @@
     const filtered = query
       ? items.filter(item => (item.name || '').toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)))
       : items;
+    if (tagFilter) for (let at = filtered.length - 1; at >= 0; at--) if (!(filtered[at].tags || []).includes(tagFilter)) filtered.splice(at, 1);
     if (twinsOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!twinsOf(filtered[at])) filtered.splice(at, 1);
     if (siteOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!filtered[at].site) filtered.splice(at, 1);
     const sort = $('sort').value;
@@ -352,7 +478,7 @@
 
   const day = time => (time ? new Date(time).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' }) : '');
 
-  // --- 표지: 원본 크기 그림이라 '표지 보기'를 켰을 때, 화면에 보이는 줄만 받아 온다 ---
+  // --- 표지: 작게 줄인 그림(서버가 한 번만 줄여 둔다)을, 화면에 보이는 카드 것만 받아 온다. 원본은 '크게 보기'에서만 받는다 ---
   const covers = new Map();   // 봇 ID → 그림 주소(없으면 '')
   const waiting = [];
   let loading = 0;
@@ -376,7 +502,7 @@
       (async () => {
         let url = '';
         try {
-          const response = await fetch('/api/bangju/archive/cover/' + encodeURIComponent(id), { headers: { 'risu-auth': token } });
+          const response = await fetch('/api/bangju/archive/cover/' + encodeURIComponent(id) + '?small=1', { headers: { 'risu-auth': token } });
           if (response.ok) url = URL.createObjectURL(await response.blob());
         } catch {}
         covers.set(id, url);
@@ -438,8 +564,19 @@
     side.className = 'side';
     const size = document.createElement('b');
     size.textContent = mb(item.cardBytes || 0);
-    side.append(size, '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : ''));
-    row.append(box, cover, main, side);
+    const when = document.createElement('span');
+    when.className = 'when';
+    when.textContent = '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : '');
+    side.append(size, when);
+    // 크게 보기: 카드를 누르면 고르는 것이라, 원본 그림과 정보는 이 단추로 연다.
+    const zoom = document.createElement('button');
+    zoom.type = 'button';
+    zoom.className = 'zoom';
+    zoom.textContent = '⤢';
+    zoom.title = '크게 보기';
+    zoom.setAttribute('aria-label', (item.name || '') + ' 크게 보기');
+    zoom.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openViewer(item); });
+    row.append(box, cover, main, side, zoom);
     return row;
   }
 
@@ -489,6 +626,10 @@
     // 봇을 넣거나 지울 때 앱은 쓰는 것 전체를 한 번에 올린다. 그 한도에 얼마나 가까운지 보여 준다.
     const limit = t.serverRequestLimitBytes || 0;
     const share = limit ? Math.min(100, Math.round(t.activeCardBytes / limit * 100)) : 0;
+    // 한 줄 요약만 보이고, 누르면 자세한 내용이 펴진다. 한도에 가깝거나 확인할 것이 있으면 펴진 채로 보인다.
+    $('totalsLine').textContent = '쓰는 것 글 데이터 ' + mb(t.activeCardBytes) + (limit ? ' · 한도의 ' + share + '%' : '');
+    $('totalsLine').className = share >= 80 || t.unprotectedBots ? 'warn' : '';
+    if (share >= 80 || t.unprotectedBots) $('totalsBox').open = true;
     $('totals').innerHTML = '쓰는 것 <b>' + t.active + '개</b> · 글 데이터 합계 <b>' + mb(t.activeCardBytes) + '</b> (앱을 열 때 받는 양과 거의 같음)'
       + (limit ? '<div class="meter"><i class="' + (share >= 80 ? 'high' : '') + '" style="width:' + share + '%"></i></div>'
         + '<span class="' + (share >= 80 ? 'warn' : 'note') + '">봇 추가·삭제 한도 ' + mb(limit) + '의 ' + share + '%'
@@ -498,20 +639,136 @@
       + '<span class="note">서버 보관 사본(채팅 포함) ' + mb(t.storedCopyBytes) + '</span>';
     $('tabActive').setAttribute('aria-selected', String(tab === 'active'));
     $('tabArchived').setAttribute('aria-selected', String(tab === 'archived'));
+    $('tabActive').textContent = '쓰는 것 ' + t.active;
+    $('tabArchived').textContent = '보관함 ' + t.archived;
+    $('viewCards').setAttribute('aria-pressed', String(view === 'cards'));
+    $('viewLines').setAttribute('aria-pressed', String(view === 'lines'));
+    drawChips();
     $('moveButton').textContent = tab === 'active' ? '고른 것 보관하기' : '고른 것 불러오기';
     $('keepOnlyButton').classList.toggle('hidden', tab !== 'active');
     const list = $('list');
-    list.classList.toggle('plain', !$('showCovers').checked);
+    list.className = 'list ' + view + ($('showCovers').checked ? '' : ' plain');
     list.textContent = '';
     shown = visibleItems();
     drawn = 0;
     if (!shown.length) {
       const empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = $('search').value.trim() ? '찾는 봇이 없습니다.' : (tab === 'active' ? '쓰는 봇이 없습니다.' : '보관함이 비어 있습니다.');
+      const narrowed = $('search').value.trim() || tagFilter || $('folder').value !== '*' || twinsOnly || siteOnly;
+      empty.textContent = narrowed ? '찾는 봇이 없습니다.' : (tab === 'active' ? '쓰는 봇이 없습니다.' : '보관함이 비어 있습니다.');
       list.append(empty);
     } else drawMore();
     count();
+  }
+
+  // --- 칩 줄: 폴더, 태그, 정렬 (간편 모드 홈과 같은 순서) ---
+  function chip(label, number, on, onClick, extra) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chip' + (on ? ' on' : '') + (extra ? ' ' + extra : '');
+    button.append(label);
+    if (number !== null && number !== undefined) { const small = document.createElement('i'); small.textContent = number; button.append(small); }
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    button.addEventListener('click', onClick);
+    return button;
+  }
+  const SORT_NAMES = { size: '용량', idle: '오래 안 쓴 순', recent: '최근 대화', name: '이름', folder: '폴더별' };
+  function drawChips() {
+    const items = tab === 'active' ? data.active : data.archived;
+    const select = $('folder');
+    const folders = data.folders || [];
+    const made = new Set(folders.filter(folder => folder.made).map(folder => folder.id));
+    const inApp = new Set(folders.filter(folder => !folder.made).map(folder => folder.id));
+    // 쓰는 것 탭에는 앱의 폴더만 있다(보관함에서 만든 폴더와 없어진 폴더는 보관된 봇의 것이다).
+    if (tab === 'active' && select.value !== '*' && select.value !== '' && !inApp.has(select.value)) select.value = '*';
+    const countIn = new Map();
+    for (const item of items) { const key = item.folderId || ''; countIn.set(key, (countIn.get(key) || 0) + 1); }
+    const folderBox = $('folderChips');
+    folderBox.textContent = '';
+    if (tab === 'archived' || select.options.length > 2) {
+      // 새 폴더는 맨 앞(간편 모드와 같다). 보관된 봇을 나눠 담는 데 쓰므로 보관함 탭에만 있다.
+      if (tab === 'archived') { const add = chip('+ 새 폴더', null, false, () => openNewFolder(), 'add'); add.id = 'newFolderChip'; folderBox.append(add); }
+      for (const option of select.options) {
+        const id = option.value;
+        if (tab === 'active' && id !== '*' && id !== '' && !inApp.has(id)) continue;
+        const button = chip(id === '*' ? '전체' : option.textContent, id === '*' ? items.length : (countIn.get(id) || 0), select.value === id, () => { select.value = id; render(); }, made.has(id) ? 'made' : '');
+        button.dataset.folder = id;
+        if (made.has(id)) button.title = '보관함에서 만든 폴더입니다. 이 폴더의 봇을 처음 불러올 때 앱에도 생깁니다.';
+        folderBox.append(button);
+      }
+      if (tab === 'archived' && made.has(select.value)) { const editor = chip('✎ 폴더 고치기', null, false, () => openEditFolder(select.value), 'add'); editor.id = 'editFolderChip'; folderBox.append(editor); }
+    }
+    // 태그: 지금 탭, 고른 폴더 안에서 많이 쓰는 순. 하나를 누르면 그 태그의 봇만 보인다(다시 누르면 풀린다).
+    const counts = new Map();
+    for (const item of items) {
+      if (select.value !== '*' && (item.folderId || '') !== select.value) continue;
+      for (const tag of new Set(item.tags || [])) counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+    if (tagFilter && !counts.has(tagFilter)) tagFilter = '';
+    const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
+    const TAG_LIMIT = 20;
+    const shownTags = allTags ? ranked : ranked.slice(0, TAG_LIMIT);
+    if (tagFilter && !shownTags.some(([tag]) => tag === tagFilter)) shownTags.unshift([tagFilter, counts.get(tagFilter)]);
+    const tagBox = $('tagChips');
+    tagBox.textContent = '';
+    for (const [tag, number] of shownTags) {
+      const button = chip('#' + tag, number, tagFilter === tag, () => { tagFilter = tagFilter === tag ? '' : tag; render(); });
+      button.dataset.tag = tag;
+      tagBox.append(button);
+    }
+    if (ranked.length > TAG_LIMIT) tagBox.append(chip(allTags ? '줄이기' : '태그 ' + (ranked.length - TAG_LIMIT) + '개 더', null, false, () => { allTags = !allTags; render(); }, 'add'));
+    const sortBox = $('sortChips');
+    sortBox.textContent = '';
+    for (const option of $('sort').options) {
+      const button = chip(SORT_NAMES[option.value], null, $('sort').value === option.value, () => { $('sort').value = option.value; showSortEnd(); render(); });
+      button.dataset.sort = option.value;
+      sortBox.append(button);
+    }
+  }
+
+  // --- 크게 보기: 원본 그림과 기본 정보. 카드의 표지는 줄인 그림이고, 원본은 여기서 열 때만 받는다 ---
+  let viewerUrl = '';
+  let viewerTurn = 0;
+  function tagChips(box, tags) {
+    box.textContent = '';
+    for (const tag of tags) { const one = document.createElement('span'); one.textContent = tag; box.append(one); }
+  }
+  async function openViewer(item) {
+    const mine = ++viewerTurn;
+    const picture = $('viewerPicture');
+    picture.textContent = item.hasCover ? '원본 그림을 받는 중…' : '표지 그림이 없습니다.';
+    $('viewerName').textContent = item.name || '(이름 없음)';
+    const folder = groupOf(item) ? folderNames.get(item.folderId) : '폴더 없음';
+    $('viewerInfo').textContent = mb(item.cardBytes || 0) + ' · 채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · 마지막 대화 ' + day(item.lastChatAt) : '')
+      + ' · ' + (tab === 'active' ? '폴더: ' : '불러올 때 들어갈 폴더: ') + folder;
+    tagChips($('viewerTags'), item.tags || []);
+    if (!$('viewer').open) $('viewer').showModal();
+    // 보관된 봇은 목록에 태그가 앞의 8개까지만 있다: 전부를 읽어 와 보여 준다.
+    if (tab === 'archived') {
+      call('/api/bangju/archive/tags/read', { ids: [item.id] }).then(answer => {
+        if (mine === viewerTurn && Array.isArray((answer.tags || {})[item.id])) tagChips($('viewerTags'), answer.tags[item.id]);
+      }).catch(() => {});
+    }
+    if (!item.hasCover) return;
+    try {
+      const response = await fetch('/api/bangju/archive/cover/' + encodeURIComponent(item.id), { headers: { 'risu-auth': token } });
+      if (!response.ok) throw new Error('no picture');
+      const url = URL.createObjectURL(await response.blob());
+      if (mine !== viewerTurn || !$('viewer').open) { URL.revokeObjectURL(url); return; }
+      if (viewerUrl) URL.revokeObjectURL(viewerUrl);
+      viewerUrl = url;
+      const image = new Image();
+      image.alt = item.name || '';
+      image.onerror = () => { if (mine === viewerTurn) picture.textContent = '이 그림은 여기서 보여 줄 수 없습니다.'; };
+      image.src = url;
+      picture.textContent = '';
+      picture.append(image);
+    } catch { if (mine === viewerTurn) picture.textContent = '원본 그림을 받지 못했습니다.'; }
+  }
+  function closeViewer() {
+    viewerTurn += 1;
+    if (viewerUrl) { URL.revokeObjectURL(viewerUrl); viewerUrl = ''; }
+    $('viewerPicture').textContent = '';
   }
 
   function count() {
@@ -924,8 +1181,85 @@
     ]);
   }
 
-  // 들어갈 폴더 정하는 창. 앱에 지금 있는 폴더와 "폴더 없음" 가운데서 고른다. 폴더 자체는 여기서 만들거나 고치지 않는다.
-  function openFolder() {
+  // --- 보관함에서 만든 폴더: 만들기, 이름 바꾸기, 지우기 ---
+  // 앱의 폴더 목록은 건드리지 않는다. 여기서 만든 폴더는 그 폴더의 봇을 처음 불러올 때 앱에 생긴다.
+  Object.assign(EDIT_ERRORS, {
+    'Folder name is empty': '폴더 이름을 적어 주세요.',
+    'Folder name is too long': '폴더 이름이 너무 깁니다(60자까지).',
+    'A folder with this name already exists': '같은 이름의 폴더가 이미 있습니다.',
+    'This folder belongs to the app': '앱에 있는 폴더는 간편 모드에서 고칩니다.',
+  });
+  // 목록을 새로 받되 고른 것은 그대로 둔다.
+  async function reload(then) {
+    const kept = new Set(picked);
+    await refresh();
+    if (tab === 'archived') picked = new Set(data.archived.filter(item => kept.has(item.id)).map(item => item.id));
+    if (then) then();
+    render();
+  }
+  async function folderRequest(url, body, errorBox) {
+    $(errorBox).textContent = '';
+    try { return await call(url, body); }
+    catch (error) { $(errorBox).textContent = EDIT_ERRORS[error.message] || error.message; return null; }
+  }
+  let afterNewFolder = null;
+  function openNewFolder(after) {
+    if (busy) return;
+    afterNewFolder = typeof after === 'function' ? after : null;
+    $('newFolderName').value = '';
+    $('newFolderError').textContent = '';
+    $('newFolderDialog').showModal();
+    $('newFolderName').focus();
+  }
+  let makingFolder = false;
+  async function applyNewFolder() {
+    if (makingFolder) return;
+    makingFolder = true;
+    $('newFolderApply').disabled = true;
+    const answer = await folderRequest('/api/bangju/archive/folders/create', { name: $('newFolderName').value }, 'newFolderError');
+    $('newFolderApply').disabled = false;
+    makingFolder = false;
+    if (!answer) return;
+    $('newFolderDialog').close();
+    const after = afterNewFolder;
+    afterNewFolder = null;
+    await reload();
+    noteEdit('새 폴더 "' + answer.folder.name + '"를 만들었습니다. 봇을 고르고 "폴더 바꾸기"에서 이 폴더를 고르면 들어갑니다.');
+    if (after) after(answer.folder.id);
+  }
+  let editingFolder = '';
+  function openEditFolder(id) {
+    const folder = (data.folders || []).find(item => item.id === id && item.made);
+    if (busy || !folder) return;
+    editingFolder = id;
+    const bots = data.archived.filter(item => item.folderId === id).length;
+    $('editFolderNote').textContent = '보관함에서 만든 폴더입니다. 이 폴더로 정해 둔 보관 봇 ' + bots + '개. 그 봇을 처음 불러올 때 앱에도 이 폴더가 생깁니다.';
+    $('editFolderName').value = folder.name;
+    $('editFolderError').textContent = '';
+    $('editFolderDialog').showModal();
+  }
+  async function applyEditFolder() {
+    const answer = await folderRequest('/api/bangju/archive/folders/rename', { id: editingFolder, name: $('editFolderName').value }, 'editFolderError');
+    if (!answer) return;
+    $('editFolderDialog').close();
+    await reload();
+    noteEdit('폴더 이름을 "' + answer.folder.name + '"로 바꿨습니다.');
+  }
+  async function deleteEditFolder() {
+    const folder = (data.folders || []).find(item => item.id === editingFolder);
+    const bots = data.archived.filter(item => item.folderId === editingFolder).length;
+    if (!folder || !confirm('폴더 "' + folder.name + '"를 지울까요?\n\n' + (bots ? '이 폴더로 정해 둔 봇 ' + bots + '개는 불러올 때 폴더 밖으로 들어갑니다. ' : '') + '봇은 지워지지 않습니다.')) return;
+    const answer = await folderRequest('/api/bangju/archive/folders/delete', { id: editingFolder }, 'editFolderError');
+    if (!answer) return;
+    $('editFolderDialog').close();
+    $('folder').value = '*';
+    await reload();
+    showUndo((await call('/api/bangju/archive/status').catch(() => ({}))).lastEdit || null);
+    noteEdit('폴더 "' + answer.folder.name + '"를 지웠습니다.' + (answer.bots ? ' 그 안의 봇 ' + answer.bots + '개는 폴더 없음이 됐습니다.' : ''));
+  }
+
+  // 들어갈 폴더 정하는 창. 앱에 지금 있는 폴더, 보관함에서 만든 폴더, "폴더 없음" 가운데서 고른다. 새 폴더도 여기서 만든다.
+  function openFolder(preselect) {
     if (busy || tab !== 'archived' || !picked.size) return;
     noteEdit('');
     const items = pickedArchived();
@@ -933,12 +1267,13 @@
     choice.textContent = '';
     const options = (data.folders || []).map(folder => [folder.id, folder.name || '(이름 없는 폴더)']).concat([['', '폴더 없음']]);
     for (const [id, name] of options) { const option = document.createElement('option'); option.value = id; option.textContent = name; choice.append(option); }
-    // 고른 봇이 모두 같은 폴더에 있으면 그 폴더를, 아니면 첫 폴더를 먼저 보여 준다.
+    // 고른 봇이 모두 같은 폴더에 있으면 그 폴더를, 아니면 첫 폴더를 먼저 보여 준다. 방금 만든 폴더가 있으면 그 폴더를.
     const now = new Map();
     for (const item of items) { const key = groupOf(item); now.set(key, (now.get(key) || 0) + 1); }
     if (now.size === 1) choice.value = [...now.keys()][0];
-    $('folderNote').textContent = '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 폴더를 만들거나 이름을 바꾸는 일은 앱(간편 모드)에서 합니다.'
-      + ((data.folders || []).length ? '' : ' 지금 앱에 폴더가 하나도 없습니다.');
+    if (typeof preselect === 'string') choice.value = preselect;
+    $('folderNote').textContent = '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 새 폴더는 여기서 만들 수 있고, 앱에 있는 폴더의 이름 바꾸기·지우기는 앱(간편 모드)에서 합니다.'
+      + ((data.folders || []).length ? '' : ' 지금은 폴더가 하나도 없습니다.');
     $('folderPlan').textContent = '지금: ' + [...now].map(([key, number]) => (key ? folderNames.get(key) : '폴더 없음') + ' ' + number + '개').join(' · ');
     $('folderDialog').showModal();
   }
@@ -971,18 +1306,35 @@
   $('tagsCancel').addEventListener('click', () => $('tagsDialog').close());
   $('folderApply').addEventListener('click', applyFolder);
   $('folderCancel').addEventListener('click', () => $('folderDialog').close());
+  // 폴더 정하는 창에서 새 폴더를 만들면, 만든 뒤 같은 창이 그 폴더를 고른 채로 다시 열린다.
+  $('folderNew').addEventListener('click', () => { $('folderDialog').close(); openNewFolder(id => openFolder(id)); });
+  $('newFolderApply').addEventListener('click', applyNewFolder);
+  $('newFolderName').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); applyNewFolder(); } });
+  $('newFolderCancel').addEventListener('click', () => $('newFolderDialog').close());
+  $('editFolderApply').addEventListener('click', applyEditFolder);
+  $('editFolderName').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); applyEditFolder(); } });
+  $('editFolderDelete').addEventListener('click', deleteEditFolder);
+  $('editFolderCancel').addEventListener('click', () => $('editFolderDialog').close());
+  $('viewerClose').addEventListener('click', () => $('viewer').close());
+  $('viewer').addEventListener('close', closeViewer);
+  try { view = localStorage.getItem('bangju.view') === 'lines' ? 'lines' : 'cards'; } catch {}
+  for (const [id, value] of [['viewCards', 'cards'], ['viewLines', 'lines']]) {
+    $(id).addEventListener('click', () => { view = value; try { localStorage.setItem('bangju.view', value); } catch {} render(); });
+  }
 
   $('recheckButton').addEventListener('click', recheck);
   $('loginButton').addEventListener('click', login);
   $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
-  $('tabActive').addEventListener('click', () => { tab = 'active'; picked = new Set(); render(); });
-  $('tabArchived').addEventListener('click', () => { tab = 'archived'; picked = new Set(); render(); });
+  $('tabActive').addEventListener('click', () => { tab = 'active'; picked = new Set(); tagFilter = ''; allTags = false; render(); });
+  $('tabArchived').addEventListener('click', () => { tab = 'archived'; picked = new Set(); tagFilter = ''; allTags = false; render(); });
   $('search').addEventListener('input', render);
   $('sort').addEventListener('change', () => { showSortEnd(); render(); });
   $('sortFlip').addEventListener('click', () => { const sort = $('sort').value; flipped[sort] = !flipped[sort]; showSortEnd(); render(); });
   showSortEnd();
   $('folder').addEventListener('change', render);
-  try { $('showCovers').checked = localStorage.getItem('bangju.covers') === '1'; } catch {}
+  // 표지는 이제 작게 줄인 그림이라 기본으로 켠다(꺼 둔 적이 있으면 꺼진 채로).
+  $('showCovers').checked = true;
+  try { $('showCovers').checked = localStorage.getItem('bangju.covers') !== '0'; } catch {}
   $('showCovers').addEventListener('change', () => {
     try { localStorage.setItem('bangju.covers', $('showCovers').checked ? '1' : '0'); } catch {}
     render();
@@ -998,8 +1350,10 @@
   });
   fetch('/api/bangju/version').then(response => response.json()).then(info => {
     // 시험용 설치본은 '버전'(커밋)이 있고, 본 설치본은 '코드' 표시만 있다. 코드가 같으면 '코드' 값이 같다.
+    // 들어가기 전에는 들어가기 칸 아래에, 들어간 뒤에는 화면 맨 아래에 보인다.
     $('version').textContent = (info.commit ? '버전 ' + info.commit + ' · ' : '') + '코드 ' + (info.code || '?')
       + (info.builtAt ? ' · ' + new Date(info.builtAt).toLocaleString('ko-KR') : '');
+    $('versionLogin').textContent = $('version').textContent;
   }).catch(() => {});
   $('moveButton').addEventListener('click', () => { noteEdit(''); move([...picked], tab === 'active' ? 'archive' : 'restore'); });
   $('keepOnlyButton').addEventListener('click', () => {

@@ -44,6 +44,7 @@ done
 start && seeded && check "t18 무엇이 큰가(계산과 서버)" node t18.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start && seeded && check "t19 작은 표지" node t19.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
+start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t4 중단 복구와 이어서 하기" env BANGJU_ARCHIVE_SETTLE=now node t4.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t14 폴더 기억, 앱을 안 연 상태의 태그·표지" env BANGJU_ARCHIVE_SETTLE=now node t14.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t14 폴더 기억(기본 방식: 나중에 정리)" env BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t14.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -69,6 +70,7 @@ if [ -n "$CHROME" ]; then
     start BANGJU_ARCHIVE_SETTLE_DELAY_MS=2000 && seeded && check "화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-test.cjs "$BASE" "$WORK/page.png"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "화면의 폴더 보기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-folders.cjs "$BASE"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관된 봇 고치기 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-edit.cjs "$BASE" "$ROOT"; finish
+    start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 새 모양(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-look.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "내용이 똑같은 봇 알림(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-twins.cjs "$BASE"; finish
     start && seeded && check "무엇이 큰가 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-size.cjs "$BASE"; finish
     start && seeded && check "업데이트 확인 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-update.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish

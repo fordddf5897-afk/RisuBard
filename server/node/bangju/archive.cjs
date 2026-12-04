@@ -24,6 +24,9 @@ const ARCHIVE_DIRECTORY = path.join('bangju', 'archive');
 // 안에 있다(canonical-backup-inventory.cjs). 여기에 두면 연결 줄 없이 백업에 들어가고,
 // 원본 RisuBard도 이 백업을 읽을 수 있다(모르는 하위 폴더는 그대로 실어 나른다).
 const STORE_DIRECTORY = path.join('risubard', 'bangju-archive');
+// 폴더를 여기서 정한 봇이 그 폴더에서 놓일 자리: 이미 든 것들 뒤(32비트 정수 안의 큰 값).
+const END_OF_LIST = 1000000000;
+const FOLDER_NAME_LIMIT = 60;
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 
 function fsyncDirectory(directory) {
@@ -901,11 +904,79 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         return { edited: restored, unchanged, failed: [] };
     }
 
+    // --- 보관함에서 만든 폴더 ---
+    // 앱의 폴더 목록은 앱이 들고 있는 자료라서 여기서는 건드리지 않는다. 보관함에서 만든 폴더는 보관함 쪽에만
+    // 적어 둔다(folders.json, 백업에 들어간다). 그 폴더로 정해 둔 봇을 처음 불러올 때 앱에 같은 id와 이름의
+    // 폴더가 생기고(archive-routes의 restoreFolders), 그 뒤로는 앱의 폴더다(여기 기록은 지운다).
+    const foldersPath = path.join(storeRoot, 'folders.json');
+    function madeFolders() {
+        const stored = readJson(foldersPath);
+        return Array.isArray(stored?.folders)
+            ? stored.folders.filter(folder => folder && typeof folder.id === 'string' && folder.id && typeof folder.name === 'string')
+            : [];
+    }
+    function saveMadeFolders(folders) {
+        fs.mkdirSync(storeRoot, { recursive: true });
+        atomicWriteJson(foldersPath, { schemaVersion: 1, updatedAt: Date.now(), folders });
+    }
+    // The name as it will be kept. `taken`: the names of the app's own folders. The same rule as the app: not empty, not in use.
+    function usableFolderName(name, taken, exceptId = '') {
+        const trimmed = typeof name === 'string' ? name.trim() : '';
+        if (!trimmed) throw new Error('Folder name is empty');
+        if (trimmed.length > FOLDER_NAME_LIMIT) throw new Error('Folder name is too long');
+        if (taken.has(trimmed) || madeFolders().some(folder => folder.name === trimmed && folder.id !== exceptId)) throw new Error('A folder with this name already exists');
+        return trimmed;
+    }
+    function createFolder({ name, taken }) {
+        const folder = { id: crypto.randomUUID(), name: usableFolderName(name, taken), createdAt: Date.now() };
+        saveMadeFolders([...madeFolders(), folder]);
+        return folder;
+    }
+    function renameFolder({ id, name, taken }) {
+        const folders = madeFolders();
+        const folder = folders.find(item => item.id === id);
+        if (!folder) throw new Error('Folder not found');
+        const next = usableFolderName(name, taken, id);
+        if (next === folder.name) return { folder, bots: 0 };
+        folder.name = next;
+        saveMadeFolders(folders);
+        // The bots remembered in it carry the name too (shown when the folder is not known any more).
+        const index = reconcileIndex();
+        let bots = 0;
+        for (const entry of index.characters) {
+            if (entry.order?.folderId === id) { entry.order = { ...entry.order, folderName: next }; bots += 1; }
+        }
+        if (bots) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        return { folder, bots };
+    }
+    // Removes a folder made here. The bots remembered in it will come back outside folders.
+    function deleteFolder({ id }) {
+        const folders = madeFolders();
+        const folder = folders.find(item => item.id === id);
+        if (!folder) throw new Error('Folder not found');
+        const index = reconcileIndex();
+        let bots = 0;
+        for (const entry of index.characters) {
+            if (entry.order?.folderId === id) { entry.order = { index: END_OF_LIST, chosen: true }; bots += 1; }
+        }
+        if (bots) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        saveMadeFolders(folders.filter(item => item.id !== id));
+        return { folder, bots };
+    }
+    // The app has these folders now: they are its own from here on.
+    function forgetFolders(ids) {
+        const drop = new Set(ids);
+        const folders = madeFolders();
+        const kept = folders.filter(folder => !drop.has(folder.id));
+        if (kept.length !== folders.length) saveMadeFolders(kept);
+    }
+
     return {
         archiveRoot, storeRoot, listArchived, listFacts, archivedCoverPath, archivedCardFile, unprotectedCount, move, recover, recheck,
         pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
         editTags, undoTags, fullTags, setOrder, undoOrder,
+        madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders,
     };
 }
 
-module.exports = { ARCHIVE_DIRECTORY, STORE_DIRECTORY, createBangjuArchive };
+module.exports = { ARCHIVE_DIRECTORY, STORE_DIRECTORY, END_OF_LIST, FOLDER_NAME_LIMIT, createBangjuArchive };

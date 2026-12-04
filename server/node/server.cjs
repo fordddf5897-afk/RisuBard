@@ -4733,7 +4733,8 @@ const bangjuArchive = require('./bangju/archive-routes.cjs').registerBangjuArchi
     adopt: () => adoptSettledExternalProjection(),
     revokeSessions: () => sessionLock.revokeAll(),
     databaseBytes: () => kvSize(DB_BLOB_KEY) || 0,
-    kv: { has: key => kvGetUpdatedAt(key) !== null, set: kvSet, get: kvGet },
+    kv: { has: key => kvGetUpdatedAt(key) !== null, set: kvSet, get: kvGet, updatedAt: kvGetUpdatedAt },
+    vips: getVips,
     activeDatabase: () => dbCache[DB_HEX_KEY],
     logger,
 });

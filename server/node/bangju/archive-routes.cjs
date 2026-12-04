@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { createBangjuArchive, STORE_DIRECTORY } = require('./archive.cjs');
+const { createBangjuArchive, STORE_DIRECTORY, END_OF_LIST } = require('./archive.cjs');
 const { createTwins } = require('./twins.cjs');
 const { stableId } = require('../user-data-repository.cjs');
 const { collectDatabaseAssetReferences, collectNestedAssetReferences } = require('../orphan-cleanup.cjs');
@@ -32,7 +32,7 @@ function botAssetReferences(metadata) {
 
 function registerBangjuArchiveRoutes(app, {
     auth, queue, repository, dataRoot, isBlocked, flush, hasExternalChanges, adopt,
-    revokeSessions, databaseBytes, kv, activeDatabase, logger,
+    revokeSessions, databaseBytes, kv, activeDatabase, vips, logger,
 }) {
     const archive = createBangjuArchive({
         dataRoot,
@@ -148,6 +148,19 @@ function registerBangjuArchiveRoutes(app, {
             return snapshots.get(name);
         };
         const topKey = item => (typeof item === 'string' ? `c:${item}` : `f:${String(item?.id ?? '')}`);
+        // Folders made in the archive: the app does not have them until the first bot kept in one comes back.
+        // Then the folder is added the way the app adds a new folder (at the end of its list, empty).
+        const made = new Map(archive.madeFolders().map(folder => [folder.id, folder]));
+        const adopted = [];
+        const folderIn = id => {
+            let folder = settings.characterOrder.find(item => isFolder(item, id));
+            if (!folder && made.has(id)) {
+                folder = { id, name: made.get(id).name, color: 'default', data: [] };
+                settings.characterOrder.push(folder);
+                adopted.push(id);
+            }
+            return folder || null;
+        };
         const isFolder = (item, id) => item && typeof item === 'object' && String(item.id ?? '') === id && Array.isArray(item.data);
         const spot = (key, before, now, fallback) => {
             const at = before ? before.indexOf(key) : -1;
@@ -170,7 +183,7 @@ function registerBangjuArchiveRoutes(app, {
                 // (unless the chosen folder is gone: then it stays where the app lists it).
                 const now = where.get(chaId);
                 if (!order.chosen || (now.folderId || '') === (order.folderId || '')) continue;
-                if (order.folderId && !settings.characterOrder.some(item => isFolder(item, order.folderId))) continue;
+                if (order.folderId && !folderIn(order.folderId)) continue;
                 if (now.folderId) {
                     const holder = settings.characterOrder.find(item => isFolder(item, now.folderId));
                     if (holder) holder.data = holder.data.filter(id => id !== chaId);
@@ -181,7 +194,7 @@ function registerBangjuArchiveRoutes(app, {
             }
             const old = order.snapshot ? snapshotOf(order.snapshot) : null;
             if (order.folderId) {
-                const folder = settings.characterOrder.find(item => isFolder(item, order.folderId));
+                const folder = folderIn(order.folderId);
                 // The folder was deleted meanwhile: the app lists the bot outside folders.
                 if (!folder) continue;
                 const before = old?.find(item => isFolder(item, order.folderId))?.data || null;
@@ -195,7 +208,19 @@ function registerBangjuArchiveRoutes(app, {
             placed += 1;
         }
         if (placed) atomicWriteJson(dataRoot, SETTINGS_FILE, settings);
-        return { placed, intoFolders };
+        // (only after the app's list is written: a crash in between leaves the folder known on both sides, which the list tidies)
+        if (placed && adopted.length) archive.forgetFolders(adopted);
+        return { placed, intoFolders, ...(adopted.length ? { madeFolders: adopted.length } : {}) };
+    }
+
+    // 화면에 주는 폴더 목록: 앱의 폴더(앱에 보이는 순서)에 이어, 보관함에서 만들어 아직 앱에 없는 폴더(made).
+    // 앱에 이미 생긴 폴더의 기록은 여기서 지운다.
+    function allFolders(placement = folderMap()) {
+        const inApp = new Set(placement.folders.map(folder => folder.id));
+        const made = archive.madeFolders();
+        const stale = made.filter(folder => inApp.has(folder.id)).map(folder => folder.id);
+        if (stale.length) archive.forgetFolders(stale);
+        return placement.folders.concat(made.filter(folder => !inApp.has(folder.id)).map(folder => ({ id: folder.id, name: folder.name, made: true })));
     }
 
     // --- 쓰는 봇의 태그와 표지 ---
@@ -513,7 +538,8 @@ function registerBangjuArchiveRoutes(app, {
                 const startedAt = performance.now();
                 const stored = archive.listArchived();
                 const placement = folderMap();
-                const folderIds = new Set(placement.folders.map(folder => folder.id));
+                const folders = allFolders(placement);
+                const folderIds = new Set(folders.map(folder => folder.id));
                 const active = listActive(stored, placement);
                 // The stored entries also carry what a restore needs; the list shows the basics.
                 const archived = stored.map(entry => ({
@@ -528,7 +554,7 @@ function registerBangjuArchiveRoutes(app, {
                 const sum = list => list.reduce((total, item) => total + (item.cardBytes || 0), 0);
                 res.json({
                     active, archived,
-                    folders: placement.folders,
+                    folders,
                     // 쓰는 봇 가운데 태그·표지를 아직 읽지 못한 수. 화면이 조금 뒤 /facts로 다시 묻는다.
                     factsPending: factsPending(),
                     totals: {
@@ -576,21 +602,74 @@ function registerBangjuArchiveRoutes(app, {
     // 표지 그림. 보관된 봇은 보관함이 지키고 있는 그림에서, 쓰는 봇은 앱의 그림 창고에서 준다.
     // 원본 크기 그대로라서 화면은 '표지 보기'를 켰을 때 보이는 줄만 받아 간다.
     const COVER_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' };
+    // 표지. ?small=1 이면 작게 줄인 그림(긴 쪽 320픽셀 WebP)을 준다: 화면의 카드가 쓰는 것으로, 원본(수 MB짜리도 있다)보다
+    // 훨씬 가볍다. 처음 한 번만 줄여서 자료 폴더의 bangju/covers에 두고(지워도 다시 만들어지는 캐시), 못 줄이는 그림은
+    // 404로 답해 화면이 글자 표지를 그대로 둔다. small이 없으면 원본을 준다("크게 보기").
+    const SMALL_SIDE = 320;
+    const SMALL_QUALITY = 72;
+    const SMALL_SOURCE_LIMIT = 48 * 1024 * 1024;
+    const smallDirectory = path.join(dataRoot, 'bangju', 'covers');
+    let smallChain = Promise.resolve();
+    const smallMaking = new Map();
+    function smallCover(file, readSource) {
+        if (fs.existsSync(file)) return Promise.resolve(fs.readFileSync(file));
+        const running = smallMaking.get(file);
+        if (running) return running;
+        // 줄이는 일은 메모리를 쓴다. 카드가 한꺼번에 여러 장 보여도 한 번에 하나씩만 줄인다.
+        const job = smallChain.catch(() => {}).then(async () => {
+            await new Promise(resolve => setImmediate(resolve));
+            if (fs.existsSync(file)) return fs.readFileSync(file);
+            const source = readSource();
+            if (!source || !source.length || source.length > SMALL_SOURCE_LIMIT) return null;
+            const library = await vips();
+            const image = library.Image.thumbnailBuffer(Buffer.from(source), SMALL_SIDE, { height: SMALL_SIDE, size: 'down' });
+            let small;
+            try { small = Buffer.from(image.writeToBuffer('.webp', { Q: SMALL_QUALITY })); }
+            finally { image.delete(); }
+            fs.mkdirSync(smallDirectory, { recursive: true });
+            const temporary = `${file}.${process.pid}.tmp`;
+            fs.writeFileSync(temporary, small);
+            fs.renameSync(temporary, file);
+            return small;
+        });
+        smallChain = job;
+        smallMaking.set(file, job);
+        job.catch(() => {}).finally(() => smallMaking.delete(file));
+        return job;
+    }
     app.get('/api/bangju/archive/cover/:id', async (req, res) => {
         if (!await auth(req, res)) return;
         try {
             const id = String(req.params.id || '');
+            const wantSmall = req.query.small === '1' && typeof vips === 'function';
             let bytes = null;
             let name = '';
+            let stamp = '';
+            let read = () => null;
             const kept = archive.archivedCoverPath(id);
             if (kept) {
-                bytes = fs.readFileSync(kept);
                 name = kept;
+                const stat = fs.statSync(kept);
+                stamp = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+                read = () => fs.readFileSync(kept);
             } else {
                 const stored = archive.listArchived().find(entry => entry.id === id);
                 name = stored ? (stored.image || '') : (factsOf(id)?.image || '');
-                if (name && kv?.get) bytes = kv.get(`assets/${name}`);
+                if (name && kv?.get) {
+                    stamp = String(kv.updatedAt ? (kv.updatedAt(`assets/${name}`) ?? '') : '');
+                    read = () => kv.get(`assets/${name}`);
+                }
             }
+            if (wantSmall && name) {
+                // One small file per picture (not per bot): bots that share a cover share it.
+                const key = crypto.createHash('sha256').update(name).digest('hex').slice(0, 32);
+                const file = path.join(smallDirectory, `a${SMALL_SIDE}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
+                let small = null;
+                try { small = await smallCover(file, read); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); }
+                if (!small) return res.status(404).set('Cache-Control', 'no-store').json({ error: 'No small cover' });
+                return res.set('Cache-Control', 'private, max-age=604800').set('X-Content-Type-Options', 'nosniff').type('image/webp').send(small);
+            }
+            bytes = read();
             if (!bytes || !bytes.length) return res.status(404).json({ error: 'No cover image' });
             const type = COVER_TYPES[path.extname(name).slice(1).toLowerCase()] || 'application/octet-stream';
             res.set('Cache-Control', 'private, max-age=86400').set('X-Content-Type-Options', 'nosniff').type(type).send(Buffer.from(bytes));
@@ -766,7 +845,7 @@ function registerBangjuArchiveRoutes(app, {
     const validIds = ids => Array.isArray(ids) && ids.length > 0 && ids.length <= 5000 && ids.every(id => typeof id === 'string');
     const pauseBetween = () => new Promise(resolve => setImmediate(resolve));
     // Where a bot whose folder was chosen here goes in that folder: after everything already in it.
-    const END_OF_FOLDER = 1000000000;
+    const END_OF_FOLDER = END_OF_LIST;
     // Edits wait until a move has settled: until then the server may still have to put the folders back.
     function editRefusal() {
         if (isBlocked()) return { code: 'BANGJU_ARCHIVE_BUSY', error: 'Storage is busy; try again shortly' };
@@ -831,7 +910,7 @@ function registerBangjuArchiveRoutes(app, {
         const { ids, folderId } = req.body || {};
         if (!validIds(ids) || typeof folderId !== 'string') return res.status(400).json({ error: 'ids and folderId are required' });
         await runEdit(res, 'folder', ids.length, async () => {
-            const folder = folderId ? folderMap().folders.find(item => item.id === folderId) : null;
+            const folder = folderId ? allFolders().find(item => item.id === folderId) : null;
             if (folderId && !folder) throw new Error('Folder not found');
             const order = folder
                 ? { folderId: folder.id, folderName: folder.name, index: END_OF_FOLDER, chosen: true }
@@ -842,6 +921,41 @@ function registerBangjuArchiveRoutes(app, {
             return { kind: 'folder', folderId: folder?.id || '', folderName: folder?.name || '', changed: result.edited.length, unchanged: result.unchanged, failed: result.failed, undo };
         });
     });
+
+    // 보관함에서 폴더 만들기·이름 바꾸기·지우기. 앱의 폴더 목록은 건드리지 않는다(앱의 폴더는 간편 모드에서 고친다).
+    // 여기서 만든 폴더는 그 폴더의 봇을 처음 불러올 때 앱에 생긴다.
+    const appFolderNames = () => new Set(folderMap().folders.map(folder => String(folder.name || '').trim()));
+    async function folderChange(req, res, label, work) {
+        if (!await auth(req, res)) return;
+        try {
+            await queue(async () => {
+                const refusal = editRefusal();
+                if (refusal) return res.status(409).json(refusal);
+                let answer;
+                try { answer = work(); }
+                catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+                logger?.info?.(`[Bangju archive] folder ${label}: "${answer.folder.name}"${answer.bots ? `, ${answer.bots} bot(s)` : ''}`);
+                res.json({ status: 'done', ...answer });
+            });
+        } catch (error) {
+            logger?.error?.('[Bangju archive] Folder change failed', error);
+            if (!res.headersSent) res.status(500).json({ status: 'failed', code: 'BANGJU_ARCHIVE_FAILED', error: String(error?.message || error) });
+        }
+    }
+    app.post('/api/bangju/archive/folders/create', (req, res) => folderChange(req, res, 'made', () => (
+        { folder: archive.createFolder({ name: req.body?.name, taken: appFolderNames() }) })));
+    app.post('/api/bangju/archive/folders/rename', (req, res) => folderChange(req, res, 'renamed', () => {
+        // Only a folder made here that the app does not have yet.
+        if (folderMap().folders.some(folder => folder.id === req.body?.id)) throw new Error('This folder belongs to the app');
+        return archive.renameFolder({ id: String(req.body?.id || ''), name: req.body?.name, taken: appFolderNames() });
+    }));
+    app.post('/api/bangju/archive/folders/delete', (req, res) => folderChange(req, res, 'removed', () => {
+        if (folderMap().folders.some(folder => folder.id === req.body?.id)) throw new Error('This folder belongs to the app');
+        const answer = archive.deleteFolder({ id: String(req.body?.id || '') });
+        // An undo of an earlier folder choice could put bots back into the folder that is gone now.
+        if (lastEditSummary()?.kind === 'folder') forgetEdit();
+        return answer;
+    }));
 
     // 마지막으로 고친 것을 되돌린다. 그 뒤에 또 바뀐 봇은 그대로 둔다.
     app.post('/api/bangju/archive/edit/undo', async (req, res) => {
