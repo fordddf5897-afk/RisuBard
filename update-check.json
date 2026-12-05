@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-05T20:14:53.526Z",
+  "repository": "fordddf5897-afk/RisuBard",
+  "base": {
+    "sha": "baab7ecd1f79644452d6acb3002e6fe288e02355",
+    "version": "1.0.2"
+  },
+  "upstream": {
+    "url": "https://github.com/rpaddict/RisuBard",
+    "branch": "main",
+    "sha": "93bc0ead326802e45b2536797c4453c09298f19c",
+    "version": "1.0.2"
+  },
+  "status": "up-to-date",
+  "commits": {
+    "total": 0,
+    "list": []
+  },
+  "files": {
+    "total": 0,
+    "storage": [],
+    "dependencies": [],
+    "overlap": [],
+    "workflows": []
+  },
+  "conflicts": [],
+  "checks": {
+    "easy": "skipped",
+    "bangju": "skipped"
+  },
+  "mergeByButton": true,
+  "risk": "none",
+  "reasons": [],
+  "runUrl": "https://github.com/fordddf5897-afk/RisuBard/actions/runs/47564235725"
+}
