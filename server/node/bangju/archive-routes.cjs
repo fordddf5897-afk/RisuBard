@@ -349,11 +349,11 @@ function registerBangjuArchiveRoutes(app, {
 
     // 어느 설치본이 돌고 있는지 알려 준다(로그인 불필요). build-info.json은 시험용
     // 설치본을 만들 때 워크플로가 넣는다. 본 설치본에는 그 파일이 없으므로, 보관함 코드
-    // 네 파일의 내용으로 만든 표시(code)를 같이 준다. 코드가 같으면 어느 설치본이든 값이 같다.
+    // 파일들의 내용으로 만든 표시(code)를 같이 준다. 코드가 같으면 어느 설치본이든 값이 같다.
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -1111,7 +1111,21 @@ function registerBangjuArchiveRoutes(app, {
             // the app also drops the folder's shortcut from its quick-access row
             const quick = settings.characterVault?.quickAccess;
             if (Array.isArray(quick)) settings.characterVault = { ...settings.characterVault, quickAccess: quick.filter(shortcut => !(shortcut?.kind === 'folder' && shortcut?.id === id)) };
-            return { changed: true, result: { kind: 'app-delete', folder: { id, name: folder?.name || '' }, bots: removed.bots.length }, log: `"${folder?.name || ''}" removed, ${removed.bots.length} bot(s) left in place` };
+            const result = { kind: 'app-delete', folder: { id, name: folder?.name || '' }, bots: removed.bots.length, kept: 0 };
+            return {
+                changed: true,
+                result,
+                // The kept bots that would come back into this folder come back outside folders now.
+                // (If this note cannot be written they go on remembering a folder that is gone, which restoring already copes with.)
+                after: () => {
+                    try {
+                        result.kept = archive.clearFolder({ id });
+                        // An undo of an earlier folder choice could put bots back into the folder that is gone now.
+                        if (result.kept && lastEditSummary()?.kind === 'folder') forgetEdit();
+                    } catch (error) { logger?.warn?.('[Bangju archive] app folders delete: the kept bots still remember the folder', error); }
+                },
+                log: `"${folder?.name || ''}" removed, ${removed.bots.length} bot(s) left in place`,
+            };
         });
     });
 

@@ -37,6 +37,8 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
 
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
     const page = await browser.newPage();
+    // These checks were written for the plain list: the folder tiles and "picked on top" (on by default, checked in page-manage.cjs) are switched off here.
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); } catch {} });
     const errors = [];
     const asked = [];
     const coverRequests = [];
@@ -75,13 +77,13 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     ok('"쓰는 것": folder chips with counts, no "new folder" (the app\'s folders are made in the app)', (await chips('folderChips')) === '전체 8* | 자주 쓰는 것 1 | 폴더 없음 7', await chips('folderChips'));
     ok('tag chips show the tags in use, most used first', (await chips('tagChips')) === '#모험 1 | #판타지 1', await chips('tagChips'));
     await chipOf('folderChips', '자주 쓰는 것');
-    ok('a folder chip shows only that folder', (await names()) === 'Bot 0002' && (await chips('folderChips')) === '전체 8 | 자주 쓰는 것 1* | 폴더 없음 7' && await page.$eval('#folder', box => box.value) === 'folder-1', await names());
+    ok('a folder chip shows only that folder', (await names()) === 'Bot 0002' && (await chips('folderChips')) === '전체 8 | 자주 쓰는 것 1* | ✎ 폴더 고치기 | 폴더 없음 7' && await page.$eval('#folder', box => box.value) === 'folder-1', await names());
     await chipOf('folderChips', '전체');
     await press('#tabArchived');
     await sleep(300);
     ok('"보관함": "new folder" comes first; the folder the archived bot was in is there', (await chips('folderChips')) === '+ 새 폴더 | 전체 4* | 자주 쓰는 것 1 | 폴더 없음 3', await chips('folderChips'));
     await chipOf('sortChips', '이름');
-    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '용량 | 오래 안 쓴 순 | 최근 대화 | 이름* | 폴더별' && (await text('sortFlip')) === '⇅ 가나다순', `${await names()} / ${await chips('sortChips')}`);
+    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '용량 | 오래 안 쓴 순 | 최근 대화 | 이름* | 폴더별 | 최근 추가 | 토큰 | 비슷한 것끼리' && (await text('sortFlip')) === '⇅ 가나다순', `${await names()} / ${await chips('sortChips')}`);
     await press('#sortFlip');
     ok('and upside down', (await names()) === 'Bot 0008,Bot 0007,Bot 0005,Bot 0003' && (await text('sortFlip')) === '⇅ 가나다 거꾸로', await names());
     await press('#sortFlip');

@@ -105,7 +105,9 @@ const tree = directory => {
     // (the list still names the archived bot until the app is opened; it stays where it was too)
     ok('an app folder can be removed: the bots that were in it stay in its place, and its quick-access shortcut goes', removed.json.bots === 2 && !folderOf(db, 'folder-a') && db.characterOrder.slice(0, 2).join() === [c[2], c[5]].join()
         && db.characters.some(item => item.chaId === c[5]) && JSON.stringify(db.characterVault.quickAccess) === JSON.stringify([{ kind: 'character', id: c[9] }]), JSON.stringify({ removed: removed.json, top: db.characterOrder.slice(0, 2), quick: db.characterVault?.quickAccess }));
-    ok('an archived bot that was remembered in it is shown with the folder\'s old name, as before', afterRemove.archived.find(item => item.id === b[2]).folderName === '자주 쓰는 것' && !afterRemove.folders.some(folder => folder.id === 'folder-a'));
+    const freed = afterRemove.archived.find(item => item.id === b[2]);
+    ok('the kept bot that would have come back into it comes back outside folders now (it does not go on remembering a folder that is gone)', removed.json.kept === 1 && !freed.folderId && !freed.folderName
+        && !afterRemove.folders.some(folder => folder.id === 'folder-a'), JSON.stringify({ kept: removed.json.kept, folderId: freed.folderId, folderName: freed.folderName }));
 
     // while a move is not settled yet, the folder list is not touched
     const pending = await tab.post('/api/bangju/archive/move', { ids: [b[6]], direction: 'archive', settle: 'later' });

@@ -965,6 +965,17 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         saveMadeFolders(folders.filter(item => item.id !== id));
         return { folder, bots };
     }
+    // A folder of the app was deleted from the archive page: the kept bots that would come back into it
+    // come back outside folders instead (otherwise they would go on remembering a folder that is gone).
+    function clearFolder({ id }) {
+        const index = reconcileIndex();
+        let bots = 0;
+        for (const entry of index.characters) {
+            if (entry.order?.folderId === id) { entry.order = { index: END_OF_LIST, chosen: true }; bots += 1; }
+        }
+        if (bots) atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: index.characters });
+        return bots;
+    }
     // The app has these folders now: they are its own from here on.
     function forgetFolders(ids) {
         const drop = new Set(ids);
@@ -1088,7 +1099,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         archiveRoot, storeRoot, listArchived, listFacts, archivedCoverPath, archivedCardFile, unprotectedCount, move, recover, recheck,
         pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
         editTags, undoTags, fullTags, setOrder, undoOrder,
-        madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders,
+        madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders, clearFolder,
         listTrash, trashBots, untrashBots, purgeTrash,
     };
 }

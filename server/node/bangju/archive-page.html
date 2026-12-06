@@ -58,6 +58,17 @@
   .sortbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 10px 0 0; }
   .sortbar .spacer { flex: 1; }
   .sortbar button { font-size: 13px; padding: 5px 11px; border-radius: 999px; }
+  /* 켜고 끄는 단추: 켜져 있으면 테두리가 밝고 앞에 ✓가 붙는다 */
+  .sortbar .toggle { color: var(--muted); }
+  .sortbar .toggle[aria-pressed=true] { color: var(--text); border-color: var(--accent); }
+  .sortbar .toggle[aria-pressed=true]::before { content: '✓ '; color: var(--accent); font-weight: 700; }
+  /* 정렬 줄도 휴대폰에서는 한 줄로 두고 옆으로 민다(단추가 늘어도 목록이 아래로 밀리지 않게) */
+  @media (hover: none), (pointer: coarse) {
+    .sortbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: -16px; margin-right: -16px; padding: 0 16px; }
+    .sortbar::-webkit-scrollbar { display: none; }
+    .sortbar > * { flex: none; }
+    .sortbar .spacer { display: none; }
+  }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; flex: none; }
   .seg button { border: 0; border-radius: 0; background: transparent; color: var(--muted); padding: 5px 12px; }
   .seg button[aria-pressed=true] { background: var(--selected); color: var(--text); }
@@ -120,17 +131,45 @@
   .list.cards .side b { font-weight: 600; margin-right: 6px; color: var(--text); }
   .list.cards .group, .list.cards .more, .list.cards .empty { grid-column: 1 / -1; }
   .list.cards .group { margin-top: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+  /* 폴더 화면: 폴더 타일(누르면 그 폴더 안으로), 폴더 안에서는 위에 길 표시 */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; }
+  .list.cards .tiles, .list.cards .crumbs { grid-column: 1 / -1; }
+  .list.lines .tiles { padding: 10px; border-bottom: 1px solid var(--soft); }
+  .tile { display: flex; align-items: center; gap: 10px; min-width: 0; text-align: left; padding: 10px 12px; border-radius: 14px; background: var(--darkbg); border: 1px solid var(--line); }
+  .tile::before { content: ''; flex: none; width: 34px; height: 28px; background: center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 28'%3E%3Cpath d='M2 5a3 3 0 0 1 3-3h8l4 4h12a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z' fill='%235B8CFF'/%3E%3Cpath d='M2 10h30v13a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z' fill='%2389ADFF'/%3E%3C/svg%3E"); }
+  .tile span { min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; line-height: 1.25; font-weight: 600; font-size: 14px; }
+  .tile i { margin-left: auto; flex: none; font-style: normal; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tile.made { border-style: dashed; }
+  .tile.add { border-style: dashed; background: transparent; color: var(--muted); }
+  .tile.add::before { background-image: none; content: '+'; font-size: 22px; line-height: 28px; text-align: center; }
+  .tile.drop, .crumbs button.drop { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .crumbs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .list.lines .crumbs { padding: 10px 12px; border-bottom: 1px solid var(--soft); }
+  .crumbs button { font-size: 13px; padding: 5px 11px; border-radius: 999px; }
+  .crumbs b { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .crumbs .note { margin-right: auto; }
+  /* 끌어서 고르기의 네모, 잘라 둔 봇 */
+  html { overflow-anchor: none; }
+  .marquee { position: absolute; z-index: 4; border: 1px solid var(--accent); background: rgba(91, 140, 255, .18); pointer-events: none; border-radius: 4px; }
+  body.dragging { user-select: none; -webkit-user-select: none; }
+  .row.cut { opacity: .45; }
+  /* 대략 토큰 수와 에셋 그림 수: 카드에서도 줄에서도 제 줄에 따로 나온다 */
+  .side .extra { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .side .extra:empty { display: none; }
+  .tabs button.small { flex: 0 0 auto; padding: 9px 14px; }
   /* 아래 띠 */
   .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--darkbg); border-top: 1px solid var(--line); }
   .dock .inner { max-width: 1120px; margin: 0 auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .dock .picked-note { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
-  .dock button { flex: 1 1 0; white-space: nowrap; }
+  .dock button { flex: 1 1 auto; white-space: nowrap; }
   .dock .top { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; min-height: 28px; }
   .dock .top .picked-note { flex: 1 1 auto; }
   .dock .top button { flex: 0 0 auto; font-size: 13px; padding: 3px 10px; border-radius: 999px; }
   .dock #editNote { color: var(--text); }
   pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; margin: 0; font-family: inherit; }
   details summary { cursor: pointer; }
+  ul.help { margin: 8px 0 0; padding-left: 18px; line-height: 1.7; }
+  ul.help b { color: var(--text); font-weight: 600; }
   .hidden { display: none !important; }
   dialog { border: 1px solid var(--line); border-radius: 16px; padding: 16px; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); background: var(--bg); color: var(--text); }
   dialog::backdrop { background: rgba(0, 0, 0, .55); }
@@ -185,6 +224,7 @@
   <div class="tabs" role="tablist">
     <button id="tabActive" role="tab" aria-selected="true">쓰는 것</button>
     <button id="tabArchived" role="tab" aria-selected="false">보관함</button>
+    <button id="tabTrash" role="tab" aria-selected="false" class="small hidden">휴지통</button>
   </div>
   <!-- 폴더 줄, 태그 줄, 정렬 줄: 간편 모드 홈과 같은 순서. 고른 값은 숨은 select(folder, sort)가 들고 있다. -->
   <div class="chips-row" id="folderChips" aria-label="폴더"></div>
@@ -198,8 +238,13 @@
       <option value="recent">최근 대화순</option>
       <option value="name">이름순</option>
       <option value="folder">폴더별로 묶기</option>
+      <option value="added">최근 추가순</option>
+      <option value="tokens">토큰 많은 순</option>
+      <option value="similar">비슷한 것끼리</option>
     </select>
     <button id="sortFlip" type="button" title="정렬 순서 뒤집기" aria-label="정렬 순서 뒤집기"></button>
+    <button id="folderViewToggle" class="toggle" type="button" aria-pressed="true" title="폴더를 타일로 보여 주고, 누르면 그 폴더 안으로 들어갑니다">폴더 화면</button>
+    <button id="pickedTopToggle" class="toggle" type="button" aria-pressed="true" title="고른 봇을 맨 위로 올려 보여 줍니다. 풀면 제자리로 돌아갑니다">고른 것 위로</button>
     <span class="spacer"></span>
     <span class="seg" role="group" aria-label="보기">
       <button id="viewCards" type="button" aria-pressed="true">카드</button>
@@ -207,15 +252,30 @@
     </span>
     <label class="toggle"><input id="showCovers" type="checkbox"> 표지 보기</label>
   </div>
+  <p class="note hidden" id="sortNote" style="margin-top:8px"></p>
   <div class="chips-row tools">
     <button id="selectAll" class="chip">찾은 것 모두 고르기</button>
     <button id="selectNone" class="chip">고르기 풀기</button>
     <span class="chip group-chip">위에서 <input id="topCount" type="number" min="1" value="100" aria-label="위에서 몇 개"> 개 <button id="selectTop">고르기</button></span>
     <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
     <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
+    <button id="emptyTrash" type="button" class="chip hidden danger">휴지통 비우기</button>
   </div>
   <div class="list cards" id="list"></div>
   <div class="box"><pre id="result">아직 옮긴 것이 없습니다.</pre></div>
+  <details class="box hidden" id="mouseHelp">
+    <summary>마우스와 단축키로 고르고 옮기기</summary>
+    <ul class="note help">
+      <li><b>빈 곳에서 끌기</b> — 네모에 닿은 봇을 고릅니다. Ctrl을 누른 채 끌면 이미 고른 것에 더합니다.</li>
+      <li><b>빈 곳 누르기, Esc</b> — 고른 것을 풉니다.</li>
+      <li><b>Shift + 누르기</b> — 바로 앞에 누른 봇부터 이 봇까지 한꺼번에 고릅니다.</li>
+      <li><b>Ctrl + A</b> — 지금 보이는 봇을 모두 고릅니다.</li>
+      <li><b>Ctrl + X → 폴더로 들어가서 Ctrl + V</b> — 고른 봇을 그 폴더로 옮깁니다. 폴더 밖(맨 처음 화면)에서 붙이면 폴더 밖으로 나옵니다. 복사는 없고 옮기기만 합니다.</li>
+      <li><b>봇을 끌어 폴더에 놓기</b> — 그 폴더로 옮깁니다. 폴더 안에서 "← 전체"에 놓으면 폴더 밖으로 나옵니다. 고른 봇을 끌면 고른 것이 모두 갑니다.</li>
+      <li><b>Delete</b> — 고른 보관 봇을 휴지통으로 옮깁니다(먼저 묻습니다).</li>
+    </ul>
+    <p class="note">휴대폰에서는 봇을 눌러 고르고, 아래의 "폴더 바꾸기"와 "휴지통으로" 단추를 씁니다.</p>
+  </details>
   <details class="box">
     <summary>보관된 봇 다시 확인</summary>
     <p class="note">보관함에 있는 봇의 그림 가운데 보호 이름표가 없는 것을 다시 찾아보고, 목록에 태그와 표지 정보가 빠진 봇을 채웁니다. 이름표와 목록 정보를 더할 뿐이고 아무것도 옮기거나 지우지 않습니다. 봇이 많으면 1~2분 걸립니다.</p>
@@ -233,6 +293,8 @@
       <button id="keepOnlyButton">고른 것만 남기기</button>
       <button id="tagsButton" type="button">태그 고치기</button>
       <button id="folderButton" type="button">폴더 바꾸기</button>
+      <button id="trashButton" type="button" class="danger" title="고른 보관 봇을 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있습니다.">휴지통으로</button>
+      <button id="purgeButton" type="button" class="danger">완전히 지우기</button>
       <button id="moveButton" class="primary"></button>
     </div>
   </div>
@@ -294,6 +356,13 @@
   let token = null, data = null, tab = 'active', picked = new Set(), busy = false;
   // 보기: 카드(간편 모드 홈 같은 격자) 또는 줄. 고른 태그 하나로 좁혀 볼 수 있다.
   let view = 'cards', tagFilter = '', allTags = false;
+  // 고른 것 위로(고른 봇을 맨 위에 모아 보여 줌), 폴더 화면(폴더를 타일로, 누르면 그 안으로). 둘 다 끌 수 있고 기억된다.
+  let pickedTop = true, folderView = true;
+  // 잘라 둔 봇(Ctrl+X → 다른 폴더에서 Ctrl+V), Shift+클릭의 기준이 되는 봇, 끌어서 고르는 중인지
+  let clipboard = null, anchorId = null, dragSelecting = false;
+  // 탭마다의 목록: 쓰는 것, 보관함, 휴지통
+  const itemsOf = which => (which === 'active' ? data.active : which === 'archived' ? data.archived : (data.trash || []));
+  const here = () => itemsOf(tab);
 
   // 서버의 로그인표는 5분짜리다. 앱처럼 만료된 표로 새 표를 받아 온다.
   async function renewToken() {
@@ -355,6 +424,7 @@
 
   async function refresh() {
     data = await call('/api/bangju/archive');
+    if (!Array.isArray(data.trash)) data.trash = [];
     picked = new Set();
     readFolders();
     fillFolders();
@@ -368,7 +438,13 @@
   let twinsWatch = 0;
   let twinsOnly = false;
   let siteOnly = false;
-  const twinsOf = item => (tab === 'active' ? twins.active : twins.archived)[item.id] || null;
+  const twinsOf = item => (tab === 'trash' ? null : (tab === 'active' ? twins.active : twins.archived)[item.id]) || null;
+  // 봇마다의 대략 토큰 수(t), 에셋 그림 수(a), 만든 날짜(c), 비슷한 봇 묶음(g). 서버가 같은 읽기에서 채운다.
+  let measures = { active: {}, archived: {} };
+  let measuresLeft = 0;
+  const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
+  const tokenText = number => (number < 1000 ? String(number) : (number / 1000).toFixed(number < 100000 ? 1 : 0) + 'k');
+  const SORTS_BY_MEASURE = { added: true, tokens: true, similar: true };
   async function watchTwins(fresh) {
     const mine = ++twinsWatch;
     for (let attempt = 0; attempt < 200 && mine === twinsWatch; attempt++) {
@@ -379,7 +455,15 @@
       if (mine !== twinsWatch) return;
       const before = JSON.stringify(twins);
       twins = { active: answer.active || {}, archived: answer.archived || {} };
-      if (JSON.stringify(twins) !== before && !busy) render();
+      const got = answer.measures || {};
+      const had = Object.keys(measures.active).length + Object.keys(measures.archived).length;
+      const leftBefore = measuresLeft;
+      measures = { active: got.active || {}, archived: got.archived || {} };
+      measuresLeft = answer.pending || 0;
+      const now = Object.keys(measures.active).length + Object.keys(measures.archived).length;
+      // 다시 그리는 때: 똑같은 봇이 달라졌을 때, 값이 처음 왔을 때와 다 왔을 때, 그리고 그 값으로 정렬해 보는 중일 때.
+      const again = JSON.stringify(twins) !== before || (now !== had && (!had || !measuresLeft || SORTS_BY_MEASURE[$('sort').value])) || (leftBefore > 0 && !measuresLeft);
+      if (again && !busy && !dragSelecting) redraw(); else showSortNote();
       if (!answer.pending) return;
       await sleep(3000);
     }
@@ -438,9 +522,15 @@
   const groupOf = item => (item.folderId && folderNames.has(item.folderId) ? item.folderId : '');
   const rankOf = item => (groupOf(item) ? folderRank.get(item.folderId) : 1000000);
 
+  // 좁혀 보는 중인가(검색, 태그, 똑같은 봇만, 사이트 기반만)
+  const narrowed = () => Boolean($('search').value.trim() || tagFilter || twinsOnly || siteOnly);
+  // 폴더 타일이 보이는 때: 폴더 화면이 켜져 있고, 맨 위 단계이고, 좁혀 보는 중이 아닐 때. 그때 목록에는 폴더 밖의 봇만 나온다.
+  const tilesShown = () => folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed();
+  let similarGroup = () => '';
   function visibleItems() {
     const folder = $('folder').value;
-    const items = (tab === 'active' ? data.active : data.archived).filter(item => folder === '*' || (item.folderId || '') === folder);
+    const tiles = tilesShown();
+    const items = here().filter(item => tab === 'trash' || (tiles ? !groupOf(item) : folder === '*' || (item.folderId || '') === folder));
     const query = $('search').value.trim().toLowerCase();
     const filtered = query
       ? items.filter(item => (item.name || '').toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)))
@@ -451,11 +541,29 @@
     const sort = $('sort').value;
     const way = flipped[sort] ? -1 : 1;
     const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'ko');
+    const valueOf = (item, key, none) => { const measure = measureOf(item); return measure && typeof measure[key] === 'number' ? measure[key] : none; };
+    similarGroup = () => '';
     if (sort === 'size') filtered.sort((a, b) => way * ((b.cardBytes || 0) - (a.cardBytes || 0)));
     else if (sort === 'name') filtered.sort((a, b) => way * byName(a, b));
     // 폴더별로 묶기를 뒤집으면 폴더의 순서만 거꾸로 되고, 폴더 안은 그대로 이름순이다.
     else if (sort === 'folder') filtered.sort((a, b) => way * (rankOf(a) - rankOf(b)) || byName(a, b));
     else if (sort === 'idle') filtered.sort((a, b) => way * ((a.lastChatAt || 0) - (b.lastChatAt || 0)));
+    // 최근 추가: 봇 카드에 적힌 만든 날짜(간편 모드의 "최근 추가"와 같은 값). 보관된 봇도 쓰는 것에 있을 때와 같은 순서다.
+    else if (sort === 'added') filtered.sort((a, b) => way * (valueOf(b, 'c', 0) - valueOf(a, 'c', 0)) || byName(a, b));
+    // 토큰: 한 가지 기준으로 센 대략값. 아직 세지 못한 봇은 맨 뒤.
+    else if (sort === 'tokens') filtered.sort((a, b) => way * (valueOf(b, 't', -1) - valueOf(a, 't', -1)) || byName(a, b));
+    // 비슷한 것끼리: 지금 보이는 봇 가운데 둘 이상인 묶음이 먼저(큰 묶음부터), 묶음 안은 이름순, 나머지는 뒤에 이름순.
+    else if (sort === 'similar') {
+      const sizes = new Map();
+      for (const item of filtered) { const measure = measureOf(item); if (measure && measure.g) sizes.set(measure.g, (sizes.get(measure.g) || 0) + 1); }
+      similarGroup = item => { const measure = measureOf(item); return measure && measure.g && sizes.get(measure.g) > 1 ? measure.g : ''; };
+      filtered.sort((a, b) => {
+        const x = similarGroup(a), y = similarGroup(b);
+        if (!x !== !y) return x ? -1 : 1;
+        if (x !== y) return way * (sizes.get(y) - sizes.get(x)) || x.localeCompare(y);
+        return byName(a, b);
+      });
+    } else if (tab === 'trash') filtered.sort((a, b) => way * ((b.deletedAt || 0) - (a.deletedAt || 0)));
     else filtered.sort((a, b) => way * ((b.lastChatAt || 0) - (a.lastChatAt || 0)));
     return filtered;
   }
@@ -468,7 +576,16 @@
     recent: ['최근에 쓴 것부터', '오래 안 쓴 것부터'],
     name: ['가나다순', '가나다 거꾸로'],
     folder: ['폴더 순서대로', '폴더 순서 거꾸로'],
+    added: ['최근에 추가한 것부터', '오래전에 추가한 것부터'],
+    tokens: ['토큰 많은 것부터', '토큰 적은 것부터'],
+    similar: ['큰 묶음부터', '작은 묶음부터'],
   };
+  // 토큰·만든 날짜·비슷한 봇은 서버가 뒤에서 읽어 채운다. 다 읽기 전에는 그 순서가 아직 덜 맞는다고 알린다.
+  function showSortNote() {
+    const waitingFor = SORTS_BY_MEASURE[$('sort').value] && measuresLeft > 0 && tab !== 'trash';
+    $('sortNote').classList.toggle('hidden', !waitingFor);
+    if (waitingFor) $('sortNote').textContent = '서버가 봇을 읽어 이 순서에 쓸 값을 채우는 중입니다(' + measuresLeft + '개 남음). 다 읽으면 순서가 맞춰집니다.';
+  }
   const flipped = {};
   function showSortEnd() {
     const sort = $('sort').value;
@@ -528,15 +645,33 @@
 
   function rowFor(item) {
     const row = document.createElement('label');
-    row.className = 'row' + (picked.has(item.id) ? ' picked' : '');
+    row.className = 'row' + (picked.has(item.id) ? ' picked' : '') + (clipboard && clipboard.tab === tab && clipboard.ids.includes(item.id) ? ' cut' : '');
+    row.dataset.id = item.id;
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = picked.has(item.id);
     box.addEventListener('change', () => {
       box.checked ? picked.add(item.id) : picked.delete(item.id);
       row.classList.toggle('picked', box.checked);
-      count();
+      anchorId = item.id;
+      pickedChanged();
     });
+    // Shift+클릭: 바로 앞에 누른 봇부터 이 봇까지 한꺼번에 고른다(보이는 순서대로).
+    row.addEventListener('click', event => {
+      if (!event.shiftKey || !anchorId || anchorId === item.id) return;
+      event.preventDefault();
+      pickRange(anchorId, item.id);
+    });
+    // 마우스로 끌어 폴더 타일에 놓으면 그 폴더로 옮긴다(고른 봇이면 고른 것 전부, 아니면 이 봇 하나).
+    if (canDrag && tab !== 'trash') {
+      row.draggable = true;
+      row.addEventListener('dragstart', event => {
+        dragged = { tab, ids: picked.has(item.id) ? [...picked] : [item.id] };
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', dragged.ids.length + '개');
+      });
+      row.addEventListener('dragend', () => { dragged = null; for (const lit of document.querySelectorAll('.drop')) lit.classList.remove('drop'); });
+    }
     const cover = document.createElement('span');
     cover.className = 'cover';
     cover.dataset.id = item.id;
@@ -564,10 +699,20 @@
     side.className = 'side';
     const size = document.createElement('b');
     size.textContent = mb(item.cardBytes || 0);
+    // 대략 토큰 수와 에셋 그림(표지 말고 봇에 딸린 그림)이 있는지: 서버가 읽은 뒤에 채워진다.
+    const extra = document.createElement('span');
+    extra.className = 'extra';
+    const measure = measureOf(item);
+    if (measure) {
+      extra.textContent = tokenText(measure.t) + ' 토큰 · ' + (measure.a ? '에셋 ' + measure.a + '장' : '에셋 없음');
+      extra.title = '토큰: 봇의 글(설명, 첫 메시지, 로어북 등)을 한 가지 기준으로 센 대략값입니다. 에셋: 표지 말고 봇에 딸린 그림의 수입니다.';
+    }
     const when = document.createElement('span');
     when.className = 'when';
-    when.textContent = '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : '');
-    side.append(size, when);
+    when.textContent = tab === 'trash'
+      ? '지운 날 ' + day(item.deletedAt)
+      : '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : '');
+    side.append(size, when, extra);
     // 크게 보기: 카드를 누르면 고르는 것이라, 원본 그림과 정보는 이 단추로 연다.
     const zoom = document.createElement('button');
     zoom.type = 'button';
@@ -576,23 +721,27 @@
     zoom.title = '크게 보기';
     zoom.setAttribute('aria-label', (item.name || '') + ' 크게 보기');
     zoom.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); openViewer(item); });
-    row.append(box, cover, main, side, zoom);
+    zoom.draggable = false;
+    row.append(box, cover, main, side);
+    if (tab !== 'trash') row.append(zoom);
     return row;
   }
 
+  // 묶음 머리글: 맨 위의 "고른 것", 폴더별·비슷한 것끼리의 묶음. render가 정한다.
+  let headKey = () => '';
+  let headLabel = () => '';
   function drawMore() {
     const list = $('list');
     const old = list.querySelector('.more');
     if (old) { if (moreWatcher) moreWatcher.unobserve(old); old.remove(); }
     const fragment = document.createDocumentFragment();
-    const grouped = $('sort').value === 'folder';
     shown.slice(drawn, drawn + PAGE).forEach((item, at) => {
       const before = shown[drawn + at - 1];
-      if (grouped && (!before || groupOf(before) !== groupOf(item))) {
+      const key = headKey(item);
+      if (key && (!before || headKey(before) !== key)) {
         const head = document.createElement('div');
         head.className = 'group';
-        const key = groupOf(item);
-        head.textContent = (key ? folderNames.get(key) : '폴더 없음') + ' · ' + shown.filter(other => groupOf(other) === key).length + '개';
+        head.textContent = headLabel(key);
         fragment.append(head);
       }
       fragment.append(rowFor(item));
@@ -609,15 +758,104 @@
     }
   }
 
+  // --- 폴더 화면: 폴더 타일과, 폴더 안에서의 길 표시 ---
+  // 봇을 끌어다 놓을 수 있는 자리로 만든다. folderId ''는 폴더 밖이다.
+  function dropTarget(element, folderId) {
+    element.addEventListener('dragover', event => { if (!dragged || dragged.tab !== tab) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; element.classList.add('drop'); });
+    element.addEventListener('dragleave', () => element.classList.remove('drop'));
+    element.addEventListener('drop', event => {
+      event.preventDefault();
+      element.classList.remove('drop');
+      if (!dragged || dragged.tab !== tab) return;
+      const ids = dragged.ids;
+      dragged = null;
+      moveToFolder(ids, folderId);
+    });
+  }
+  // 이 탭에서 고를 수 있는 폴더: 앱의 폴더와 보관함에서 만든 폴더(둘 다 쓰는 봇·보관된 봇이 들어갈 수 있다), 보관함 탭에는 없어진 폴더도.
+  function foldersHere() {
+    const known = new Map((data.folders || []).map(folder => [folder.id, folder]));
+    const counts = new Map();
+    for (const item of here()) { const key = groupOf(item); if (key) counts.set(key, (counts.get(key) || 0) + 1); }
+    const list = [];
+    for (const option of $('folder').options) {
+      const id = option.value;
+      if (id === '*' || id === '') continue;
+      const folder = known.get(id);
+      // 없어진 폴더는 그 폴더로 기억된 보관 봇이 있을 때만(보관함 탭에서) 보인다.
+      if (!folder && !(tab === 'archived' && counts.get(id))) continue;
+      list.push({ id, name: option.textContent, count: counts.get(id) || 0, made: Boolean(folder && folder.made), gone: !folder });
+    }
+    return list;
+  }
+  function tilesBlock() {
+    const box = document.createElement('div');
+    box.className = 'tiles';
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'tile add';
+    add.id = 'newFolderTile';
+    const addName = document.createElement('span');
+    addName.textContent = '새 폴더';
+    add.append(addName);
+    add.addEventListener('click', () => openNewFolder());
+    box.append(add);
+    for (const folder of foldersHere()) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'tile' + (folder.made ? ' made' : '');
+      tile.dataset.folder = folder.id;
+      if (folder.made) tile.title = '보관함에서 만든 폴더입니다. 봇이 처음 들어올 때 앱에도 생깁니다.';
+      const name = document.createElement('span');
+      name.textContent = folder.name;
+      if (!folder.made) tile.title = folder.name;
+      const number = document.createElement('i');
+      number.textContent = folder.count;
+      tile.append(name, number);
+      tile.addEventListener('click', () => { $('folder').value = folder.id; window.scrollTo(0, 0); render(); });
+      if (!folder.gone) dropTarget(tile, folder.id);
+      box.append(tile);
+    }
+    return box;
+  }
+  function crumbsBlock() {
+    const id = $('folder').value;
+    const box = document.createElement('div');
+    box.className = 'crumbs';
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.id = 'folderBack';
+    back.textContent = '← 전체';
+    back.title = '폴더 밖으로 나가기. 봇을 여기에 끌어다 놓으면 폴더 밖으로 옮깁니다.';
+    back.addEventListener('click', () => { $('folder').value = '*'; render(); });
+    dropTarget(back, '');
+    const name = document.createElement('b');
+    name.textContent = id === '' ? '폴더 없음' : (folderNames.get(id) || '');
+    const total = document.createElement('span');
+    total.className = 'note';
+    total.textContent = shown.length + '개';
+    box.append(back, name, total);
+    const folder = (data.folders || []).find(item => item.id === id);
+    if (folder) {
+      const editor = document.createElement('button');
+      editor.type = 'button';
+      editor.id = 'folderEdit';
+      editor.textContent = '이름 바꾸기 · 지우기';
+      editor.addEventListener('click', () => openEditFolder(id));
+      box.append(editor);
+    }
+    return box;
+  }
+
   function render() {
     // 똑같은 봇만 보기: 지금 탭에 그런 봇이 있을 때만 단추가 보인다.
-    const twinCount = Object.keys(tab === 'active' ? twins.active : twins.archived).length;
+    const twinCount = tab === 'trash' ? 0 : Object.keys(tab === 'active' ? twins.active : twins.archived).length;
     if (!twinCount) twinsOnly = false;
     $('twinsOnly').classList.toggle('hidden', !twinCount);
     $('twinsOnly').textContent = twinsOnly ? '전부 보기 (똑같은 봇 ' + twinCount + '개만 보는 중)' : '똑같은 봇만 보기 (' + twinCount + '개)';
     $('twinsOnly').setAttribute('aria-pressed', twinsOnly ? 'true' : 'false');
     // 사이트 기반만 보기(K1): 챗봇 사이트 프롬으로 만든 봇이 지금 탭에 있을 때만 단추가 보인다.
-    const siteCount = (tab === 'active' ? data.active : data.archived).filter(item => item.site).length;
+    const siteCount = here().filter(item => item.site).length;
     if (!siteCount) siteOnly = false;
     $('siteOnly').classList.toggle('hidden', !siteCount);
     $('siteOnly').textContent = siteOnly ? '전부 보기 (사이트 기반 ' + siteCount + '개만 보는 중)' : '사이트 기반만 보기 (' + siteCount + '개)';
@@ -641,23 +879,64 @@
     $('tabArchived').setAttribute('aria-selected', String(tab === 'archived'));
     $('tabActive').textContent = '쓰는 것 ' + t.active;
     $('tabArchived').textContent = '보관함 ' + t.archived;
+    // 휴지통 탭은 휴지통에 봇이 있을 때만 보인다.
+    const trashCount = (data.trash || []).length;
+    $('tabTrash').setAttribute('aria-selected', String(tab === 'trash'));
+    $('tabTrash').textContent = '휴지통 ' + trashCount;
+    $('tabTrash').classList.toggle('hidden', !trashCount && tab !== 'trash');
     $('viewCards').setAttribute('aria-pressed', String(view === 'cards'));
     $('viewLines').setAttribute('aria-pressed', String(view === 'lines'));
+    $('folderViewToggle').setAttribute('aria-pressed', String(folderView));
+    $('pickedTopToggle').setAttribute('aria-pressed', String(pickedTop));
+    // 휴지통에는 폴더도, 위로 올려 볼 것도 없다.
+    $('folderViewToggle').classList.toggle('hidden', tab === 'trash');
+    $('pickedTopToggle').classList.toggle('hidden', tab === 'trash');
     drawChips();
-    $('moveButton').textContent = tab === 'active' ? '고른 것 보관하기' : '고른 것 불러오기';
+    $('moveButton').textContent = tab === 'active' ? '고른 것 보관하기' : tab === 'archived' ? '고른 것 불러오기' : '되살리기';
     $('keepOnlyButton').classList.toggle('hidden', tab !== 'active');
     const list = $('list');
     list.className = 'list ' + view + ($('showCovers').checked ? '' : ' plain');
+    // 고른 것이 바뀌어 다시 그릴 때는 이미 펼쳐 본 만큼을 그대로 펼쳐 둔다.
+    const keep = keepDrawn ? drawn : 0;
+    keepDrawn = false;
     list.textContent = '';
-    shown = visibleItems();
+    const plain = visibleItems();
+    baseOrder = plain;
+    const sort = $('sort').value;
+    // 고른 것 위로: 고른 봇을 맨 위에 모은다(그 안의 순서는 그대로). 풀면 제자리로 돌아간다.
+    const lifted = pickedTop && tab !== 'trash' && plain.some(item => picked.has(item.id)) && plain.some(item => !picked.has(item.id));
+    shown = lifted ? plain.filter(item => picked.has(item.id)).concat(plain.filter(item => !picked.has(item.id))) : plain;
+    headKey = item => (lifted && picked.has(item.id) ? 'P' : sort === 'folder' ? 'F' + groupOf(item) : sort === 'similar' ? 'S' + similarGroup(item) : (lifted ? 'R' : ''));
+    const heads = new Map();
+    for (const item of shown) { const key = headKey(item); heads.set(key, (heads.get(key) || 0) + 1); }
+    headLabel = key => {
+      const number = heads.get(key) + '개';
+      if (key === 'P') return '고른 것 · ' + number;
+      if (key === 'R') return '나머지 · ' + number;
+      if (key[0] === 'F') return (key.length > 1 ? folderNames.get(key.slice(1)) : '폴더 없음') + ' · ' + number;
+      return (key.length > 1 ? '비슷한 봇 묶음' : '비슷한 봇이 없는 것') + ' · ' + number;
+    };
     drawn = 0;
+    const tiles = tilesShown();
+    if (tiles) list.append(tilesBlock());
+    else if (folderView && tab !== 'trash' && $('folder').value !== '*') list.append(crumbsBlock());
     if (!shown.length) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      const narrowed = $('search').value.trim() || tagFilter || $('folder').value !== '*' || twinsOnly || siteOnly;
-      empty.textContent = narrowed ? '찾는 봇이 없습니다.' : (tab === 'active' ? '쓰는 봇이 없습니다.' : '보관함이 비어 있습니다.');
-      list.append(empty);
-    } else drawMore();
+      // 폴더 타일이 보일 때는 폴더 밖에 봇이 없어도 빈 목록이 아니다.
+      if (!tiles) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        const filtered = narrowed() || $('folder').value !== '*';
+        const insideFolder = folderView && tab !== 'trash' && $('folder').value !== '*' && !narrowed();
+        empty.textContent = tab === 'trash' ? '휴지통이 비어 있습니다.'
+          : insideFolder ? '이 폴더에는 ' + (tab === 'active' ? '쓰는 봇' : '보관된 봇') + '이 없습니다.'
+          : filtered ? '찾는 봇이 없습니다.' : (tab === 'active' ? '쓰는 봇이 없습니다.' : '보관함이 비어 있습니다.');
+        list.append(empty);
+      }
+    } else {
+      drawMore();
+      while (drawn < Math.min(keep, shown.length)) drawMore();
+    }
+    showSortNote();
     count();
   }
 
@@ -672,20 +951,22 @@
     button.addEventListener('click', onClick);
     return button;
   }
-  const SORT_NAMES = { size: '용량', idle: '오래 안 쓴 순', recent: '최근 대화', name: '이름', folder: '폴더별' };
+  const SORT_NAMES = { size: '용량', idle: '오래 안 쓴 순', recent: '최근 대화', name: '이름', folder: '폴더별', added: '최근 추가', tokens: '토큰', similar: '비슷한 것끼리' };
   function drawChips() {
-    const items = tab === 'active' ? data.active : data.archived;
+    const items = here();
     const select = $('folder');
     const folders = data.folders || [];
     const made = new Set(folders.filter(folder => folder.made).map(folder => folder.id));
     const inApp = new Set(folders.filter(folder => !folder.made).map(folder => folder.id));
     // 쓰는 것 탭에는 앱의 폴더만 있다(보관함에서 만든 폴더와 없어진 폴더는 보관된 봇의 것이다).
-    if (tab === 'active' && select.value !== '*' && select.value !== '' && !inApp.has(select.value)) select.value = '*';
+    // (폴더 화면에서는 보관함에서 만든 폴더에도 들어가 볼 수 있다: 쓰는 봇을 거기로 옮길 수 있으므로)
+    if (tab === 'active' && select.value !== '*' && select.value !== '' && !inApp.has(select.value) && !(folderView && made.has(select.value))) select.value = '*';
     const countIn = new Map();
     for (const item of items) { const key = item.folderId || ''; countIn.set(key, (countIn.get(key) || 0) + 1); }
     const folderBox = $('folderChips');
     folderBox.textContent = '';
-    if (tab === 'archived' || select.options.length > 2) {
+    // 폴더 화면이 켜져 있으면 폴더는 목록의 타일로 보이므로 이 줄은 숨긴다. 휴지통에는 폴더가 없다.
+    if (!folderView && tab !== 'trash' && (tab === 'archived' || select.options.length > 2)) {
       // 새 폴더는 맨 앞(간편 모드와 같다). 보관된 봇을 나눠 담는 데 쓰므로 보관함 탭에만 있다.
       if (tab === 'archived') { const add = chip('+ 새 폴더', null, false, () => openNewFolder(), 'add'); add.id = 'newFolderChip'; folderBox.append(add); }
       for (const option of select.options) {
@@ -695,8 +976,9 @@
         button.dataset.folder = id;
         if (made.has(id)) button.title = '보관함에서 만든 폴더입니다. 이 폴더의 봇을 처음 불러올 때 앱에도 생깁니다.';
         folderBox.append(button);
+        // 고른 폴더 바로 옆에 "폴더 고치기"(이름 바꾸기, 지우기)가 나온다.
+        if (select.value === id && (made.has(id) || inApp.has(id))) { const editor = chip('✎ 폴더 고치기', null, false, () => openEditFolder(id), 'add'); editor.id = 'editFolderChip'; folderBox.append(editor); }
       }
-      if (tab === 'archived' && made.has(select.value)) { const editor = chip('✎ 폴더 고치기', null, false, () => openEditFolder(select.value), 'add'); editor.id = 'editFolderChip'; folderBox.append(editor); }
     }
     // 태그: 지금 탭, 고른 폴더 안에서 많이 쓰는 순. 하나를 누르면 그 태그의 봇만 보인다(다시 누르면 풀린다).
     const counts = new Map();
@@ -772,21 +1054,158 @@
   }
 
   function count() {
-    const items = tab === 'active' ? data.active : data.archived;
-    const bytes = items.filter(item => picked.has(item.id)).reduce((total, item) => total + (item.cardBytes || 0), 0);
-    $('selected').textContent = picked.size ? picked.size + '개 고름 · ' + mb(bytes) : (tab === 'active' ? '옮길 봇을 고르세요' : '불러오거나 고칠 봇을 고르세요');
+    const bytes = here().filter(item => picked.has(item.id)).reduce((total, item) => total + (item.cardBytes || 0), 0);
+    const hint = tab === 'active' ? '옮길 봇을 고르세요' : tab === 'archived' ? '불러오거나 고칠 봇을 고르세요' : '되살리거나 완전히 지울 봇을 고르세요';
+    $('selected').textContent = (picked.size ? picked.size + '개 고름 · ' + mb(bytes) : hint)
+      + (clipboard && clipboard.tab === tab ? ' · ' + clipboard.ids.length + '개 잘라 둠' : '');
     $('moveButton').disabled = busy || !picked.size;
     $('keepOnlyButton').disabled = busy || !picked.size;
-    // 태그와 들어갈 폴더는 보관된 봇만 여기서 고친다(쓰는 봇은 간편 모드에서).
-    for (const id of ['tagsButton', 'folderButton']) {
-      $(id).classList.toggle('hidden', tab !== 'archived');
+    // 태그 고치기와 지우기는 보관된 봇에, 폴더 바꾸기는 쓰는 봇과 보관된 봇에, 완전히 지우기는 휴지통에 있다.
+    const buttons = { tagsButton: tab === 'archived', folderButton: tab !== 'trash', trashButton: tab === 'archived', purgeButton: tab === 'trash' };
+    for (const [id, visible] of Object.entries(buttons)) {
+      $(id).classList.toggle('hidden', !visible);
       $(id).disabled = busy || !picked.size;
     }
+    $('emptyTrash').classList.toggle('hidden', tab !== 'trash' || !(data.trash || []).length);
+    $('emptyTrash').disabled = busy;
     $('undoButton').disabled = busy;
     // 되돌리기 단추는 고친 것이 있는 보관함 탭에서만 보인다.
     $('undoButton').classList.toggle('hidden', tab !== 'archived' || !lastEdit);
-    $('editNote').classList.toggle('hidden', tab !== 'archived' || !$('editNote').textContent);
+    $('editNote').classList.toggle('hidden', !$('editNote').textContent);
   }
+
+  // --- 고르기: 누르기, Shift+누르기, 끌어서 고르기, 단축키 ---
+  let keepDrawn = false;
+  let baseOrder = [];      // 지금 보이는 봇들의 원래 순서("고른 것 위로"로 올리기 전)
+  // 고른 것이 바뀌었을 때: "고른 것 위로"가 켜져 있으면 자리를 다시 잡아 그리고, 아니면 개수만 고친다.
+  function pickedChanged() {
+    if (pickedTop && tab !== 'trash') redraw(); else count();
+  }
+  // 펼쳐 본 만큼과 보고 있던 자리를 그대로 두고 다시 그린다.
+  // 목록의 위쪽이 화면 밖에 있을 때는(아래로 내려와 고르는 중) 보고 있던 카드가 제자리에 있도록 맞춘다:
+  // 고른 카드가 위로 올라가도 화면이 튀지 않는다. 목록의 맨 위를 보고 있을 때는 올라온 카드가 그대로 보인다.
+  function redraw() {
+    const list = $('list');
+    const edge = document.querySelector('header.top').getBoundingClientRect().bottom;
+    let mark = null;
+    if (list.getBoundingClientRect().top < edge) {
+      for (const row of list.querySelectorAll('.row')) {
+        const top = row.getBoundingClientRect().top;
+        if (top >= edge && !picked.has(row.dataset.id)) { mark = { id: row.dataset.id, top }; break; }
+      }
+    }
+    const before = window.scrollY;
+    keepDrawn = true;
+    render();
+    const row = mark && [...list.querySelectorAll('.row')].find(item => item.dataset.id === mark.id);
+    if (row) window.scrollBy(0, row.getBoundingClientRect().top - mark.top); else window.scrollTo(0, before);
+  }
+  function pickRange(fromId, toId) {
+    const from = baseOrder.findIndex(item => item.id === fromId);
+    const to = baseOrder.findIndex(item => item.id === toId);
+    if (from < 0 || to < 0) return;
+    for (const item of baseOrder.slice(Math.min(from, to), Math.max(from, to) + 1)) picked.add(item.id);
+    anchorId = toId;
+    redraw();
+  }
+  // 마우스가 있는 화면에서만: 봇을 끌어 폴더에 놓기, 빈 곳에서 끌어 네모로 고르기.
+  const canDrag = Boolean(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+  $('mouseHelp').classList.toggle('hidden', !canDrag);
+  let dragged = null;      // 끌고 있는 봇들 { tab, ids }
+  let marquee = null;      // 끌어서 고르는 중의 네모
+  const NOT_GROUND = '.row, .tile, .crumbs, button, input, select, textarea, a, label, summary, details, dialog, .dock, header, .chips-row, .tabs, .box, .group, .more, .sortbar';
+  document.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !data || busy || $('main').classList.contains('hidden')) return;
+    if (!(event.target instanceof Element) || event.target.closest(NOT_GROUND) || document.querySelector('dialog[open]')) return;
+    const adding = event.ctrlKey || event.metaKey;
+    marquee = { x: event.pageX, y: event.pageY, base: adding ? new Set(picked) : new Set(), box: null, moved: false, adding };
+    event.preventDefault();
+  });
+  document.addEventListener('pointermove', event => {
+    if (!marquee) return;
+    const dx = event.pageX - marquee.x;
+    const dy = event.pageY - marquee.y;
+    if (!marquee.moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+    if (!marquee.moved) {
+      marquee.moved = true;
+      dragSelecting = true;
+      document.body.classList.add('dragging');
+      marquee.box = document.createElement('div');
+      marquee.box.className = 'marquee';
+      document.body.append(marquee.box);
+    }
+    const left = Math.min(marquee.x, event.pageX);
+    const top = Math.min(marquee.y, event.pageY);
+    const width = Math.abs(dx);
+    const height = Math.abs(dy);
+    Object.assign(marquee.box.style, { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' });
+    // 네모에 닿은 카드를 고른다(Ctrl을 누른 채 시작했으면 이미 고른 것에 더한다).
+    const next = new Set(marquee.base);
+    for (const row of document.querySelectorAll('#list .row')) {
+      const rect = row.getBoundingClientRect();
+      const rowLeft = rect.left + window.scrollX;
+      const rowTop = rect.top + window.scrollY;
+      if (rowLeft < left + width && rowLeft + rect.width > left && rowTop < top + height && rowTop + rect.height > top) next.add(row.dataset.id);
+      const on = next.has(row.dataset.id);
+      row.classList.toggle('picked', on);
+      row.querySelector('input[type=checkbox]').checked = on;
+    }
+    picked = next;
+    count();
+    // 화면 끝에 닿으면 따라 내려가거나 올라간다.
+    if (event.clientY > window.innerHeight - 70) window.scrollBy(0, 24); else if (event.clientY < 70) window.scrollBy(0, -24);
+  });
+  function endMarquee() {
+    if (!marquee) return;
+    const state = marquee;
+    marquee = null;
+    if (state.box) state.box.remove();
+    document.body.classList.remove('dragging');
+    dragSelecting = false;
+    if (!state.moved) {
+      // 빈 곳을 그냥 누름: 고른 것을 푼다(Ctrl을 누르고 있었으면 그대로 둔다).
+      if (state.adding || !picked.size) return;
+      picked = new Set();
+      anchorId = null;
+    }
+    redraw();
+  }
+  document.addEventListener('pointerup', endMarquee);
+  document.addEventListener('pointercancel', endMarquee);
+  // 단축키: Ctrl+A 전부 고르기, Esc 풀기, Ctrl+X 잘라 두기 → 다른 폴더에서 Ctrl+V 붙이기, Delete 휴지통으로.
+  document.addEventListener('keydown', event => {
+    if (!data || busy || $('main').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) && target.type !== 'checkbox') return;
+    const command = event.ctrlKey || event.metaKey;
+    const key = (event.key || '').toLowerCase();
+    if (key === 'escape') {
+      if (clipboard) { clipboard = null; noteEdit(''); } else if (picked.size) { picked = new Set(); anchorId = null; } else return;
+      redraw();
+    } else if (command && key === 'a') {
+      event.preventDefault();
+      picked = new Set(baseOrder.map(item => item.id));
+      redraw();
+    } else if (command && key === 'x' && tab !== 'trash' && picked.size) {
+      event.preventDefault();
+      clipboard = { tab, ids: [...picked] };
+      noteEdit(picked.size + '개를 잘라 두었습니다. 옮길 폴더로 들어가서 Ctrl+V를 누르세요. (Esc: 취소)');
+      redraw();
+    } else if (command && key === 'v' && clipboard && clipboard.tab === tab) {
+      event.preventDefault();
+      const folder = $('folder').value;
+      // 폴더 화면이 꺼져 있고 폴더를 고르지 않았으면 어디로 옮길지 알 수 없다(잘라 둔 것은 그대로 둔다).
+      if (!folderView && folder === '*') { noteEdit('옮길 폴더를 먼저 고르세요: 폴더 칩을 누르거나 "폴더 화면"을 켜고 폴더 안으로 들어간 뒤 Ctrl+V를 누릅니다.'); return; }
+      if (narrowed() && folder === '*') { noteEdit('찾기나 태그로 좁혀 보는 중에는 붙일 수 없습니다. 찾기를 지우고 옮길 폴더로 들어간 뒤 Ctrl+V를 누르세요.'); return; }
+      const into = folder === '*' ? '' : folder;
+      if (into && !(data.folders || []).some(item => item.id === into)) { noteEdit('없어진 폴더에는 넣을 수 없습니다.'); return; }
+      const ids = clipboard.ids;
+      clipboard = null;
+      moveToFolder(ids, into);
+    } else if (key === 'delete' && tab === 'archived' && picked.size) {
+      trashPicked();
+    }
+  });
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -799,6 +1218,9 @@
     'Bot is not in the archive': '보관함에 없는 봇입니다.',
     'Card file does not match its checksum': '봇 파일이 검사값과 달라서 건드리지 않았습니다(앱 밖에서 바뀐 파일입니다).',
     'Card file is not readable': '봇 파일을 읽지 못했습니다.',
+    'Bot is not in the trash': '휴지통에 없는 봇입니다.',
+    'A bot with the same folder is already in the trash': '같은 폴더 이름의 봇이 이미 휴지통에 있습니다.',
+    'A bot with the same folder is already in the archive': '같은 폴더 이름의 봇이 이미 보관함에 있습니다.',
   };
   // 옮기기 전에 받아 둔 목록에서 이름을 찾는다(결과가 올 때는 아직 목록을 새로 받기 전이다).
   const nameOfBot = id => ((data && (data.active.find(item => item.id === id) || data.archived.find(item => item.id === id))) || {}).name || id;
@@ -1019,6 +1441,7 @@
     'A tag is too long': '태그가 너무 깁니다(100자까지).',
     'Too many tags at once': '한 번에 50개까지 넣거나 뺄 수 있습니다.',
     'Nothing to undo': '되돌릴 것이 없습니다.',
+    'Files changed outside the app; review them first': '앱 밖에서 바뀐 파일이 있어 지금은 고칠 수 없습니다. 앱을 한 번 열어 확인한 뒤 다시 해 주세요.',
   };
   // 간편 모드와 같은 규칙: 쉼표나 줄바꿈으로 나누고, 앞의 #과 빈칸, 되풀이는 뺀다.
   const cleanTag = tag => tag.trim().replace(/^#+/, '').trim();
@@ -1064,7 +1487,10 @@
       if ((answer.failed || []).length > 10) lines.push('  … 그 밖에 ' + (answer.failed.length - 10) + '개');
       $('result').textContent = lines.join('\n');
       $('editNote').textContent = lines[0];
-      showUndo(answer.undo || null);
+      // 태그·들어갈 폴더 고치기는 되돌릴 수 있는 기록을 같이 돌려준다. 그 밖의 일(휴지통, 쓰는 봇의 폴더)은
+      // 되돌리기 기록을 건드리지 않으므로, 서버에 남아 있는 기록을 그대로 보여 준다.
+      if ('undo' in answer) showUndo(answer.undo || null);
+      else showUndo((await call('/api/bangju/archive/status').catch(() => ({}))).lastEdit || null);
     } catch (error) {
       $('result').textContent = '고치지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message);
       $('editNote').textContent = $('result').textContent;
@@ -1074,7 +1500,8 @@
       try {
         await refresh();
         // 고른 것은 그대로 둔다(이어서 다른 것을 고칠 수 있게).
-        if (tab === 'archived') { picked = new Set(data.archived.filter(item => kept.has(item.id)).map(item => item.id)); render(); }
+        picked = new Set(here().filter(item => kept.has(item.id)).map(item => item.id));
+        render();
       } catch { count(); }
     }
   }
@@ -1084,6 +1511,7 @@
   let tagsOfPicked = new Map();   // 봇 id -> 태그들
   let tagsExact = false;
   const pickedArchived = () => data.archived.filter(item => picked.has(item.id));
+  const pickedHere = () => here().filter(item => picked.has(item.id));
   // 아는 태그와 그 태그를 가진 봇 수, 많은 순. 넣기: 쓰는 것과 보관함 전체에서. 빼기: 고른 봇에서.
   function knownTags() {
     const counts = new Map();
@@ -1193,7 +1621,7 @@
   async function reload(then) {
     const kept = new Set(picked);
     await refresh();
-    if (tab === 'archived') picked = new Set(data.archived.filter(item => kept.has(item.id)).map(item => item.id));
+    picked = new Set(here().filter(item => kept.has(item.id)).map(item => item.id));
     if (then) then();
     render();
   }
@@ -1228,18 +1656,26 @@
     if (after) after(answer.folder.id);
   }
   let editingFolder = '';
+  // 보관함에서 만든 폴더(아직 앱에 없음)는 보관함 쪽 기록만 고친다. 앱의 폴더는 앱의 폴더 목록을 고친다:
+  // 그때는 다른 곳에 열려 있던 앱 화면이 새로고침된다.
   function openEditFolder(id) {
-    const folder = (data.folders || []).find(item => item.id === id && item.made);
+    const folder = (data.folders || []).find(item => item.id === id);
     if (busy || !folder) return;
     editingFolder = id;
-    const bots = data.archived.filter(item => item.folderId === id).length;
-    $('editFolderNote').textContent = '보관함에서 만든 폴더입니다. 이 폴더로 정해 둔 보관 봇 ' + bots + '개. 그 봇을 처음 불러올 때 앱에도 이 폴더가 생깁니다.';
+    const kept = data.archived.filter(item => item.folderId === id).length;
+    const used = data.active.filter(item => item.folderId === id).length;
+    $('editFolderNote').textContent = folder.made
+      ? '보관함에서 만든 폴더입니다. 이 폴더로 정해 둔 보관 봇 ' + kept + '개. 그 봇을 처음 불러올 때 앱에도 이 폴더가 생깁니다.'
+      : '앱의 폴더입니다. 쓰는 봇 ' + used + '개, 이 폴더로 돌아올 보관 봇 ' + kept + '개. 이름을 바꾸거나 지우면 앱의 폴더 목록이 바뀌고, 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.';
     $('editFolderName').value = folder.name;
     $('editFolderError').textContent = '';
     $('editFolderDialog').showModal();
   }
+  const folderUrl = (folder, what) => '/api/bangju/archive/' + (folder.made ? 'folders/' : 'app-folders/') + what;
   async function applyEditFolder() {
-    const answer = await folderRequest('/api/bangju/archive/folders/rename', { id: editingFolder, name: $('editFolderName').value }, 'editFolderError');
+    const folder = (data.folders || []).find(item => item.id === editingFolder);
+    if (!folder) return;
+    const answer = await folderRequest(folderUrl(folder, 'rename'), { id: editingFolder, name: $('editFolderName').value }, 'editFolderError');
     if (!answer) return;
     $('editFolderDialog').close();
     await reload();
@@ -1247,22 +1683,76 @@
   }
   async function deleteEditFolder() {
     const folder = (data.folders || []).find(item => item.id === editingFolder);
-    const bots = data.archived.filter(item => item.folderId === editingFolder).length;
-    if (!folder || !confirm('폴더 "' + folder.name + '"를 지울까요?\n\n' + (bots ? '이 폴더로 정해 둔 봇 ' + bots + '개는 불러올 때 폴더 밖으로 들어갑니다. ' : '') + '봇은 지워지지 않습니다.')) return;
-    const answer = await folderRequest('/api/bangju/archive/folders/delete', { id: editingFolder }, 'editFolderError');
+    if (!folder) return;
+    const kept = data.archived.filter(item => item.folderId === editingFolder).length;
+    const used = data.active.filter(item => item.folderId === editingFolder).length;
+    const what = folder.made
+      ? (kept ? '이 폴더로 정해 둔 봇 ' + kept + '개는 불러올 때 폴더 밖으로 들어갑니다. ' : '')
+      : (used ? '안에 있던 쓰는 봇 ' + used + '개는 폴더 밖으로 나옵니다. ' : '') + (kept ? '이 폴더로 돌아올 보관 봇 ' + kept + '개는 불러올 때 폴더 밖으로 들어갑니다. ' : '');
+    if (!confirm('폴더 "' + folder.name + '"를 지울까요?\n\n' + what + '봇은 지워지지 않습니다.')) return;
+    const answer = await folderRequest(folderUrl(folder, 'delete'), { id: editingFolder }, 'editFolderError');
     if (!answer) return;
     $('editFolderDialog').close();
     $('folder').value = '*';
     await reload();
     showUndo((await call('/api/bangju/archive/status').catch(() => ({}))).lastEdit || null);
-    noteEdit('폴더 "' + answer.folder.name + '"를 지웠습니다.' + (answer.bots ? ' 그 안의 봇 ' + answer.bots + '개는 폴더 없음이 됐습니다.' : ''));
+    const freed = (answer.bots || 0) + (answer.kept || 0);
+    noteEdit('폴더 "' + answer.folder.name + '"를 지웠습니다.' + (freed ? ' 그 안의 봇 ' + freed + '개는 폴더 없음이 됐습니다.' : ''));
+  }
+
+  // 봇을 폴더로 옮긴다. 끌어다 놓기, Ctrl+V, 폴더 바꾸기 창이 모두 이 길로 온다. folderId ''는 폴더 밖이다.
+  // 보관된 봇: 불러올 때 들어갈 폴더를 정한다(보관함 목록만 바뀐다).
+  // 쓰는 봇: 앱의 폴더 목록을 고친다(다른 곳에 열려 있던 앱 화면은 새로고침된다).
+  function moveToFolder(ids, folderId) {
+    if (!ids.length || tab === 'trash') return;
+    const nameOf = answer => (answer.folderId ? (answer.folderName || folderNames.get(answer.folderId) || '(이름 없는 폴더)') : '폴더 없음');
+    if (tab === 'archived') {
+      edit('들어갈 폴더 정하기', '/api/bangju/archive/folder', { ids, folderId }, answer => [
+        '들어갈 폴더 "' + nameOf(answer) + '": 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개'
+          + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+        '불러올 때 이 폴더의 맨 뒤로 들어갑니다. 그때 폴더가 지워져 있으면 폴더 밖으로 들어갑니다.',
+      ]);
+    } else {
+      edit('폴더로 옮기기', '/api/bangju/archive/app-folders/move', { ids, folderId }, answer => [
+        '폴더 "' + nameOf(answer) + '"로 옮김: 바뀐 봇 ' + answer.changed + '개, 이미 그 폴더인 봇 ' + answer.unchanged + '개',
+        answer.changed ? '앱의 폴더 목록을 고쳤습니다. 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.' : '바뀐 것이 없어 앱의 폴더 목록은 그대로입니다.',
+      ]);
+    }
+  }
+
+  // --- 휴지통: 보관된 봇 지우기, 되살리기, 완전히 지우기 ---
+  const failedNote = answer => ((answer.failed || []).length ? ', 못 한 봇 ' + answer.failed.length + '개' : '');
+  function trashPicked() {
+    const ids = pickedArchived().map(item => item.id);
+    if (busy || tab !== 'archived' || !ids.length) return;
+    if (!confirm('고른 보관 봇 ' + ids.length + '개를 휴지통으로 옮길까요?\n\n휴지통에서 되살릴 수 있습니다. "완전히 지우기"를 하기 전에는 없어지지 않습니다.')) return;
+    edit('휴지통으로 옮기기', '/api/bangju/archive/trash', { ids }, answer => [
+      '휴지통으로 옮김: ' + answer.count + '개' + failedNote(answer),
+      '휴지통 탭에서 되살리거나 완전히 지울 수 있습니다.',
+    ]);
+  }
+  function untrashPicked() {
+    const ids = pickedHere().map(item => item.id);
+    if (busy || tab !== 'trash' || !ids.length) return;
+    edit('되살리기', '/api/bangju/archive/trash/restore', { ids }, answer => [
+      '되살림: ' + answer.count + '개' + failedNote(answer),
+      '보관함으로 돌아왔습니다. 채팅과 그림도 그대로입니다.',
+    ]);
+  }
+  function purge(everything) {
+    const ids = everything ? (data.trash || []).map(item => item.id) : pickedHere().map(item => item.id);
+    if (busy || tab !== 'trash' || !ids.length) return;
+    if (!confirm((everything ? '휴지통의 봇 ' : '고른 봇 ') + ids.length + '개를 완전히 지울까요?\n\n봇의 글과 채팅이 없어지고, 되돌릴 수 없습니다. 그 봇만 쓰던 그림은 나중에 앱의 안 쓰는 그림 정리에서 지워질 수 있습니다.')) return;
+    edit('완전히 지우기', '/api/bangju/archive/trash/purge', everything ? {} : { ids }, answer => [
+      '완전히 지움: ' + answer.count + '개' + failedNote(answer),
+    ]);
   }
 
   // 들어갈 폴더 정하는 창. 앱에 지금 있는 폴더, 보관함에서 만든 폴더, "폴더 없음" 가운데서 고른다. 새 폴더도 여기서 만든다.
   function openFolder(preselect) {
-    if (busy || tab !== 'archived' || !picked.size) return;
+    if (busy || tab === 'trash' || !picked.size) return;
     noteEdit('');
-    const items = pickedArchived();
+    const items = pickedHere();
     const choice = $('folderChoice');
     choice.textContent = '';
     const options = (data.folders || []).map(folder => [folder.id, folder.name || '(이름 없는 폴더)']).concat([['', '폴더 없음']]);
@@ -1272,20 +1762,18 @@
     for (const item of items) { const key = groupOf(item); now.set(key, (now.get(key) || 0) + 1); }
     if (now.size === 1) choice.value = [...now.keys()][0];
     if (typeof preselect === 'string') choice.value = preselect;
-    $('folderNote').textContent = '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 새 폴더는 여기서 만들 수 있고, 앱에 있는 폴더의 이름 바꾸기·지우기는 앱(간편 모드)에서 합니다.'
+    $('folderNote').textContent = (tab === 'archived'
+      ? '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 새 폴더는 여기서 만들 수 있습니다. 간편 모드에서도 폴더를 고칠 수 있습니다.'
+      : '고른 쓰는 봇 ' + items.length + '개를 옮길 폴더를 고릅니다. 앱의 폴더 목록이 바뀌고, 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.')
       + ((data.folders || []).length ? '' : ' 지금은 폴더가 하나도 없습니다.');
     $('folderPlan').textContent = '지금: ' + [...now].map(([key, number]) => (key ? folderNames.get(key) : '폴더 없음') + ' ' + number + '개').join(' · ');
     $('folderDialog').showModal();
   }
   function applyFolder() {
     const folderId = $('folderChoice').value;
-    const ids = pickedArchived().map(item => item.id);
+    const ids = pickedHere().map(item => item.id);
     $('folderDialog').close();
-    edit('들어갈 폴더 정하기', '/api/bangju/archive/folder', { ids, folderId }, answer => [
-      '들어갈 폴더 "' + (answer.folderId ? (answer.folderName || '(이름 없는 폴더)') : '폴더 없음') + '": 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개'
-        + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
-      '불러올 때 이 폴더의 맨 뒤로 들어갑니다. 그때 폴더가 지워져 있으면 폴더 밖으로 들어갑니다.',
-    ]);
+    moveToFolder(ids, folderId);
   }
   function undoEdit() {
     if (busy || !lastEdit || !confirm(describeEdit(lastEdit) + '\n\n이것을 되돌릴까요? 그 뒤에 또 바뀐 봇은 그대로 둡니다.')) return;
@@ -1325,8 +1813,16 @@
   $('recheckButton').addEventListener('click', recheck);
   $('loginButton').addEventListener('click', login);
   $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
-  $('tabActive').addEventListener('click', () => { tab = 'active'; picked = new Set(); tagFilter = ''; allTags = false; render(); });
-  $('tabArchived').addEventListener('click', () => { tab = 'archived'; picked = new Set(); tagFilter = ''; allTags = false; render(); });
+  for (const [id, name] of [['tabActive', 'active'], ['tabArchived', 'archived'], ['tabTrash', 'trash']]) {
+    $(id).addEventListener('click', () => { tab = name; picked = new Set(); anchorId = null; tagFilter = ''; allTags = false; noteEdit(''); render(); });
+  }
+  $('trashButton').addEventListener('click', trashPicked);
+  $('purgeButton').addEventListener('click', () => purge(false));
+  $('emptyTrash').addEventListener('click', () => purge(true));
+  // 폴더 화면과 고른 것 위로: 켜고 끌 수 있고, 이 브라우저에 기억된다.
+  try { folderView = localStorage.getItem('bangju.folderView') !== '0'; pickedTop = localStorage.getItem('bangju.pickedTop') !== '0'; } catch {}
+  $('folderViewToggle').addEventListener('click', () => { folderView = !folderView; try { localStorage.setItem('bangju.folderView', folderView ? '1' : '0'); } catch {} render(); });
+  $('pickedTopToggle').addEventListener('click', () => { pickedTop = !pickedTop; try { localStorage.setItem('bangju.pickedTop', pickedTop ? '1' : '0'); } catch {} redraw(); });
   $('search').addEventListener('input', render);
   $('sort').addEventListener('change', () => { showSortEnd(); render(); });
   $('sortFlip').addEventListener('click', () => { const sort = $('sort').value; flipped[sort] = !flipped[sort]; showSortEnd(); render(); });
@@ -1355,7 +1851,10 @@
       + (info.builtAt ? ' · ' + new Date(info.builtAt).toLocaleString('ko-KR') : '');
     $('versionLogin').textContent = $('version').textContent;
   }).catch(() => {});
-  $('moveButton').addEventListener('click', () => { noteEdit(''); move([...picked], tab === 'active' ? 'archive' : 'restore'); });
+  $('moveButton').addEventListener('click', () => {
+    noteEdit('');
+    if (tab === 'trash') untrashPicked(); else move([...picked], tab === 'active' ? 'archive' : 'restore');
+  });
   $('keepOnlyButton').addEventListener('click', () => {
     const rest = data.active.filter(item => !picked.has(item.id)).map(item => item.id);
     move(rest, 'archive', false, '고른 ' + picked.size + '개만 남기고, 나머지 ' + rest.length + '개를 보관할까요?');

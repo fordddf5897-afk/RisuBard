@@ -6,6 +6,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
     const page = await browser.newPage();
+    // These checks were written for the plain list: the folder tiles and "picked on top" (on by default, checked in page-manage.cjs) are switched off here.
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); } catch {} });
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
     page.on('dialog', d => d.accept());
     const errors = [];

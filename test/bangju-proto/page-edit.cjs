@@ -30,6 +30,8 @@ const card = id => JSON.parse(fs.readFileSync(path.join(root, 'risubard/bangju-a
 
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
     const page = await browser.newPage();
+    // These checks were written for the plain list: the folder tiles and "picked on top" (on by default, checked in page-manage.cjs) are switched off here.
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); } catch {} });
     const errors = [];
     const asked = [];
     page.on('pageerror', e => errors.push(String(e)));
@@ -48,7 +50,7 @@ const card = id => JSON.parse(fs.readFileSync(path.join(root, 'risubard/bangju-a
     const chips = () => page.$$eval('#tagsSuggest button', list => list.map(chip => chip.textContent.replace(/\s+/g, ' ').trim() + (chip.classList.contains('start') ? '*' : '')).join(' | '));
     const settle = async () => { await page.waitForFunction(() => !document.getElementById('result').textContent.includes('중입니다'), { timeout: 20000 }); await sleep(400); };
 
-    ok('in "쓰는 것" the edit buttons are not shown (those bots are edited in the easy mode)', !(await visible('tagsButton')) && !(await visible('folderButton')) && !(await visible('undoButton')) && await visible('keepOnlyButton'));
+    ok('in "쓰는 것" tags are not edited here (bots in use can be put into folders, page-manage.cjs)', !(await visible('tagsButton')) && await visible('folderButton') && !(await visible('trashButton')) && !(await visible('undoButton')) && await visible('keepOnlyButton'));
     await page.click('#tabArchived');
     await page.select('#sort', 'name');
     await sleep(300);
