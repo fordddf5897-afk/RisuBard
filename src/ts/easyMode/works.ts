@@ -3,6 +3,7 @@
 // lives in `character.extentions[EASY_META_KEY]`, which card export/import
 // already carries as `data.extensions`, so cards stay RisuAI-compatible.
 import { toChatPreviewText } from '../risubard/chatPreviewText'
+import { makersOf, type Makers } from './makers'
 import { isSiteBased } from './siteWork'
 
 export const EASY_META_KEY = 'risuEasy'
@@ -46,6 +47,8 @@ export interface EasyWork {
     tags: string[]
     image: string
     creator: string
+    /** 방주: who made it, as the user wrote it down (community id, Realm id). '' where nothing is written. */
+    makers: Makers
     lastInteraction: number
     createdAt: number
     chatCount: number
@@ -53,7 +56,7 @@ export interface EasyWork {
     siteBased: boolean
 }
 
-export type EasyWorkSort = 'recent' | 'new' | 'name'
+export type EasyWorkSort = 'recent' | 'new' | 'name' | 'realm' | 'community'
 
 export interface StartSituation {
     /** Value for Chat.fmIndex: -1 is the first message, n is alternateGreetings[n]. */
@@ -111,6 +114,7 @@ export function toEasyWork(character: EasyCharacterLike, index: number): EasyWor
         tags: (character.tags ?? []).map((tag) => tag.trim()).filter(Boolean),
         image: character.image ?? '',
         creator: character.creator ?? '',
+        makers: makersOf(character),
         lastInteraction: character.lastInteraction ?? 0,
         createdAt: character.creation_date ?? 0,
         chatCount: character.chats?.length ?? 0,
@@ -133,7 +137,7 @@ function normalize(text: string): string {
 export function matchesQuery(work: EasyWork, query: string): boolean {
     const needle = normalize(query)
     if (!needle) return true
-    return [work.name, work.subtitle, work.creator, ...work.tags].some((field) => normalize(field).includes(needle))
+    return [work.name, work.subtitle, work.creator, work.makers.community, work.makers.realm, ...work.tags].some((field) => normalize(field).includes(needle))
 }
 
 export function filterWorks(works: readonly EasyWork[], options: { query?: string; tag?: string | null }): EasyWork[] {
@@ -148,6 +152,15 @@ export function sortWorks(works: readonly EasyWork[], sort: EasyWorkSort): EasyW
             return copy.sort(byName)
         case 'new':
             return copy.sort((a, b) => (b.createdAt - a.createdAt) || byName(a, b))
+        // 방주: by who made it. Works with the same value come together in name order; works without one go last.
+        case 'realm':
+        case 'community':
+            return copy.sort((a, b) => {
+                const left = a.makers[sort]
+                const right = b.makers[sort]
+                if (!left !== !right) return left ? -1 : 1
+                return left.localeCompare(right, 'ko') || byName(a, b)
+            })
         case 'recent':
         default:
             return copy.sort((a, b) => (b.lastInteraction - a.lastInteraction) || byName(a, b))
@@ -172,6 +185,12 @@ export function popularTags(works: readonly EasyWork[], limit = 20): { tag: stri
  */
 export function recentlyPlayed(works: readonly EasyWork[], limit = 10): EasyWork[] {
     return sortWorks(works.filter((work) => work.lastInteraction > 0), 'recent').slice(0, limit)
+}
+
+/** The sorted works upside down. In the "who made it" orders the works without a value stay last. */
+export function flipWorks(sorted: readonly EasyWork[], sort: EasyWorkSort): EasyWork[] {
+    if (sort !== 'realm' && sort !== 'community') return [...sorted].reverse()
+    return [...sorted.filter((work) => work.makers[sort]).reverse(), ...sorted.filter((work) => !work.makers[sort])]
 }
 
 function greetingPreview(text: string, names: { user: string; char: string }, maxLength: number): string {

@@ -4,6 +4,7 @@
 //   · 폴더와 보관함(보관하면 폴더에서 빠지고, 불러오면 그 폴더로 돌아오는지를 실제 앱으로)
 //   · E1 기존 화면 버튼 · E3 모듈·플러그인 바로 열기 · 보관함 열기
 //   · 묶음 D: 폴더 화면의 세 목록(폴더 없는 작품 / 다른 폴더 작품 / 이 폴더 작품), 태그 한꺼번에 넣기·빼기·되돌리기, 작품 하나의 태그 고치기
+//   · 만든 사람 두 칸: 태그에서 옮기기(되돌리기, 태그 빼기), 홈의 Realm별 정렬과 찾기, 작품 화면에서 적기
 // 사용: node page-easy.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 240개)
 const fs = require('node:fs'); const path = require('node:path');
 const puppeteer = require('puppeteer-core');
@@ -463,6 +464,69 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const pageTags = await page.$eval('[data-easy-work-tags]', item => item.textContent.replace(/\s+/g, ' ').trim());
     ok('and the work page shows them', pageTags === '#태그 11#공통#단독 태그 고치기', pageTags);
     ok('the app opens on the home again', await open());
+
+    // 만든 사람 두 칸(커뮤 아이디, Realm 아이디): 태그에서 옮기기, 홈의 정렬과 찾기, 작품 화면에서 적기
+    const savedMakers = () => {
+        const folder = path.join(root, 'characters'); const found = {};
+        for (const entry of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+            try { const bot = JSON.parse(fs.readFileSync(path.join(folder, entry, 'metadata.json'), 'utf8')); if (bot.extentions?.bangjuMakers) found[bot.name] = { ...bot.extentions.bangjuMakers, tags: (bot.tags || []).join() }; } catch { /* being written */ }
+        }
+        return found;
+    };
+    const saidNow = () => page.$eval('[data-easy-makers-said]', item => item.textContent.trim()).catch(() => '');
+    await page.$eval('[data-easy-makers-manage]', button => button.click());
+    await page.waitForSelector('[data-easy-makers="move"]', { timeout: 10000 });
+    await page.type('[data-easy-makers-tag]', '공');
+    await sleep(300);
+    const offered = await page.$$eval('[data-easy-makers-tag-picks] button', items => items.map(item => item.textContent.replace(/\s+/g, ' ').trim()));
+    await page.$eval('[data-easy-makers-tag-picks] button', button => button.click());
+    await page.$eval('[data-easy-makers-kind="community"]', button => button.click());
+    await page.$eval('[data-easy-makers-move]', button => button.click());
+    await sleep(300);
+    const movedSaid = await saidNow();
+    const movedCount = Number((/바뀐 작품 (\d+)개/.exec(movedSaid) || [])[1] || 0);
+    const onDisk = await until(async () => { const found = savedMakers(); return Object.values(found).filter(item => item.community === '공통').length === movedCount ? found : null; });
+    ok('"만든 사람" on the home moves a tag into the community id of every work that carries it; typing a few letters offers the tag', offered[0]?.startsWith('공통 ') && movedCount > 1
+        && movedSaid === `태그 "공통" → 커뮤 아이디: 바뀐 작품 ${movedCount}개. 태그는 그대로 두었습니다.` && !!onDisk && Object.values(onDisk).every(item => item.tags.includes('공통')),
+        `${offered.slice(0, 3).join(' | ')} / ${movedSaid} / on disk ${onDisk ? Object.keys(onDisk).length : 'not yet'}`);
+    await page.$eval('[data-easy-makers-undo]', button => button.click());
+    await sleep(300);
+    const undone = await until(async () => (Object.keys(savedMakers()).length === 0 ? true : null));
+    ok('"방금 것 되돌리기" takes the values out again', (await saidNow()) === `되돌렸습니다: 작품 ${movedCount}개` && undone === true, await saidNow());
+    await page.type('[data-easy-makers-tag]', '단독');
+    await page.$eval('[data-easy-makers-kind="realm"]', button => button.click());
+    await page.$eval('[data-easy-makers-drop]', box => box.click());
+    await page.$eval('[data-easy-makers-move]', button => button.click());
+    await sleep(300);
+    const droppedSaid = await saidNow();
+    const afterDrop = await until(async () => { const found = savedMakers(); return found['Bot 0011']?.realm === '단독' && !found['Bot 0011'].tags.includes('단독') ? found : null; });
+    ok('with "빼기" the tag leaves the work as it becomes its Realm id (saved by the app)', droppedSaid === '태그 "단독" → Realm 아이디: 바뀐 작품 1개. 그 태그는 뺐습니다.' && !!afterDrop && Object.keys(afterDrop).join() === 'Bot 0011',
+        `${droppedSaid} / ${JSON.stringify(afterDrop)}`);
+    await closeSheet();
+    const sortChip = async label => { await page.$$eval('[role=radiogroup][aria-label="정렬"] button', (items, wanted) => items.find(item => item.textContent.trim() === wanted).click(), label); await sleep(400); };
+    await sortChip('Realm별');
+    const byRealm = await homeNames();
+    const cardLine = await page.$eval('[data-easy-card-makers]', item => item.textContent.trim()).catch(() => '');
+    ok('"Realm별" on the home puts the works with a Realm id first, and the card shows it', byRealm[0] === 'Bot 0011' && cardLine === '단독', `${byRealm.slice(0, 3).join()} / ${cardLine}`);
+    await sortChip('최근 대화');
+    await typeInto('input[type=search]', '단독');
+    await sleep(300);
+    ok('the home search finds a work by its makers', (await homeNames()).join() === 'Bot 0011', (await homeNames()).join());
+    await page.click('[data-easy-work-card]');
+    await page.waitForSelector('[data-easy-edit-makers]', { timeout: 10000 });
+    const lineBefore = await page.$eval('[data-easy-edit-makers]', item => item.textContent.trim());
+    await page.$eval('[data-easy-edit-makers]', button => button.click());
+    await page.waitForSelector('[data-easy-makers="one"]', { timeout: 10000 });
+    const prefilled = await page.evaluate(() => [...document.querySelectorAll('[data-easy-maker-input]')].map(box => box.getAttribute('data-easy-maker-input') + '=' + box.value).join());
+    await page.type('[data-easy-maker-input="community"]', 'gil');
+    await page.$eval('[data-easy-makers-save]', button => button.click());
+    await sleep(400);
+    const lineAfter = await page.$eval('[data-easy-edit-makers]', item => item.textContent.trim());
+    const one = await until(async () => (savedMakers()['Bot 0011']?.community === 'gil' ? savedMakers()['Bot 0011'] : null));
+    ok('the work page shows the makers under the name and lets them be written there', lineBefore === 'Realm 단독' && prefilled === 'community=,realm=단독' && lineAfter === 'Realm 단독 · 커뮤 gil' && one?.realm === '단독'
+        && !(await page.$('[data-easy-makers="one"]')), `${lineBefore} / ${prefilled} / ${lineAfter} / ${JSON.stringify(one)}`);
+    ok('the app opens on the home once more', await open());
+    await typeInto('input[type=search]', '');
 
     // E3 and the archive link in easy-mode settings
     await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());

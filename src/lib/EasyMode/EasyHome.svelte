@@ -3,7 +3,7 @@
     import { untrack } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertInput, alertNormal } from 'src/ts/alert'
-    import { filterWorks, listWorks, popularTags, recentlyPlayed, sortWorks, type EasyWork, type EasyWorkSort } from 'src/ts/easyMode/works'
+    import { filterWorks, flipWorks, listWorks, popularTags, recentlyPlayed, sortWorks, type EasyWork, type EasyWorkSort } from 'src/ts/easyMode/works'
     import { NO_FOLDER, countWithoutFolder, createFolder, filterByFolder, folderNameProblem, listFolders } from 'src/ts/easyMode/folders'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
     import { easyPrefs, easyView, saveEasyPrefs, setEasyModeEnabled } from 'src/ts/easyMode/state.svelte'
@@ -13,6 +13,7 @@
     import EasySheet from './EasySheet.svelte'
     import EasyFolderEditor from './EasyFolderEditor.svelte'
     import EasyTagManager from './EasyTagManager.svelte'
+    import EasyMakers from './EasyMakers.svelte'
 
     interface Props {
         onOpenWork: (chaId: string) => void
@@ -44,6 +45,8 @@
     let editingFolder = $state<string | null>(null)
     // 방주: the screen that adds a tag to, or takes one from, many works at once.
     let managingTags = $state(false)
+    // 방주: tags that are really a community id or a Realm id are moved into the "who made it" values here.
+    let managingMakers = $state(false)
     // On touch screens the chips stick right under the header, so they need its height.
     let headerHeight = $state(0)
 
@@ -56,7 +59,7 @@
         easyPrefs.homeSort,
     ))
     // 방주: the same order, turned upside down when the flip button is on.
-    const shown = $derived(easyPrefs.homeFlip ? [...sorted].reverse() : sorted)
+    const shown = $derived(easyPrefs.homeFlip ? flipWorks(sorted, easyPrefs.homeSort) : sorted)
     const searching = $derived(query.trim().length > 0 || activeTag !== null || siteOnly)
 
     // Only the first cards are drawn; more are drawn as the end of the grid comes into view.
@@ -90,6 +93,8 @@
         { value: 'recent', label: '최근 대화' },
         { value: 'new', label: '새로 추가' },
         { value: 'name', label: '이름순' },
+        { value: 'realm', label: 'Realm별' },
+        { value: 'community', label: '커뮤별' },
     ]
 
     function setSort(value: EasyWorkSort) {
@@ -171,6 +176,7 @@
                     <button type="button" class="easy-chip easy-chip--add" data-easy-tag-manage onclick={() => { managingTags = true }}>
                         <TagsIcon size={14} class="-mt-0.5 mr-1 inline" />태그 관리
                     </button>
+                    <button type="button" class="easy-chip easy-chip--add" data-easy-makers-manage onclick={() => { managingMakers = true }}>만든 사람</button>
                     {#if tags.length || siteCount}
                     <button type="button" class="easy-chip" class:is-active={activeTag === null && !siteOnly} data-easy-tag-all onclick={() => { activeTag = null; siteOnly = false }}>전체</button>
                     {#if siteCount}
@@ -268,6 +274,10 @@
 {#if editingFolder}
     <EasySheet title="폴더 편집" onClose={() => { editingFolder = null }}>
         <EasyFolderEditor folderId={editingFolder} onDeleted={() => { editingFolder = null; easyView.homeFolder = null }} />
+    </EasySheet>
+{:else if managingMakers}
+    <EasySheet title="만든 사람" onClose={() => { managingMakers = false }}>
+        <EasyMakers />
     </EasySheet>
 {:else if managingTags}
     <EasySheet title="태그 관리" onClose={() => { managingTags = false }}>

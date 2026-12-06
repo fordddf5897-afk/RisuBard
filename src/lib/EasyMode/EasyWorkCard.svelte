@@ -36,6 +36,9 @@
     </div>
     <div class="mt-2 min-w-0 px-0.5">
         <p class="truncate text-sm font-semibold text-textcolor">{work.name}</p>
+        {#if work.makers.realm || work.makers.community}
+            <p class="truncate text-[11px] leading-snug text-textcolor2" data-easy-card-makers>{[work.makers.realm, work.makers.community].filter(Boolean).join(' · ')}</p>
+        {/if}
         {#if work.subtitle}
             <p class="line-clamp-2 text-xs leading-snug text-textcolor2">{work.subtitle}</p>
         {/if}

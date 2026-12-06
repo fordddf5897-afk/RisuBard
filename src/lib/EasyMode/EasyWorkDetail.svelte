@@ -12,6 +12,8 @@
     import EasyNotes from './EasyNotes.svelte'
     import EasySheet from './EasySheet.svelte'
     import EasyTagManager from './EasyTagManager.svelte'
+    import EasyMakers from './EasyMakers.svelte'
+    import { makersLine } from 'src/ts/easyMode/makers'
 
     interface Props {
         chaId: string
@@ -26,6 +28,7 @@
     let { chaId, onBack, onStart, onOpenChat, onEdit, onEditSite }: Props = $props()
     // 방주: this work's tags, edited in a sheet of their own.
     let editingTags = $state(false)
+    let editingMakers = $state(false)
 
     const chara = $derived(DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined)
     const work = $derived(chara ? toEasyWork(chara, DBState.db.characters.indexOf(chara)) : undefined)
@@ -163,6 +166,11 @@
                 {#if work.creator}
                     <p class="mt-1 text-xs text-textcolor2">@{work.creator}</p>
                 {/if}
+                <!-- 방주: who made it (community id, Realm id), written down by the user. -->
+                <button type="button" class="mt-1 flex max-w-full items-center gap-1 text-start text-xs text-textcolor2 hover:text-textcolor" data-easy-edit-makers onclick={() => { editingMakers = true }}>
+                    <span class="min-w-0 truncate">{makersLine(work.makers) || '만든 사람 적기'}</span>
+                    <PencilIcon size={11} class="shrink-0 opacity-60" />
+                </button>
                 {#if work.siteBased}
                     <p class="mt-2 inline-flex rounded-full border border-darkborderc px-2.5 py-0.5 text-xs text-textcolor2" data-easy-site-badge>사이트 기반</p>
                 {/if}
@@ -304,6 +312,11 @@
 {#if editingTags}
     <EasySheet title="태그 고치기 · {work.name}" onClose={() => { editingTags = false }}>
         <EasyTagManager only={chaId} />
+    </EasySheet>
+{/if}
+{#if editingMakers}
+    <EasySheet title="만든 사람 · {work.name}" onClose={() => { editingMakers = false }}>
+        <EasyMakers only={chaId} onDone={() => { editingMakers = false }} />
     </EasySheet>
 {/if}
 {/if}

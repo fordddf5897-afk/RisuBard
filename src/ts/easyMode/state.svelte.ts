@@ -14,7 +14,7 @@ export interface EasyPrefs {
     /** Illustrate every Nth AI reply (1 = every reply). */
     illustrateEvery: number
     /** Home grid sort. */
-    homeSort: 'recent' | 'new' | 'name'
+    homeSort: 'recent' | 'new' | 'name' | 'realm' | 'community'
     /** 방주: the home grid in the opposite order of the chosen sort. */
     homeFlip: boolean
 }
@@ -36,7 +36,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             enabled: typeof value.enabled === 'boolean' ? value.enabled : defaultEasyPrefs.enabled,
             autoIllustrate: value.autoIllustrate === true,
             illustrateEvery: Number.isInteger(every) && every >= 1 && every <= 50 ? every : defaultEasyPrefs.illustrateEvery,
-            homeSort: value.homeSort === 'new' || value.homeSort === 'name' ? value.homeSort : 'recent',
+            homeSort: value.homeSort === 'new' || value.homeSort === 'name' || value.homeSort === 'realm' || value.homeSort === 'community' ? value.homeSort : 'recent',
             homeFlip: value.homeFlip === true,
         }
     } catch {
