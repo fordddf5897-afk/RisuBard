@@ -525,7 +525,9 @@
   // 좁혀 보는 중인가(검색, 태그, 똑같은 봇만, 사이트 기반만)
   const narrowed = () => Boolean($('search').value.trim() || tagFilter || twinsOnly || siteOnly);
   // 폴더 타일이 보이는 때: 폴더 화면이 켜져 있고, 맨 위 단계이고, 좁혀 보는 중이 아닐 때. 그때 목록에는 폴더 밖의 봇만 나온다.
-  const tilesShown = () => folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed();
+  // 폴더 타일은 폴더 화면의 맨 처음(폴더 밖)에서 보인다. 찾기·태그로 좁혀 볼 때와 "비슷한 것끼리"로 볼 때는 비켜난다:
+  // 그때는 폴더와 상관없이 모든 봇을 한 목록으로 본다(다른 폴더에 있는 비슷한 봇도 같이 보이게).
+  const tilesShown = () => folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed() && $('sort').value !== 'similar';
   let similarGroup = () => '';
   function visibleItems() {
     const folder = $('folder').value;
@@ -583,8 +585,13 @@
   // 토큰·만든 날짜·비슷한 봇은 서버가 뒤에서 읽어 채운다. 다 읽기 전에는 그 순서가 아직 덜 맞는다고 알린다.
   function showSortNote() {
     const waitingFor = SORTS_BY_MEASURE[$('sort').value] && measuresLeft > 0 && tab !== 'trash';
-    $('sortNote').classList.toggle('hidden', !waitingFor);
-    if (waitingFor) $('sortNote').textContent = '서버가 봇을 읽어 이 순서에 쓸 값을 채우는 중입니다(' + measuresLeft + '개 남음). 다 읽으면 순서가 맞춰집니다.';
+    // "비슷한 것끼리"는 폴더 화면의 맨 처음에서 모든 폴더의 봇을 한 목록으로 보여 준다(폴더 타일이 비켜난다).
+    const acrossFolders = $('sort').value === 'similar' && folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed();
+    const lines = [];
+    if (acrossFolders) lines.push('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로 모아 보여 줍니다(다른 폴더에 있는 비슷한 봇도 같이 보이게). 다른 정렬을 고르면 폴더 화면으로 돌아옵니다.');
+    if (waitingFor) lines.push('서버가 봇을 읽어 이 순서에 쓸 값을 채우는 중입니다(' + measuresLeft + '개 남음). 다 읽으면 순서가 맞춰집니다.');
+    $('sortNote').classList.toggle('hidden', !lines.length);
+    $('sortNote').textContent = lines.join(' ');
   }
   const flipped = {};
   function showSortEnd() {
@@ -921,8 +928,8 @@
     if (tiles) list.append(tilesBlock());
     else if (folderView && tab !== 'trash' && $('folder').value !== '*') list.append(crumbsBlock());
     if (!shown.length) {
-      // 폴더 타일이 보일 때는 폴더 밖에 봇이 없어도 빈 목록이 아니다.
-      if (!tiles) {
+      // 폴더 타일이 보일 때는 폴더 밖에 봇이 없어도 빈 목록이 아니다(이 탭에 봇이 하나도 없을 때만 알린다).
+      if (!tiles || !here().length) {
         const empty = document.createElement('div');
         empty.className = 'empty';
         const filtered = narrowed() || $('folder').value !== '*';
@@ -1196,7 +1203,8 @@
       const folder = $('folder').value;
       // 폴더 화면이 꺼져 있고 폴더를 고르지 않았으면 어디로 옮길지 알 수 없다(잘라 둔 것은 그대로 둔다).
       if (!folderView && folder === '*') { noteEdit('옮길 폴더를 먼저 고르세요: 폴더 칩을 누르거나 "폴더 화면"을 켜고 폴더 안으로 들어간 뒤 Ctrl+V를 누릅니다.'); return; }
-      if (narrowed() && folder === '*') { noteEdit('찾기나 태그로 좁혀 보는 중에는 붙일 수 없습니다. 찾기를 지우고 옮길 폴더로 들어간 뒤 Ctrl+V를 누르세요.'); return; }
+      // 폴더 화면이지만 모든 폴더의 봇을 한 목록으로 보는 중(찾기·태그·비슷한 것끼리)에도 붙일 곳이 없다.
+      if (folder === '*' && !tilesShown()) { noteEdit('지금은 모든 폴더의 봇을 한 목록으로 보는 중이라 붙일 곳이 없습니다. 찾기를 지우거나 다른 정렬을 고른 뒤, 옮길 폴더로 들어가서 Ctrl+V를 누르세요.'); return; }
       const into = folder === '*' ? '' : folder;
       if (into && !(data.folders || []).some(item => item.id === into)) { noteEdit('없어진 폴더에는 넣을 수 없습니다.'); return; }
       const ids = clipboard.ids;

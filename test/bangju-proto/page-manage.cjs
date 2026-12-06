@@ -233,6 +233,17 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await shot('m5-similar');
     await sortBy('name');
     await press('#folderViewToggle');
+    await sortBy('similar');
+    ok('with the folder screen on, "비슷한 것끼리" still shows the bots of every folder in one list (the tiles step aside) and says so', (await tiles()) === '' && (await names()).startsWith('Bot 0007,Bot 0008,Bot 0009,')
+        && (await names()).split(',').length === 6 && (await heads()) === '비슷한 봇 묶음 · 3개 | 비슷한 봇이 없는 것 · 3개' && (await text('sortNote')).startsWith('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로'),
+        `${await tiles()} / ${await names()} / ${await heads()} / ${await text('sortNote')}`);
+    await click('Bot 0007');
+    await chord('x'); await chord('v');
+    ok('there is nowhere to paste in that one list: nothing moves and the page says where to go', (await text('editNote')).startsWith('지금은 모든 폴더의 봇을 한 목록으로 보는 중이라 붙일 곳이 없습니다.') && (await text('selected')).endsWith('1개 잘라 둠'), `${await text('editNote')} / ${await text('selected')}`);
+    await page.keyboard.press('Escape'); await sleep(150);
+    await page.keyboard.press('Escape'); await sleep(150);
+    await sortBy('name');
+    ok('another sort brings the folder screen back', (await tiles()) === '새 폴더 | 자주 쓰는 것 4 | 모음 1' && !(await visible('sortNote')) && (await pickedNames()) === '', `${await tiles()} / ${await pickedNames()}`);
 
     // --- an app folder renamed and deleted from here
     await tile('모음');
