@@ -52,7 +52,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
     ok('a bot in use and the archived bots with the same content find each other', JSON.stringify(found.active) === '{"a1":["r1","r3"]}' && JSON.stringify(found.archived) === '{"r1":["a1"],"r3":["a1"]}', JSON.stringify(found));
     ok('two archived bots alike with nothing in use alike would not be reported', !('r2' in found.archived) && !('a2' in found.active));
     const kept = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 3 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
+    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 4 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
     {
         // prints kept by the earlier rule (tags counted as content) are not reused
         const old = path.join(path.dirname(cacheFile), 'old-prints.json');
@@ -60,7 +60,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
         const again = createTwins({ cacheFile: old });
         again.look(active, archived, { force: true });
         await settle(again);
-        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 3, JSON.stringify(again.twins()));
+        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 4, JSON.stringify(again.twins()));
     }
 
     // a restart: nothing is read again while the files are unchanged

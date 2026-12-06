@@ -14,7 +14,7 @@ const path = require('node:path');
 
 // Version 2: tags no longer count as content. Version 3: each bot also carries its measures
 // (rough token count, asset pictures, creation date, and the signature "similar bots" are found with).
-const PRINT_VERSION = 3;
+const PRINT_VERSION = 4;
 const { measureCard, similarGroups } = require('./measure.cjs');
 
 // Not content: state that changes with use, and ids given anew at every import.
@@ -51,6 +51,12 @@ function contentPrint(metadata) {
     // Tags are the user's own sorting labels (edited in the easy mode and in the archive): two cards that
     // differ only in their tags are still the same bot. A site-based work keeps the same labels in its form.
     delete content.tags;
+    // The makers (community id, Realm id) are labels of the same kind: a bot that only got its makers written is still the same bot.
+    // (A card left with an empty `extentions` after that is the same as one without it.)
+    if (content.extentions && typeof content.extentions === 'object' && !Array.isArray(content.extentions)) {
+        const { bangjuMakers: _makers, ...others } = content.extentions;
+        if (Object.keys(others).length) content.extentions = others; else delete content.extentions;
+    }
     const bangju = content.extentions?.bangju;
     if (bangju && typeof bangju === 'object' && !Array.isArray(bangju) && bangju.site && typeof bangju.site === 'object' && !Array.isArray(bangju.site)) {
         const { genre: _genre, tags: _tags, ...form } = bangju.site;
@@ -181,7 +187,12 @@ function createTwins({ cacheFile, logger = console } = {}) {
         for (const [key, value] of map) {
             if (!value || typeof value.tokens !== 'number') continue;
             const group = grouped.get(key);
-            (key[0] === 'a' ? active : archived)[key.slice(2)] = { t: value.tokens, a: value.assets || 0, c: value.createdAt || 0, ...(group ? { g: group } : {}) };
+            const makers = value.makers || {};
+            (key[0] === 'a' ? active : archived)[key.slice(2)] = {
+                t: value.tokens, a: value.assets || 0, c: value.createdAt || 0, ...(group ? { g: group } : {}),
+                // mc / mr: community id / Realm id (방주's two values); cr: the card's own "creator" field
+                ...(makers.community ? { mc: makers.community } : {}), ...(makers.realm ? { mr: makers.realm } : {}), ...(value.creator ? { cr: value.creator } : {}),
+            };
         }
         return { active, archived };
     }

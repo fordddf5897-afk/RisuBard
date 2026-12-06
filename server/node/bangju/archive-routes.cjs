@@ -18,6 +18,7 @@ const { stableId } = require('../user-data-repository.cjs');
 const { collectDatabaseAssetReferences, collectNestedAssetReferences } = require('../orphan-cleanup.cjs');
 const { atomicWriteJson } = require('../file-store.cjs');
 const tagEdit = require('./tag-edit.cjs');
+const makersEdit = require('./makers.cjs');
 const appFolders = require('./app-folders.cjs');
 
 // 봇을 넣거나 지울 때 앱이 한 번에 서버로 보낼 수 있는 한도(server.cjs의 express.json 한도).
@@ -353,7 +354,7 @@ function registerBangjuArchiveRoutes(app, {
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -387,13 +388,15 @@ function registerBangjuArchiveRoutes(app, {
     let settleTimer = null;
     let settleState = { state: 'idle' };
 
-    // 보관된 봇을 마지막으로 고친 것(태그 또는 들어갈 폴더). 되돌리기에 쓴다.
+    // 보관된 봇을 마지막으로 고친 것(태그, 만든 사람, 들어갈 폴더). 되돌리기에 쓴다.
     // 파일에는 봇마다의 전·후 값이 들어 있어 클 수 있으므로, 화면에는 요약만 주고 요약은 메모리에 둔다.
     const LAST_EDIT = 'last-edit.json';
     const summarizeEdit = record => (record && Array.isArray(record.edited) && record.edited.length
         ? {
             kind: record.kind, at: record.at, count: record.edited.length,
-            ...(record.kind === 'tags' ? { mode: record.mode, tags: record.tags } : { folderId: record.folderId || '', folderName: record.folderName || '' }),
+            ...(record.kind === 'tags' ? { mode: record.mode, tags: record.tags }
+                : record.kind === 'makers' ? { change: record.change }
+                : { folderId: record.folderId || '', folderName: record.folderName || '' }),
         }
         : null);
     let lastEdit;
@@ -1130,14 +1133,35 @@ function registerBangjuArchiveRoutes(app, {
     });
 
     // 마지막으로 고친 것을 되돌린다. 그 뒤에 또 바뀐 봇은 그대로 둔다.
+    // 만든 사람(커뮤 아이디, Realm 아이디) 고치기. change는 둘 중 하나다:
+    //   { set: { community?, realm? } }                 고른 봇에 그 값을 적는다('' = 비움, 안 보낸 칸은 그대로)
+    //   { fromTag: { tag, kind, drop? }, overwrite? }   그 태그가 달린 봇의 그 칸에 태그 이름을 적는다(drop: 태그는 뺀다)
+    // 태그는 봇 파일에서 전부 읽어 견준다(목록은 앞의 몇 개만 갖고 있다).
+    app.post('/api/bangju/archive/makers/edit', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const { ids } = req.body || {};
+        let change;
+        try { change = makersEdit.requested(req.body?.change); } catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+        if (!validIds(ids)) return res.status(400).json({ error: 'ids and a change are required' });
+        await runEdit(res, 'makers', ids.length, async onProgress => {
+            let done = 0;
+            const result = await archive.editMakers({ ids, change, pause: () => { done += 1; onProgress({ done, name: '' }); return pauseBetween(); } });
+            const undo = rememberEdit({ kind: 'makers', at: Date.now(), change, edited: result.edited });
+            logger?.info?.(`[Bangju archive] makers ${JSON.stringify(change)}: changed ${result.edited.length}, already so ${result.unchanged}, kept ${result.kept}, failed ${result.failed.length}`);
+            // What the changed bots hold now, so that the page shows it without waiting for the next reading of the files.
+            const now = Object.fromEntries(result.edited.map(item => [item.id, item.after.makers]));
+            return { kind: 'makers', change, changed: result.edited.length, unchanged: result.unchanged, kept: result.kept, failed: result.failed, now, undo };
+        });
+    });
     app.post('/api/bangju/archive/edit/undo', async (req, res) => {
         if (!await auth(req, res)) return;
         await runEdit(res, 'undo', lastEditSummary()?.count || 0, async onProgress => {
             const record = recall(LAST_EDIT);
             if (!record || !Array.isArray(record.edited) || !record.edited.length) throw new Error('Nothing to undo');
             let done = 0;
-            const result = record.kind === 'tags'
-                ? await archive.undoTags({ edited: record.edited, pause: () => { done += 1; onProgress({ done, name: '' }); return pauseBetween(); } })
+            const pause = () => { done += 1; onProgress({ done, name: '' }); return pauseBetween(); };
+            const result = record.kind === 'tags' ? await archive.undoTags({ edited: record.edited, pause })
+                : record.kind === 'makers' ? await archive.undoMakers({ edited: record.edited, pause })
                 : archive.undoOrder({ edited: record.edited });
             forgetEdit();
             logger?.info?.(`[Bangju archive] undo ${record.kind}: put back ${result.edited.length}, changed since ${result.unchanged}, failed ${result.failed.length}`);

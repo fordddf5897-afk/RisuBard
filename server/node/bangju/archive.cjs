@@ -17,6 +17,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const fileStore = require('../file-store.cjs');
 const tagEdit = require('./tag-edit.cjs');
+const makersEdit = require('./makers.cjs');
 
 // 작업용 자리: 그림 이름표, 진행 기록, 마지막 결과. 앱의 백업에는 들어가지 않는다.
 const ARCHIVE_DIRECTORY = path.join('bangju', 'archive');
@@ -852,6 +853,35 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         return { ...result, unchanged: result.unchanged + gone };
     }
 
+    // Writes the makers (community id, Realm id) of the named archived bots, or moves a tag into one of the two.
+    // `change`: what makers.requested() returned. Bots that already are as wanted are left untouched.
+    // kept counts the bots that carry the tag but already have another value there (not overwritten).
+    async function editMakers({ ids, change, pause }) {
+        let kept = 0;
+        const result = await editCards(ids, card => {
+            const outcome = makersEdit.editCard(card, change);
+            if (outcome.kept) kept += 1;
+            return outcome;
+        }, pause);
+        return { ...result, kept };
+    }
+
+    // Puts back what a makers edit replaced, in the bots that still are as that edit left them.
+    async function undoMakers({ edited, pause }) {
+        const byId = new Map((Array.isArray(edited) ? edited : []).filter(item => validId(item?.id)).map(item => [item.id, item]));
+        const archivedNow = new Set(reconcileIndex().characters.map(entry => entry.id));
+        const here = [...byId.keys()].filter(id => archivedNow.has(id));
+        const gone = byId.size - here.length;
+        if (!here.length) return { edited: [], unchanged: gone, failed: [] };
+        const result = await editCards(here, (card, entry) => {
+            const item = byId.get(entry.id);
+            if (!makersEdit.sameState(makersEdit.state(card), item.after)) return { changed: false };
+            makersEdit.putState(card, item.before);
+            return { changed: true, before: item.after, after: item.before };
+        }, pause);
+        return { ...result, unchanged: result.unchanged + gone };
+    }
+
     // Every tag of the named archived bots, from their own files (the list keeps only the first few).
     function fullTags(ids) {
         const byId = new Map(reconcileIndex().characters.map(entry => [entry.id, entry]));
@@ -1100,6 +1130,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
         editTags, undoTags, fullTags, setOrder, undoOrder,
         madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders, clearFolder,
+        editMakers, undoMakers,
         listTrash, trashBots, untrashBots, purgeTrash,
     };
 }

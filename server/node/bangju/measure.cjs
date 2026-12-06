@@ -1,4 +1,5 @@
 'use strict';
+const { makersOf } = require('./makers.cjs');
 // 방주: 봇 카드에서 뽑아 보여 주는 값들 — 대략 토큰 수, 에셋 그림 수, 만든 날짜, 그리고 "비슷한 봇"을 찾는 데 쓰는 지문.
 // 카드를 읽기만 한다. 결과는 twins.cjs가 내용 표식과 같은 파일(content-prints.json)에 같이 둔다:
 // 지워도 다시 만들어지는 계산 결과이고, 봇의 파일이나 앱의 저장 자료에는 아무것도 적지 않는다.
@@ -161,6 +162,9 @@ function measureCard(card) {
         createdAt: Number.isFinite(card?.creation_date) ? card.creation_date : 0,
         name: text(card?.name).slice(0, 200),
         sig: signature(prompt),
+        // who made it: the two values 방주 keeps (community id, Realm id) and the card's own "creator" field
+        makers: makersOf(card),
+        creator: text(card?.additionalData?.creator || card?.creator).trim().slice(0, 60),
     };
 }
 
