@@ -115,6 +115,8 @@
   }
 
   const imageLine = tag => 'image: ghcr.io/' + String(info.repository).toLowerCase() + ':' + tag;
+  // AI 없이 업데이트하는 순서와, 막혔을 때 AI에게 그대로 붙여 넣을 글(저장소의 문서).
+  const handoverPage = () => 'https://github.com/' + info.repository + '/blob/main/docs/bangju-handover.md';
   // NAS에서 설치본을 바꾸는 순서. Container Manager는 '정리'를 먼저 해야 컨테이너 이름이 꼬이지 않는다.
   function nasSteps(tag, project) {
     return '<ol>'
@@ -208,7 +210,8 @@
         if (check.risk === 'high') {
           body += '<h2 style="margin-top:12px">지금은 받지 마세요</h2>'
             + (check.conflicts && check.conflicts.length ? '<p class="line">부딪치는 파일:</p><ul id="conflicts">' + check.conflicts.map(file => '<li><code>' + esc(file) + '</code></li>').join('') + '</ul>' : '')
-            + '<p class="line">본 코드와 설치본은 그대로입니다. 이 화면을 Claude에게 보여 주고 합쳐 달라고 하면 됩니다.</p>';
+            + '<p class="line">본 코드와 설치본은 그대로이고, 받지 않아도 지금 설치본은 계속 돌아갑니다. 꼭 받아야 하면 AI(Claude 등)에게 이 화면을 보여 주고 합쳐 달라고 하면 됩니다. '
+            + '맡길 때 붙여 넣을 글과 혼자 하는 순서: <a id="handover" href="' + esc(handoverPage()) + '" target="_blank" rel="noopener">인수인계 글</a></p>';
         } else {
           const trial = check.trialImage && check.trialImage.tag ? check.trialImage.tag : '';
           const medium = check.risk !== 'low';
@@ -222,7 +225,7 @@
             + '</li>'
             + (check.mergeByButton === false
               // GitHub는 작업 파일을 바꾸는 올리기를 기본 권한으로는 받지 않는다: 버튼을 눌러도 실패로 끝난다.
-              ? '<li id="mergeStep" class="hidden"><b>본 코드에 합치는 일은 이번에는 Claude에게 맡깁니다.</b> 이 버전은 GitHub 작업 파일도 바꿔서, GitHub가 "합치기" 버튼으로 올리는 것을 막습니다. 이 화면을 Claude에게 보여 주고 "RisuBard ' + (sameNumber ? '새 변경' : esc(check.upstream.version || '새 버전')) + ' 합쳐 줘"라고 하면 됩니다.<br>'
+              ? '<li id="mergeStep" class="hidden"><b>본 코드에 합치는 일은 이번에는 AI(Claude 등)에게 맡깁니다.</b> 이 버전은 GitHub 작업 파일도 바꿔서, GitHub가 "합치기" 버튼으로 올리는 것을 막습니다. 이 화면을 AI에게 보여 주고 "RisuBard ' + (sameNumber ? '새 변경' : esc(check.upstream.version || '새 버전')) + ' 합쳐 줘"라고 하면 됩니다(맡길 때 붙여 넣을 글은 저장소의 docs/bangju-handover.md). 급하지 않으면 받지 않고 두어도 됩니다.<br>'
               : '<li id="mergeStep" class="hidden"><b>본 코드에 합칩니다.</b> <a href="' + esc(mergePage) + '" target="_blank" rel="noopener">GitHub에서 "Easy mode - RisuBard sync and image" 열기</a> → <b>Run workflow</b> → <b>"RisuBard 새 버전 합치기"를 체크</b> → Run workflow.<br>')
             + '<span class="note">저장소 첫 화면의 Sync fork나 Create pull request는 누르지 않습니다.</span></li>'
             + '<li id="nasStep" class="hidden"><b>NAS를 갱신합니다.</b> 합친 뒤 10~15분 지나 이 화면을 새로고침하면 위 "본 코드의 설치본"에 새 이름표와 순서가 나옵니다.</li>'

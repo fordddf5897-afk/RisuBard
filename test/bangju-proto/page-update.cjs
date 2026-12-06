@@ -143,10 +143,10 @@ const none = { status: 404, body: {} };
 
     // 2b. the merge button cannot publish this version (it changes workflow files)
     await open({ image: found(mainImage(MAIN)), status: found(check({ mergeByButton: false, files: { total: 12, storage: [], dependencies: [], overlap: [], workflows: ['.github/workflows/build.yml'] },
-        reasons: ["GitHub 작업 파일 1개가 바뀌어, GitHub가 '합치기' 버튼으로 올리는 것을 막습니다. 합치는 일은 Claude에게 맡기면 됩니다: .github/workflows/build.yml"] })) });
+        reasons: ["GitHub 작업 파일 1개가 바뀌어, GitHub가 '합치기' 버튼으로 올리는 것을 막습니다. 합치는 일은 AI(Claude 등)에게 맡기면 됩니다: .github/workflows/build.yml"] })) });
     await page.click('#snapshotDone');
     const byClaude = await text('mergeStep');
-    ok('when the button cannot publish the merge, the step says to ask Claude and offers no workflow link', byClaude.includes('Claude에게 맡깁니다') && byClaude.includes('RisuBard 0.9.105 합쳐 줘') && byClaude.includes('Sync fork')
+    ok('when the button cannot publish the merge, the step says to ask Claude and offers no workflow link', byClaude.includes('AI(Claude 등)에게 맡깁니다') && byClaude.includes('docs/bangju-handover.md') && byClaude.includes('RisuBard 0.9.105 합쳐 줘') && byClaude.includes('Sync fork')
         && !(await has('#mergeStep a')) && (await text('nasStep')).includes('합친 뒤'), byClaude.slice(0, 160));
 
     // 2c. changes arrived without a new version number: it must not say that "0.9.104 is out" to someone on 0.9.104
@@ -158,7 +158,7 @@ const none = { status: 404, body: {} };
     await open({ image: found(mainImage(MAIN)), status: found(check({ status: 'conflict', risk: 'high', conflicts: ['server/node/server.cjs', 'src/App.svelte'], reasons: ['합칠 때 파일 2개가 부딪칩니다: server/node/server.cjs, src/App.svelte'], checks: { easy: 'skipped', bangju: 'skipped' } })) });
     const high = await text('upstream');
     ok('a collision is shown as high: do not update, the files, and no merge step', await text('risk') === '높음' && high.includes('지금은 받지 마세요') && (await text('conflicts')).includes('src/App.svelte')
-        && !(await has('#mergeStep')) && !(await has('#snapshotDone')) && high.includes('Claude'), high.slice(0, 160));
+        && !(await has('#mergeStep')) && !(await has('#snapshotDone')) && high.includes('받지 않아도 지금 설치본은 계속 돌아갑니다') && await page.$eval('#handover', link => link.getAttribute('href')).then(href => /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/main\/docs\/bangju-handover\.md$/.test(href)), high.slice(0, 160));
 
     // 4. nothing new, and the installed image is the newest
     await open({ image: found(mainImage(INSTALLED_SHA)), status: found(check({ base: { sha: INSTALLED_SHA, version: '0.9.104' }, upstream: { url: '', branch: 'main', sha: 'd'.repeat(40), version: '0.9.104' }, status: 'up-to-date', risk: 'none', reasons: [], commits: { total: 0, list: [] } })) });

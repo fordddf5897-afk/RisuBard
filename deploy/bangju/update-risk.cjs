@@ -41,7 +41,7 @@ function assessRisk({ status, conflicts = [], checks = {}, files = [], overlap =
     const risk = reasons.length ? 'medium' : 'low';
     if (risk === 'low') reasons.push('부딪치는 곳이 없고 검사를 통과했습니다. 저장에 닿는 코드와 의존성은 바뀌지 않습니다.');
     if (overlap.length) reasons.push(`우리가 고친 파일 ${overlap.length}개도 바뀌지만 부딪치지 않고 합쳐집니다: ${some(overlap)}`);
-    if (workflows.length && !mergeByButton) reasons.push(`GitHub 작업 파일 ${workflows.length}개가 바뀌어, GitHub가 '합치기' 버튼으로 올리는 것을 막습니다. 합치는 일은 Claude에게 맡기면 됩니다: ${some(workflows)}`);
+    if (workflows.length && !mergeByButton) reasons.push(`GitHub 작업 파일 ${workflows.length}개가 바뀌어, GitHub가 '합치기' 버튼으로 올리는 것을 막습니다. 합치는 일은 AI(Claude 등)에게 맡기면 됩니다: ${some(workflows)}`);
     else if (workflows.length) reasons.push(`GitHub 작업 파일 ${workflows.length}개도 바뀝니다: ${some(workflows)}`);
     return { risk, reasons };
 }
