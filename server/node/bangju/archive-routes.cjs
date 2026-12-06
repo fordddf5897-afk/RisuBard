@@ -1165,7 +1165,11 @@ function registerBangjuArchiveRoutes(app, {
                 : archive.undoOrder({ edited: record.edited });
             forgetEdit();
             logger?.info?.(`[Bangju archive] undo ${record.kind}: put back ${result.edited.length}, changed since ${result.unchanged}, failed ${result.failed.length}`);
-            return { kind: record.kind, restored: result.edited.length, skipped: result.unchanged, failed: result.failed };
+            return {
+                kind: record.kind, restored: result.edited.length, skipped: result.unchanged, failed: result.failed,
+                // (makers) what the bots put back hold now, for the page to show at once
+                ...(record.kind === 'makers' ? { now: Object.fromEntries(result.edited.map(item => [item.id, item.after.makers])) } : {}),
+            };
         });
     });
 

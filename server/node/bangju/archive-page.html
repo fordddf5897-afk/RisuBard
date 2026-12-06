@@ -176,6 +176,11 @@
   dialog h2 { margin: 0 0 6px; font-size: 17px; }
   dialog input[type=text], dialog select { width: 100%; margin: 8px 0 0; background: var(--darkbg); }
   dialog .modes { display: flex; gap: 6px; margin: 10px 0 0; }
+  dialog label.field { display: block; margin: 12px 0 0; font-size: 13px; font-weight: 600; }
+  dialog label.clear { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+  /* 카드와 줄에 보이는 만든 사람(커뮤 아이디, Realm 아이디; 둘 다 없으면 카드의 제작자) */
+  .side .who { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .who:empty { display: none; }
   dialog .modes button { flex: 1; }
   dialog .modes button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--text); font-weight: 600; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; max-height: 170px; overflow: auto; }
@@ -241,6 +246,8 @@
       <option value="added">최근 추가순</option>
       <option value="tokens">토큰 많은 순</option>
       <option value="similar">비슷한 것끼리</option>
+      <option value="realm">Realm별</option>
+      <option value="community">커뮤별</option>
     </select>
     <button id="sortFlip" type="button" title="정렬 순서 뒤집기" aria-label="정렬 순서 뒤집기"></button>
     <button id="folderViewToggle" class="toggle" type="button" aria-pressed="true" title="폴더를 타일로 보여 주고, 누르면 그 폴더 안으로 들어갑니다">폴더 화면</button>
@@ -259,6 +266,7 @@
     <span class="chip group-chip">위에서 <input id="topCount" type="number" min="1" value="100" aria-label="위에서 몇 개"> 개 <button id="selectTop">고르기</button></span>
     <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
     <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
+    <button id="moveTagChip" type="button" class="chip hidden" title="태그로 달아 둔 아이디를 만든 사람 칸(커뮤 아이디, Realm 아이디)으로 옮깁니다">태그 → 만든 사람</button>
     <button id="emptyTrash" type="button" class="chip hidden danger">휴지통 비우기</button>
   </div>
   <div class="list cards" id="list"></div>
@@ -294,6 +302,7 @@
       <div id="editNote" class="picked-note hidden"></div>
       <button id="keepOnlyButton">고른 것만 남기기</button>
       <button id="tagsButton" type="button">태그 고치기</button>
+      <button id="makersButton" type="button">만든 사람</button>
       <button id="folderButton" type="button">폴더 바꾸기</button>
       <button id="trashButton" type="button" class="danger" title="고른 보관 봇을 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있습니다.">휴지통으로</button>
       <button id="purgeButton" type="button" class="danger">완전히 지우기</button>
@@ -340,6 +349,36 @@
   <div class="chips" id="tagsSuggest"></div>
   <p class="note" id="tagsPlan"></p>
   <div class="actions"><button type="button" id="tagsCancel">닫기</button><button type="button" id="tagsApply" class="primary">적용</button></div>
+</dialog>
+<!-- 보관된 봇 고치기: 만든 사람 두 칸 -->
+<dialog id="makersDialog">
+  <h2>보관된 봇의 만든 사람</h2>
+  <p class="note" id="makersNote"></p>
+  <label class="field" for="makerCommunity">커뮤 아이디</label>
+  <input id="makerCommunity" type="text" autocomplete="off" maxlength="60" placeholder="받은 커뮤니티 사이트의 아이디">
+  <div class="chips" id="makerCommunitySuggest"></div>
+  <label class="clear"><input type="checkbox" id="makerCommunityClear"> 이 칸 비우기</label>
+  <label class="field" for="makerRealm">Realm 아이디</label>
+  <input id="makerRealm" type="text" autocomplete="off" maxlength="60" placeholder="realm.risuai.net의 by 뒤에 나오는 이름">
+  <div class="chips" id="makerRealmSuggest"></div>
+  <label class="clear"><input type="checkbox" id="makerRealmClear"> 이 칸 비우기</label>
+  <p class="note" id="makersPlan"></p>
+  <div class="actions"><button type="button" id="makersCancel">닫기</button><button type="button" id="makersApply" class="primary">적용</button></div>
+</dialog>
+<!-- 태그로 달아 둔 아이디를 만든 사람 칸으로 옮기기(보관된 봇 전체에서) -->
+<dialog id="moveTagDialog">
+  <h2>태그 → 만든 사람</h2>
+  <p class="note">태그로 달아 둔 아이디를 만든 사람 칸으로 옮깁니다. 보관된 봇 전체에서 그 태그가 달린 봇에만 적습니다. 쓰는 봇은 간편 모드의 태그 관리에서 옮깁니다.</p>
+  <input id="moveTagInput" type="text" autocomplete="off" placeholder="옮길 태그 (몇 글자 치고 아래에서 고르기)">
+  <div class="chips" id="moveTagSuggest"></div>
+  <div class="modes">
+    <button type="button" id="moveTagCommunity" aria-pressed="false">커뮤 아이디로</button>
+    <button type="button" id="moveTagRealm" aria-pressed="false">Realm 아이디로</button>
+  </div>
+  <label class="clear"><input type="checkbox" id="moveTagDrop"> 옮긴 뒤 그 태그는 봇에서 빼기</label>
+  <label class="clear"><input type="checkbox" id="moveTagOver"> 그 칸에 이미 다른 값이 있는 봇도 바꾸기</label>
+  <p class="note" id="moveTagPlan"></p>
+  <div class="actions"><button type="button" id="moveTagCancel">닫기</button><button type="button" id="moveTagApply" class="primary">옮기기</button></div>
 </dialog>
 <!-- 보관된 봇 고치기: 불러올 때 들어갈 폴더 -->
 <dialog id="folderDialog">
@@ -448,7 +487,19 @@
   let measuresLeft = 0;
   const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
   const tokenText = number => (number < 1000 ? String(number) : (number / 1000).toFixed(number < 100000 ? 1 : 0) + 'k');
-  const SORTS_BY_MEASURE = { added: true, tokens: true, similar: true };
+  const SORTS_BY_MEASURE = { added: true, tokens: true, similar: true, realm: true, community: true };
+  // 만든 사람 두 칸(방주가 봇 안에 적어 두는 값): 커뮤 아이디와 Realm 아이디. 서버가 봇을 읽어 채운 값에 같이 온다(mc, mr).
+  // cr은 카드에 원래 적혀 있던 "제작자" 칸이고, 여기서는 보여 주기만 한다.
+  const MAKER_KINDS = { community: { key: 'mc', name: '커뮤 아이디', short: '커뮤' }, realm: { key: 'mr', name: 'Realm 아이디', short: 'Realm' } };
+  const makerOf = (item, kind) => { const measure = measureOf(item); return (measure && measure[MAKER_KINDS[kind].key]) || ''; };
+  function makerLine(item) {
+    const measure = measureOf(item);
+    if (!measure) return '';
+    const parts = [];
+    if (measure.mr) parts.push('Realm ' + measure.mr);
+    if (measure.mc) parts.push('커뮤 ' + measure.mc);
+    return parts.length ? parts.join(' · ') : (measure.cr ? '제작자 ' + measure.cr : '');
+  }
   async function watchTwins(fresh) {
     const mine = ++twinsWatch;
     for (let attempt = 0; attempt < 200 && mine === twinsWatch; attempt++) {
@@ -464,6 +515,12 @@
       const leftBefore = measuresLeft;
       measures = { active: got.active || {}, archived: got.archived || {} };
       measuresLeft = answer.pending || 0;
+      // 방금 여기서 고친 만든 사람 값: 서버가 그 봇의 파일을 다시 읽어 같은 값을 줄 때까지는 고친 값을 보여 준다.
+      for (const [id, pin] of pinnedMakers) {
+        const seen = measures.archived[id];
+        if ((seen && (seen.mc || '') === pin.mc && (seen.mr || '') === pin.mr) || Date.now() - pin.at > 60000) pinnedMakers.delete(id);
+        else if (seen) { if (pin.mc) seen.mc = pin.mc; else delete seen.mc; if (pin.mr) seen.mr = pin.mr; else delete seen.mr; }
+      }
       const now = Object.keys(measures.active).length + Object.keys(measures.archived).length;
       // 다시 그리는 때: 똑같은 봇이 달라졌을 때, 값이 처음 왔을 때와 다 왔을 때, 그리고 그 값으로 정렬해 보는 중일 때.
       const again = JSON.stringify(twins) !== before || (now !== had && (!had || !measuresLeft || SORTS_BY_MEASURE[$('sort').value])) || (leftBefore > 0 && !measuresLeft);
@@ -535,13 +592,15 @@
   const APP_TABS_NOTE = '다른 곳에 열려 있던 앱 화면에는 "다른 탭이나 기기에서 사용되어 저장이 중단되었습니다" 창이 뜹니다. 거기서 "서버의 최신 내용으로 다시 불러오기"를 누르면 됩니다.';
   const tilesShown = () => folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed() && $('sort').value !== 'similar';
   let similarGroup = () => '';
+  let makerGroup = () => '';
   function visibleItems() {
     const folder = $('folder').value;
     const tiles = tilesShown();
     const items = here().filter(item => tab === 'trash' || (tiles ? !groupOf(item) : folder === '*' || (item.folderId || '') === folder));
     const query = $('search').value.trim().toLowerCase();
     const filtered = query
-      ? items.filter(item => (item.name || '').toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query)))
+      ? items.filter(item => (item.name || '').toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query))
+        || makerLine(item).toLowerCase().includes(query))
       : items;
     if (tagFilter) for (let at = filtered.length - 1; at >= 0; at--) if (!(filtered[at].tags || []).includes(tagFilter)) filtered.splice(at, 1);
     if (twinsOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!twinsOf(filtered[at])) filtered.splice(at, 1);
@@ -551,6 +610,7 @@
     const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'ko');
     const valueOf = (item, key, none) => { const measure = measureOf(item); return measure && typeof measure[key] === 'number' ? measure[key] : none; };
     similarGroup = () => '';
+    makerGroup = () => '';
     if (sort === 'size') filtered.sort((a, b) => way * ((b.cardBytes || 0) - (a.cardBytes || 0)));
     else if (sort === 'name') filtered.sort((a, b) => way * byName(a, b));
     // 폴더별로 묶기를 뒤집으면 폴더의 순서만 거꾸로 되고, 폴더 안은 그대로 이름순이다.
@@ -571,6 +631,14 @@
         if (x !== y) return way * (sizes.get(y) - sizes.get(x)) || x.localeCompare(y);
         return byName(a, b);
       });
+    } else if (MAKER_KINDS[sort]) {
+      // 만든 사람별: 그 칸의 값이 같은 봇끼리 가나다순으로 모으고, 값이 없는 봇은 맨 뒤에 둔다. 묶음 안은 이름순.
+      makerGroup = item => makerOf(item, sort);
+      filtered.sort((a, b) => {
+        const x = makerGroup(a), y = makerGroup(b);
+        if (!x !== !y) return x ? -1 : 1;
+        return way * x.localeCompare(y, 'ko') || byName(a, b);
+      });
     } else if (tab === 'trash') filtered.sort((a, b) => way * ((b.deletedAt || 0) - (a.deletedAt || 0)));
     else filtered.sort((a, b) => way * ((b.lastChatAt || 0) - (a.lastChatAt || 0)));
     return filtered;
@@ -587,6 +655,8 @@
     added: ['최근에 추가한 것부터', '오래전에 추가한 것부터'],
     tokens: ['토큰 많은 것부터', '토큰 적은 것부터'],
     similar: ['큰 묶음부터', '작은 묶음부터'],
+    realm: ['가나다순', '가나다 거꾸로'],
+    community: ['가나다순', '가나다 거꾸로'],
   };
   // 토큰·만든 날짜·비슷한 봇은 서버가 뒤에서 읽어 채운다. 다 읽기 전에는 그 순서가 아직 덜 맞는다고 알린다.
   function showSortNote() {
@@ -725,7 +795,11 @@
     when.textContent = tab === 'trash'
       ? '지운 날 ' + day(item.deletedAt)
       : '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : '');
-    side.append(size, when, extra);
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = makerLine(item);
+    if (who.textContent) who.title = who.textContent;
+    side.append(size, when, extra, who);
     // 크게 보기: 카드를 누르면 고르는 것이라, 원본 그림과 정보는 이 단추로 연다.
     const zoom = document.createElement('button');
     zoom.type = 'button';
@@ -919,7 +993,7 @@
     // 고른 것 위로: 고른 봇을 맨 위에 모은다(그 안의 순서는 그대로). 풀면 제자리로 돌아간다.
     const lifted = pickedTop && tab !== 'trash' && plain.some(item => picked.has(item.id)) && plain.some(item => !picked.has(item.id));
     shown = lifted ? plain.filter(item => picked.has(item.id)).concat(plain.filter(item => !picked.has(item.id))) : plain;
-    headKey = item => (lifted && picked.has(item.id) ? 'P' : sort === 'folder' ? 'F' + groupOf(item) : sort === 'similar' ? 'S' + similarGroup(item) : (lifted ? 'R' : ''));
+    headKey = item => (lifted && picked.has(item.id) ? 'P' : sort === 'folder' ? 'F' + groupOf(item) : sort === 'similar' ? 'S' + similarGroup(item) : MAKER_KINDS[sort] ? 'M' + makerGroup(item) : (lifted ? 'R' : ''));
     const heads = new Map();
     for (const item of shown) { const key = headKey(item); heads.set(key, (heads.get(key) || 0) + 1); }
     headLabel = key => {
@@ -927,6 +1001,7 @@
       if (key === 'P') return '고른 것 · ' + number;
       if (key === 'R') return '나머지 · ' + number;
       if (key[0] === 'F') return (key.length > 1 ? folderNames.get(key.slice(1)) : '폴더 없음') + ' · ' + number;
+      if (key[0] === 'M') return (key.length > 1 ? key.slice(1) : MAKER_KINDS[sort].name + ' 없음') + ' · ' + number;
       return (key.length > 1 ? '비슷한 봇 묶음' : '비슷한 봇이 없는 것') + ' · ' + number;
     };
     drawn = 0;
@@ -964,7 +1039,7 @@
     button.addEventListener('click', onClick);
     return button;
   }
-  const SORT_NAMES = { size: '용량', idle: '오래 안 쓴 순', recent: '최근 대화', name: '이름', folder: '폴더별', added: '최근 추가', tokens: '토큰', similar: '비슷한 것끼리' };
+  const SORT_NAMES = { size: '용량', idle: '오래 안 쓴 순', recent: '최근 대화', name: '이름', folder: '폴더별', added: '최근 추가', tokens: '토큰', similar: '비슷한 것끼리', realm: 'Realm별', community: '커뮤별' };
   function drawChips() {
     const items = here();
     const select = $('folder');
@@ -1074,12 +1149,14 @@
     $('moveButton').disabled = busy || !picked.size;
     $('keepOnlyButton').disabled = busy || !picked.size;
     // 태그 고치기와 지우기는 보관된 봇에, 폴더 바꾸기는 쓰는 봇과 보관된 봇에, 완전히 지우기는 휴지통에 있다.
-    const buttons = { tagsButton: tab === 'archived', folderButton: tab !== 'trash', trashButton: tab === 'archived', purgeButton: tab === 'trash' };
+    const buttons = { tagsButton: tab === 'archived', makersButton: tab === 'archived', folderButton: tab !== 'trash', trashButton: tab === 'archived', purgeButton: tab === 'trash' };
     for (const [id, visible] of Object.entries(buttons)) {
       $(id).classList.toggle('hidden', !visible);
       $(id).disabled = busy || !picked.size;
     }
     $('emptyTrash').classList.toggle('hidden', tab !== 'trash' || !(data.trash || []).length);
+    $('moveTagChip').classList.toggle('hidden', tab !== 'archived' || !data.archived.length);
+    $('moveTagChip').disabled = busy;
     $('emptyTrash').disabled = busy;
     $('undoButton').disabled = busy;
     // 되돌리기 단추는 고친 것이 있는 보관함 탭에서만 보인다.
@@ -1569,6 +1646,10 @@
   let lastEdit = null;
   const describeEdit = last => (last.kind === 'tags'
     ? '태그 ' + (last.mode === 'add' ? '넣기' : '빼기') + ' [' + (last.tags || []).join(', ') + ']'
+    : last.kind === 'makers'
+    ? (last.change && last.change.fromTag
+      ? '태그 "' + last.change.fromTag.tag + '"를 ' + MAKER_KINDS[last.change.fromTag.kind].name + '로 옮긴 것' + (last.change.fromTag.drop ? '(태그는 뺌)' : '')
+      : '만든 사람을 고친 것')
     : '들어갈 폴더를 "' + (last.folderId ? (last.folderName || '(이름 없는 폴더)') : '폴더 없음') + '"로 정한 것') + ' · ' + last.count + '개';
   function showUndo(last) {
     lastEdit = last || null;
@@ -1724,6 +1805,137 @@
         + ' (' + ((answer.totalMs || 0) / 1000).toFixed(1) + '초)',
       '보관된 봇의 파일에 적었습니다. 불러오면 이 태그 그대로 돌아옵니다.',
     ]);
+  }
+
+  // --- 만든 사람 두 칸: 고른 보관 봇에 적기, 태그에서 옮기기 ---
+  // 지금까지 적은 값들과 그 값을 가진 봇 수(쓰는 것과 보관함 전체), 많은 순.
+  function knownMakers(kind) {
+    const counts = new Map();
+    for (const item of data.active.concat(data.archived)) { const value = makerOf(item, kind); if (value) counts.set(value, (counts.get(value) || 0) + 1); }
+    return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([tag, count]) => ({ tag, count }));
+  }
+  // 적는 대로 아는 값을 보여 준다: 그 글자로 시작하는 것 먼저, 그다음 안에 들어 있는 것. 누르면 칸이 채워진다.
+  function drawPicks(boxId, inputId, known, after) {
+    const typed = $(inputId).value.trim().toLocaleLowerCase();
+    const starts = [], inside = [];
+    for (const item of known) {
+      const at = typed ? item.tag.toLocaleLowerCase().indexOf(typed) : 0;
+      if (at === 0) starts.push({ ...item, start: Boolean(typed) }); else if (at > 0) inside.push(item);
+    }
+    const box = $(boxId);
+    box.textContent = '';
+    for (const item of starts.concat(inside).slice(0, 40)) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      if (item.start) chip.className = 'start';
+      chip.dataset.tag = item.tag;
+      chip.append(item.tag + ' ');
+      const number = document.createElement('i');
+      number.textContent = item.count;
+      chip.append(number);
+      chip.addEventListener('click', () => { $(inputId).value = item.tag; after(); $(inputId).focus(); });
+      box.append(chip);
+    }
+  }
+  // 서버가 돌려준 "지금 값"을 화면이 가진 값에 바로 반영한다(서버가 파일을 다시 읽어 줄 때까지 기다리지 않게).
+  const pinnedMakers = new Map();
+  function takeMakers(now) {
+    for (const [id, value] of Object.entries(now || {})) {
+      pinnedMakers.set(id, { mc: value.community || '', mr: value.realm || '', at: Date.now() });
+      const measure = measures.archived[id];
+      if (!measure) continue;
+      for (const kind of Object.keys(MAKER_KINDS)) { if (value[kind]) measure[MAKER_KINDS[kind].key] = value[kind]; else delete measure[MAKER_KINDS[kind].key]; }
+    }
+  }
+  function drawMakers() {
+    for (const kind of Object.keys(MAKER_KINDS)) {
+      const name = kind === 'community' ? 'makerCommunity' : 'makerRealm';
+      const clearing = $(name + 'Clear').checked;
+      $(name).disabled = clearing;
+      if (clearing) $(name + 'Suggest').textContent = ''; else drawPicks(name + 'Suggest', name, knownMakers(kind), drawMakers);
+    }
+    const set = makersChange();
+    const words = Object.keys(set).map(kind => MAKER_KINDS[kind].name + (set[kind] ? ' "' + set[kind] + '"' : ' 비우기'));
+    $('makersPlan').textContent = words.length ? '적용하면: ' + words.join(', ') + '. 적지 않은 칸은 그대로 둡니다.' : '바꿀 칸에 적거나 "이 칸 비우기"를 고르세요. 적지 않은 칸은 그대로 둡니다.';
+    $('makersApply').disabled = !words.length;
+  }
+  function makersChange() {
+    const set = {};
+    for (const [kind, name] of [['community', 'makerCommunity'], ['realm', 'makerRealm']]) {
+      if ($(name + 'Clear').checked) set[kind] = '';
+      else if ($(name).value.trim()) set[kind] = $(name).value.trim();
+    }
+    return set;
+  }
+  function openMakers() {
+    const items = pickedArchived();
+    if (busy || tab !== 'archived' || !items.length) return;
+    noteEdit('');
+    $('makersNote').textContent = '고른 보관 봇 ' + items.length + '개에 만든 사람을 적습니다. 모델에 보내는 글에는 들어가지 않습니다. 쓰는 봇은 간편 모드의 작품 고치기에서 적습니다.';
+    for (const [kind, name] of [['community', 'makerCommunity'], ['realm', 'makerRealm']]) {
+      // 고른 봇이 모두 같은 값을 갖고 있으면 그 값을 보여 준다(고치기 쉽게). 서로 다르면 비워 둔다.
+      const values = new Set(items.map(item => makerOf(item, kind)));
+      $(name).value = values.size === 1 ? [...values][0] : '';
+      $(name + 'Clear').checked = false;
+    }
+    drawMakers();
+    $('makersDialog').showModal();
+    $('makerCommunity').focus();
+  }
+  function applyMakers() {
+    const set = makersChange();
+    if (!Object.keys(set).length) return;
+    const ids = pickedArchived().map(item => item.id);
+    $('makersDialog').close();
+    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: { set } }, answer => {
+      takeMakers(answer.now);
+      return [
+        '만든 사람 고치기: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+        '보관된 봇의 파일에 적었습니다. 불러오면 이 값 그대로 돌아옵니다.',
+      ];
+    });
+  }
+  // 태그에서 옮기기: 보관된 봇 전체에서 그 태그가 달린 봇을 서버가 찾아(봇 파일의 태그를 전부 읽어) 그 칸에 적는다.
+  let moveTagKind = '';
+  function drawMoveTag() {
+    const counts = new Map();
+    for (const item of data.archived) for (const tag of new Set((item.tags || []).map(cleanTag))) if (tag) counts.set(tag, (counts.get(tag) || 0) + 1);
+    const known = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([tag, count]) => ({ tag, count }));
+    drawPicks('moveTagSuggest', 'moveTagInput', known, drawMoveTag);
+    $('moveTagCommunity').setAttribute('aria-pressed', String(moveTagKind === 'community'));
+    $('moveTagRealm').setAttribute('aria-pressed', String(moveTagKind === 'realm'));
+    const tag = cleanTag($('moveTagInput').value);
+    $('moveTagApply').disabled = !tag || !moveTagKind;
+    $('moveTagPlan').textContent = tag && moveTagKind
+      ? '옮기면: 태그 "' + tag + '"가 달린 보관 봇의 ' + MAKER_KINDS[moveTagKind].name + ' 칸에 "' + tag + '"를 적습니다' + ($('moveTagDrop').checked ? ', 그 태그는 뺍니다' : ', 태그는 그대로 둡니다') + '. 되돌릴 수 있습니다.'
+      : '옮길 태그를 적고, 커뮤 아이디인지 Realm 아이디인지 고르세요. 목록에는 봇마다 앞의 태그 몇 개만 보이지만, 옮길 때는 봇의 태그를 전부 봅니다.';
+  }
+  function openMoveTag(keep) {
+    if (busy || tab !== 'archived' || !data.archived.length) return;
+    if (!keep) { noteEdit(''); moveTagKind = ''; $('moveTagDrop').checked = false; $('moveTagOver').checked = false; }
+    $('moveTagInput').value = '';
+    drawMoveTag();
+    if (!$('moveTagDialog').open) $('moveTagDialog').showModal();
+    $('moveTagInput').focus();
+  }
+  async function applyMoveTag() {
+    const tag = cleanTag($('moveTagInput').value);
+    if (!tag || !moveTagKind) return;
+    const kind = moveTagKind;
+    const change = { fromTag: { tag, kind, drop: $('moveTagDrop').checked }, overwrite: $('moveTagOver').checked };
+    const ids = data.archived.slice(0, 5000).map(item => item.id);
+    $('moveTagDialog').close();
+    await edit('태그에서 옮기기', '/api/bangju/archive/makers/edit', { ids, change }, answer => {
+      takeMakers(answer.now);
+      return [
+        '태그 "' + tag + '" → ' + MAKER_KINDS[kind].name + ': 바뀐 봇 ' + answer.changed + '개'
+          + (answer.kept ? ', 이미 다른 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+          + (answer.changed || answer.kept ? '' : ' (이 태그가 달린 보관 봇이 없거나 이미 옮겨져 있습니다)'),
+        change.fromTag.drop ? '그 태그는 봇에서 뺐습니다.' : '태그는 그대로 두었습니다.',
+      ];
+    });
+    // 여러 태그를 이어서 옮길 수 있게 창을 다시 연다(고른 종류와 설정은 그대로).
+    if (tab === 'archived' && !busy) openMoveTag(true);
   }
 
   // --- 보관함에서 만든 폴더: 만들기, 이름 바꾸기, 지우기 ---
@@ -1894,10 +2106,10 @@
   }
   function undoEdit() {
     if (busy || !lastEdit || !confirm(describeEdit(lastEdit) + '\n\n이것을 되돌릴까요? 그 뒤에 또 바뀐 봇은 그대로 둡니다.')) return;
-    edit('되돌리기', '/api/bangju/archive/edit/undo', {}, answer => [
+    edit('되돌리기', '/api/bangju/archive/edit/undo', {}, answer => (takeMakers(answer.now), [
       '되돌리기: 되돌린 봇 ' + answer.restored + '개' + (answer.skipped ? ', 그 뒤에 또 바뀌었거나 이미 불러온 봇 ' + answer.skipped + '개는 그대로 둠' : '')
         + (answer.failed.length ? ', 못 되돌린 봇 ' + answer.failed.length + '개' : ''),
-    ]);
+    ]));
   }
 
   $('tagsButton').addEventListener('click', openTags);
@@ -1934,6 +2146,18 @@
     $(id).addEventListener('click', () => visit(() => { switchTab(name); noteEdit(''); render(); }));
   }
   $('trashButton').addEventListener('click', trashPicked);
+  $('makersButton').addEventListener('click', openMakers);
+  $('makersCancel').addEventListener('click', () => $('makersDialog').close());
+  $('makersApply').addEventListener('click', applyMakers);
+  for (const id of ['makerCommunity', 'makerRealm']) $(id).addEventListener('input', drawMakers);
+  for (const id of ['makerCommunityClear', 'makerRealmClear']) $(id).addEventListener('change', drawMakers);
+  $('moveTagChip').addEventListener('click', () => openMoveTag(false));
+  $('moveTagCancel').addEventListener('click', () => $('moveTagDialog').close());
+  $('moveTagApply').addEventListener('click', applyMoveTag);
+  $('moveTagInput').addEventListener('input', drawMoveTag);
+  $('moveTagDrop').addEventListener('change', drawMoveTag);
+  $('moveTagCommunity').addEventListener('click', () => { moveTagKind = 'community'; drawMoveTag(); });
+  $('moveTagRealm').addEventListener('click', () => { moveTagKind = 'realm'; drawMoveTag(); });
   $('purgeButton').addEventListener('click', () => purge(false));
   $('emptyTrash').addEventListener('click', () => purge(true));
   // 폴더 화면과 고른 것 위로: 켜고 끌 수 있고, 이 브라우저에 기억된다.
