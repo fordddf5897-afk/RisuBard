@@ -434,6 +434,20 @@
   <p class="note" id="catalogNote"></p>
   <div class="actions"><button type="button" id="catalogCancel">닫기</button><button type="button" id="catalogApply" class="primary">내려받기</button></div>
 </dialog>
+<!-- 표의 칸에 적었는데 그 줄이 고른 봇 여럿 가운데 하나일 때: 어디까지 적을지 묻는다 -->
+<dialog id="spreadDialog">
+  <h2 id="spreadTitle"></h2>
+  <p class="note" id="spreadNote"></p>
+  <div class="actions"><button type="button" id="spreadCancel">취소</button><button type="button" id="spreadOne">이 봇만</button><button type="button" id="spreadAll" class="primary"></button></div>
+</dialog>
+<!-- Realm에 묻기 전에 받는 이용 약관 동의(앱이 Realm에서 봇을 받을 때 받는 것과 같은 동의, 같은 자리에 기억된다) -->
+<dialog id="tosDialog">
+  <h2>Realm 이용 약관 동의</h2>
+  <p class="note">Realm에 작품의 만든 사람을 물으려면 RisuAI(Realm)의 이용 약관에 동의해야 합니다. 앱에서 Realm의 봇을 받을 때 나오는 "Terms of Service" 창과 같은 동의이고, 한 번 동의하면 이 브라우저의 이 주소에 기억됩니다(앱에서도 다시 묻지 않습니다).</p>
+  <p class="note"><a id="tosLink" href="https://sv.risuai.xyz/hub/tos" target="_blank" rel="noopener noreferrer">이용 약관 읽기 (새 창으로 열림)</a></p>
+  <p class="note">Realm에는 작품 번호만 보냅니다. 로그인 정보와 이 페이지의 주소는 보내지 않습니다.</p>
+  <div class="actions"><button type="button" id="tosDecline">동의하지 않음</button><button type="button" id="tosAccept" class="primary">동의하고 계속</button></div>
+</dialog>
 <datalist id="knownRealm"></datalist>
 <datalist id="knownCommunity"></datalist>
 <dialog id="folderDialog">
@@ -729,7 +743,8 @@
     if ($('sort').value === 'similar' && tab !== 'trash') lines.push('중복 정리: 묶음 머리글의 "하나만 남기고 고르기"를 누르면 그 묶음에서 가장 최근에 대화한 봇 하나만 빼고 고릅니다(고르기만 합니다). 이 정렬에서는 고른 봇을 위로 올리지 않습니다.');
     if (MAKER_KINDS[$('sort').value] && tab === 'archived') lines.push('태그로 달아 둔 아이디가 있으면 위의 "태그 → 만든 사람" 단추로 이 칸에 옮길 수 있습니다.');
     if (view === 'table' && tab !== 'trash') lines.push('표: 머리글을 누르면 그 칸으로 정렬합니다. '
-      + (tab === 'archived' ? 'Realm·커뮤 칸은 눌러서 바로 적고(Enter 저장, Esc 취소), 태그·폴더는 ✎로 그 봇만 고칩니다.' : '쓰는 봇의 만든 사람과 태그는 앱(간편 홈)에서 고칩니다. 폴더는 ✎로 바꿉니다.'));
+      + (tab === 'archived' ? 'Realm·커뮤 칸은 눌러서 바로 적고(Enter 저장, Esc 취소), 태그·폴더는 ✎로 고칩니다. 여러 봇을 고른 뒤 그중 한 줄을 고치면 고른 봇 모두에 적용할 수 있습니다(칸은 먼저 묻습니다).'
+        : '쓰는 봇의 만든 사람과 태그는 앱(간편 홈)에서 고칩니다. 폴더는 ✎로 바꿉니다(고른 줄에서 누르면 고른 봇 모두).'));
     $('sortNote').classList.toggle('hidden', !lines.length);
     $('sortNote').textContent = lines.join(' ');
   }
@@ -841,16 +856,54 @@
     return wrap;
   }
   const SHEET_WIDTH = SHEET_COLUMNS.length + 3;
-  // 표의 칸에서 바로 적기(보관된 봇의 Realm·커뮤 아이디). 한 번에 하나씩 차례로 보낸다.
-  let cellChain = Promise.resolve();
-  function saveCell(id, kind, input) {
+  // 표의 칸에서 바로 적기(보관된 봇의 Realm·커뮤 아이디).
+  //   그 줄만 고쳤으면 그 봇 하나에 적는다(가벼운 길: 목록을 다시 받지 않는다).
+  //   그 줄이 고른 봇 여럿 가운데 하나이면 "고른 N개 모두 / 이 봇만 / 취소"를 먼저 묻는다.
+  const cellOf = (id, kind) => [...document.querySelectorAll('#list tr.row input[data-kind="' + kind + '"]')].find(item => item.closest('tr').dataset.id === id) || null;
+  const cellValueNow = (id, kind) => (measures.archived[id] || {})[MAKER_KINDS[kind].key] || '';
+  let spread = null;   // 묻는 중인 것 { id, kind, value, ids }
+  function cellChanged(id, kind, input) {
     const value = input.value.replace(/\s+/g, ' ').trim();
     input.value = value;
-    const before = measures.archived[id] || {};
-    const old = (before[MAKER_KINDS[kind].key]) || '';
-    if (value === old) return;
-    input.classList.add('saving');
-    input.classList.remove('failed');
+    if (value === cellValueNow(id, kind)) return;
+    const chosen = picked.has(id) ? pickedArchived() : [];
+    if (chosen.length > 1 && !busy) {
+      // (물을 때 고른 봇을 그대로 기억한다: 답하기 전에 고른 것이 바뀌어도 창에 적힌 수만큼만 적는다)
+      spread = { id, kind, value, ids: chosen.map(item => item.id) };
+      $('spreadTitle').textContent = MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기');
+      $('spreadNote').textContent = '이 줄은 고른 봇 ' + chosen.length + '개 가운데 하나입니다. 고른 봇 모두에 ' + (value ? '이 값을 적을까요' : '이 칸을 비울까요') + '? "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.';
+      $('spreadAll').textContent = '고른 ' + chosen.length + '개 모두';
+      $('spreadDialog').showModal();
+      return;
+    }
+    saveCell(id, kind, value);
+  }
+  function answerSpread(choice) {
+    const asked = spread;
+    spread = null;
+    if ($('spreadDialog').open) $('spreadDialog').close();
+    if (!asked) return;
+    if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
+    if (choice === 'all') {
+      const { kind, value, ids } = asked;
+      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: { set: { [kind]: value } } }, answer => {
+        takeMakers(answer.now);
+        return [
+          MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+          '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
+        ];
+      });
+      return;
+    }
+    // 취소(단추, Esc): 칸을 적기 전 값으로 돌려놓는다.
+    const cell = cellOf(asked.id, asked.kind);
+    if (cell) cell.value = cellValueNow(asked.id, asked.kind);
+  }
+  // 한 번에 하나씩 차례로 보낸다.
+  let cellChain = Promise.resolve();
+  function saveCell(id, kind, value) {
+    const first = cellOf(id, kind);
+    if (first) { first.classList.add('saving'); first.classList.remove('failed'); }
     cellChain = cellChain.catch(() => {}).then(async () => {
       for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
       let failure = '';
@@ -872,12 +925,12 @@
         finally { busy = false; count(); }
       }
       // 그 사이에 표를 다시 그렸을 수 있다: 지금 화면에 있는 그 칸을 찾아 맞춘다.
-      const cell = [...document.querySelectorAll('#list tr.row input[data-kind="' + kind + '"]')].find(item => item.closest('tr').dataset.id === id);
+      const cell = cellOf(id, kind);
       if (failure) { $('editNote').textContent = '적지 못했습니다: ' + failure; count(); }
       if (cell) {
         cell.classList.remove('saving');
         cell.classList.toggle('failed', Boolean(failure));
-        if (document.activeElement !== cell || failure) cell.value = (measures.archived[id] || {})[MAKER_KINDS[kind].key] || '';
+        if (document.activeElement !== cell || failure) cell.value = cellValueNow(id, kind);
       }
     });
   }
@@ -903,7 +956,13 @@
       button.textContent = '✎';
       button.title = label;
       button.setAttribute('aria-label', (item.name || '') + ' ' + label);
-      button.addEventListener('click', () => { if (busy) return; solo = new Set([item.id]); open(); if (!document.querySelector('dialog[open]')) solo = null; });
+      // 고른 봇 여럿 가운데 하나인 줄에서 누르면 고른 봇 모두를, 아니면 그 봇 하나만 고친다(창에 몇 개인지 나온다).
+      button.addEventListener('click', () => {
+        if (busy) return;
+        solo = picked.has(item.id) && picked.size > 1 ? null : new Set([item.id]);
+        open();
+        if (!document.querySelector('dialog[open]')) solo = null;
+      });
       return button;
     };
     const box = document.createElement('input');
@@ -959,7 +1018,7 @@
         if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
         else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.value = makerOf(item, kind); input.blur(); }
       });
-      input.addEventListener('change', () => saveCell(item.id, kind, input));
+      input.addEventListener('change', () => cellChanged(item.id, kind, input));
       cell('cell', input);
     }
     const folderName = groupOf(item) ? (folderNames.get(item.folderId) || '') : '';
@@ -2257,10 +2316,11 @@
     if (busy || tab !== 'archived') return;
     const items = realmWaiting().slice(0, 300);
     if (!items.length) return;
-    // 앱이 Realm을 쓰기 전에 받는 이용 약관 동의(이 브라우저에 기억됨)가 없으면 묻지 않는다.
+    // 앱이 Realm을 쓰기 전에 받는 이용 약관 동의(이 브라우저의 이 주소에 기억됨)가 없으면 여기서 받는다.
+    // 동의는 앱과 같은 자리(tos2)에 적으므로, 앱에서 동의했으면 묻지 않고 여기서 동의하면 앱도 다시 묻지 않는다.
     let agreed = false;
     try { agreed = localStorage.getItem('tos2') === 'true'; } catch {}
-    if (!agreed) { noteEdit('Realm에 묻지 않았습니다: 이 브라우저에서 앱의 이용 약관에 동의한 기록이 없습니다. 앱을 열어 약관에 동의한 뒤(Realm에서 봇을 받을 때 나오는 그 창) 다시 눌러 주세요.'); return; }
+    if (!agreed) { noteEdit(''); $('tosDialog').showModal(); return; }
     const realmOf = {};
     let asked = 0, missed = 0, unreachable = 0;
     busy = true; count();
@@ -2571,6 +2631,18 @@
   $('moveTagChip').addEventListener('click', () => openMoveTag(false));
   $('makersMoveTag').addEventListener('click', () => { $('makersDialog').close(); openMoveTag(false); });
   $('realmFillChip').addEventListener('click', fillRealm);
+  $('tosDecline').addEventListener('click', () => { $('tosDialog').close(); noteEdit('약관에 동의하지 않아 Realm에 묻지 않았습니다. 다시 누르면 동의할 수 있습니다.'); });
+  $('tosAccept').addEventListener('click', () => {
+    let kept = false;
+    try { localStorage.setItem('tos2', 'true'); kept = localStorage.getItem('tos2') === 'true'; } catch {}
+    $('tosDialog').close();
+    if (kept) fillRealm(); else noteEdit('이 브라우저가 동의를 기억하지 못해 Realm에 묻지 않았습니다(사생활 보호 창이면 일반 창에서 열어 주세요).');
+  });
+  $('spreadAll').addEventListener('click', () => answerSpread('all'));
+  $('spreadOne').addEventListener('click', () => answerSpread('one'));
+  $('spreadCancel').addEventListener('click', () => answerSpread('cancel'));
+  // Esc로 닫았을 때도 취소와 같다.
+  $('spreadDialog').addEventListener('close', () => { if (spread) answerSpread('cancel'); });
   $('sparesChip').addEventListener('click', () => pickSpares(''));
   $('catalogChip').addEventListener('click', openCatalog);
   $('catalogCancel').addEventListener('click', () => $('catalogDialog').close());

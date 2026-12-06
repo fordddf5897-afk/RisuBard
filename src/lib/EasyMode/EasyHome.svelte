@@ -55,7 +55,7 @@
     $effect(() => {
         void DBState.db.characters.length
         untrack(() => {
-            void fillRealmMakers().then((filled) => {
+            void fillRealmMakers().then(({ filled }) => {
                 if (filled > 0) toast.success(`Realm 아이디 ${filled}개를 채웠습니다`, { description: 'Realm에서 받은 봇의 만든 사람(by 뒤의 이름)입니다. 작품 화면의 만든 사람에서 고칠 수 있습니다.' })
             }).catch(() => {})
         })

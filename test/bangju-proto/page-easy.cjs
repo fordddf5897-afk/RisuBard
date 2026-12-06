@@ -554,21 +554,40 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const openedPlain = await open();
     await sleep(1500);
     ok('without the terms of use accepted in this browser, Realm is not asked about anything', openedPlain && askedRealm.length === 0 && !savedMakers()[plainBots[0].name], `${askedRealm.length} ${JSON.stringify(savedMakers()[plainBots[0].name])}`);
-    await page.evaluate(() => localStorage.setItem('tos2', 'true'));
-    const openedAgreed = await open();
-    // (the note on screen goes away after a few seconds: it is looked for first, the saved file after)
-    const realmToast = await until(() => page.evaluate(() => [...document.querySelectorAll('[data-sonner-toast]')].map(item => item.textContent).filter(text => text.includes('Realm')).join(' | ')), 15000);
+    // the "만든 사람" window says how many works wait, and fills them after the app's own terms window is accepted
+    await page.$eval('[data-easy-makers-manage]', button => button.click());
+    await page.waitForSelector('[data-easy-makers-realm-fill]', { timeout: 10000 });
+    const waitingLine = await page.$eval('[data-easy-makers-realm]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    await page.$eval('[data-easy-makers-realm-fill]', button => button.click());
+    const termsShown = await until(() => page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(box => box.textContent.includes('Terms of Service'))), 8000);
+    const beforeAccept = askedRealm.length;
+    await page.evaluate(() => { const hit = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find(button => button.textContent.trim() === 'Accept'); if (hit) hit.click(); });
+    const realmSaidLine = await until(() => page.$eval('[data-easy-makers-realm-said]', item => item.textContent.trim()).catch(() => ''), 15000);
     const filledByRealm = await until(async () => (savedMakers()[plainBots[0].name]?.realm === 'by_realm_kim' ? savedMakers() : null));
-    ok('with it, a bot with a Realm number and no Realm id gets the "by" name, and the home says so', openedAgreed && filledByRealm?.[plainBots[0].name]?.realm === 'by_realm_kim' && String(realmToast).includes('Realm 아이디 1개를 채웠습니다'),
-        `${JSON.stringify(filledByRealm?.[plainBots[0].name])} / toast: ${realmToast}`);
+    ok('"만든 사람" on the home offers to fill them: the app\'s terms window comes first, and nothing goes out before it is accepted', waitingLine.includes('Realm 아이디가 비어 있는 작품이 2개') && termsShown === true && beforeAccept === 0
+        && await page.evaluate(() => localStorage.getItem('tos2')) === 'true', `${waitingLine.slice(0, 80)} / terms ${termsShown} / asked before ${beforeAccept}`);
+    ok('after accepting, a bot with a Realm number and no Realm id gets the "by" name, and the window says what happened', filledByRealm?.[plainBots[0].name]?.realm === 'by_realm_kim'
+        && realmSaidLine === 'Realm 아이디 채우기: 채운 작품 1개, Realm에서 찾지 못한 작품 1개', `${JSON.stringify(filledByRealm?.[plainBots[0].name])} / ${realmSaidLine}`);
     ok('a bot that has a Realm id is not asked about and keeps it; one Realm does not know stays empty', askedRealm.map(item => item.id).sort().join() === 'realm-a,realm-b'
         && filledByRealm?.['Bot 0011']?.realm === '단독' && !filledByRealm?.[plainBots[1].name], `${askedRealm.map(item => item.id).join()} / ${JSON.stringify(filledByRealm?.['Bot 0011'])} / ${JSON.stringify(filledByRealm?.[plainBots[1].name])}`);
     ok('only the number of the entry goes out (no login, no cookie, not this page\'s address)', askedRealm.length === 2 && askedRealm.every(item => !item.headers['risu-auth'] && !item.headers.cookie && !item.headers.referer && !item.headers.authorization),
         JSON.stringify(askedRealm.map(item => Object.keys(item.headers).filter(key => !key.startsWith('sec-')))));
+    await closeSheet();
     const openedOnceMore = await open();
     await sleep(1500);
     const triedKept = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('bangju.realmTried') || '{}')));
-    ok('the bot Realm did not know is triedKept and not asked about again on the next visit', openedOnceMore && askedRealm.length === 2 && triedKept.join() === plainBots[1].chaId, `${askedRealm.length} / ${triedKept.join()}`);
+    ok('the bot Realm did not know is remembered and not asked about again when the home opens', openedOnceMore && askedRealm.length === 2 && triedKept.join() === plainBots[1].chaId, `${askedRealm.length} / ${triedKept.join()}`);
+    // with the terms accepted, a bot that arrives with a Realm number is filled when the home opens, and the home says so
+    const apiR2 = await client(base).login();
+    const readR2 = await apiR2.readDb();
+    const third = readR2.db.characters.find(c => c.type !== 'group' && !c.trashTime && c.name !== 'Bot 0011' && !c.extentions?.bangjuMakers && !c.extentions?.bangju && !c.realmId && !c.extentions?.risuRealmImportId);
+    await apiR2.patchDb([{ op: 'add', path: `/characters/${readR2.db.characters.indexOf(third)}/realmId`, value: 'realm-a' }], serverHash(readR2.db));
+    const openedThird = await open();
+    // (the note on screen goes away after a few seconds: it is looked for first, the saved file after)
+    const realmToast = await until(() => page.evaluate(() => [...document.querySelectorAll('[data-sonner-toast]')].map(item => item.textContent).filter(text => text.includes('Realm')).join(' | ')), 15000);
+    const thirdSaved = await until(async () => (savedMakers()[third.name]?.realm === 'by_realm_kim' ? true : null));
+    ok('once accepted, the home fills such a bot by itself when it opens and says so', openedThird && thirdSaved === true && String(realmToast).includes('Realm 아이디 1개를 채웠습니다') && askedRealm.length === 3,
+        `${JSON.stringify(savedMakers()[third.name])} / toast: ${realmToast} / asked ${askedRealm.length}`);
     page.off('request', onRealm);
     await page.setRequestInterception(false);
 

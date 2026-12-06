@@ -9,48 +9,73 @@ import { REALM_FILL_LIMIT, REALM_TRIED_KEY, readTried, realmCandidates, realmNam
 
 const TOS_KEY = 'tos2'
 const PAUSE_BETWEEN = 150
-let running = false
+let current: Promise<RealmFillResult> | null = null
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 
+export interface RealmFillResult {
+    /** Bots Realm was asked about. */
+    asked: number
+    /** Bots that got a name. */
+    filled: number
+    /** Bots Realm had no name for. */
+    missed: number
+    /** Realm could not be reached (the run stopped there). */
+    unreachable: boolean
+}
+
+export interface RealmFillOptions {
+    /** Ask again about bots Realm had no name for lately (when the user presses the button). */
+    again?: boolean
+    /** How many bots to ask about in this run. */
+    limit?: number
+}
+
 /**
  * Fills the Realm id of bots in use that were downloaded from Realm inside the app and have none written.
- * Quiet when there is nothing to do, when the terms of use were not accepted here, or when Realm cannot be reached.
- * Returns how many bots got a name.
+ * Does nothing when the terms of use were not accepted in this browser, or when there is nothing to do.
  */
-export async function fillRealmMakers(): Promise<number> {
-    if (running) return 0
+export async function fillRealmMakers(options: RealmFillOptions = {}): Promise<RealmFillResult> {
+    // One run at a time: a second call waits for the first, then looks again.
+    while (current) await current.catch(() => {})
+    current = run(options)
+    try { return await current } finally { current = null }
+}
+
+async function run(options: RealmFillOptions): Promise<RealmFillResult> {
+    const result: RealmFillResult = { asked: 0, filled: 0, missed: 0, unreachable: false }
     let tried: Record<string, number>
     try {
-        if (localStorage.getItem(TOS_KEY) !== 'true') return 0
+        if (localStorage.getItem(TOS_KEY) !== 'true') return result
         tried = readTried(localStorage.getItem(REALM_TRIED_KEY), Date.now())
     } catch {
-        return 0
+        return result
     }
-    const candidates = realmCandidates(DBState.db.characters, tried, Date.now()).slice(0, REALM_FILL_LIMIT)
-    if (!candidates.length) return 0
-    running = true
-    let filled = 0
-    try {
-        for (const { chaId, realmId } of candidates) {
-            let name = ''
-            try {
-                // No login, no cookies and not this page's address: only the number of the entry goes out.
-                const response = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmId)}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
-                name = response.ok ? realmNameOf(await response.json()) : ''
-            } catch {
-                // Realm cannot be reached right now: stop, and ask again on a later visit.
-                break
-            }
-            // Written only if the box is still empty (the user may have typed one meanwhile).
-            const target = DBState.db.characters.find((item) => item?.chaId === chaId)
-            if (name && target && !makersOf(target).realm) filled += applyMakers([chaId], { set: { realm: name } }).changed
-            else if (!name) tried[chaId] = Date.now()
-            await sleep(PAUSE_BETWEEN)
+    const candidates = realmCandidates(DBState.db.characters, options.again ? {} : tried, Date.now()).slice(0, options.limit ?? REALM_FILL_LIMIT)
+    if (!candidates.length) return result
+    for (const { chaId, realmId } of candidates) {
+        let name = ''
+        try {
+            // No login, no cookies and not this page's address: only the number of the entry goes out.
+            const response = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmId)}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+            name = response.ok ? realmNameOf(await response.json()) : ''
+        } catch {
+            // Realm cannot be reached right now: stop, and ask again on a later visit.
+            result.unreachable = true
+            break
         }
-        try { localStorage.setItem(REALM_TRIED_KEY, JSON.stringify(tried)) } catch { /* not remembered: asked again next time */ }
-    } finally {
-        running = false
+        result.asked += 1
+        // Written only if the box is still empty (the user may have typed one meanwhile).
+        const target = DBState.db.characters.find((item) => item?.chaId === chaId)
+        if (name && target && !makersOf(target).realm) {
+            result.filled += applyMakers([chaId], { set: { realm: name } }).changed
+            delete tried[chaId]
+        } else if (!name) {
+            result.missed += 1
+            tried[chaId] = Date.now()
+        }
+        await sleep(PAUSE_BETWEEN)
     }
-    return filled
+    try { localStorage.setItem(REALM_TRIED_KEY, JSON.stringify(tried)) } catch { /* not remembered: asked again next time */ }
+    return result
 }

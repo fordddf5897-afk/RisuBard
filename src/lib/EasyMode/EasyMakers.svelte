@@ -8,6 +8,9 @@
     import { suggestTags } from 'src/ts/easyMode/tagEdit'
     import { MAKER_KINDS, MAKER_NAMES, knownMakers, type MakerKind } from 'src/ts/easyMode/makers'
     import { allWorkIds, applyMakers, undoMakers, type MakersUndo } from 'src/ts/easyMode/makersApply'
+    import { realmCandidates } from 'src/ts/easyMode/realmFill'
+    import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
+    import { alertTOS } from 'src/ts/alert'
 
     interface Props {
         /** chaId: write just this work's two values. */
@@ -67,6 +70,27 @@
         lastUndo = null
         said = `되돌렸습니다: 작품 ${restored}개`
     }
+
+    // --- Realm ids by the Realm number: works downloaded from Realm inside the app that have no Realm id written.
+    // The home fills these by itself once the terms of use were accepted in this browser; here they can be accepted
+    // (the app's own window, the one it shows before a Realm download) and the works filled at once.
+    const realmWaiting = $derived(realmCandidates(DBState.db.characters, {}, 0).length)
+    let realmFilling = $state(false)
+    let realmSaid = $state('')
+    async function fillFromRealm() {
+        if (realmFilling) return
+        realmFilling = true
+        try {
+            if (!(await alertTOS())) { realmSaid = '약관에 동의하지 않아 Realm에 묻지 않았습니다.'; return }
+            const result = await fillRealmMakers({ again: true, limit: 200 })
+            realmSaid = result.unreachable && !result.asked ? 'Realm에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.'
+                : `Realm 아이디 채우기: 채운 작품 ${result.filled}개`
+                    + (result.missed ? `, Realm에서 찾지 못한 작품 ${result.missed}개` : '')
+                    + (result.unreachable ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : '')
+        } finally {
+            realmFilling = false
+        }
+    }
 </script>
 
 {#if only}
@@ -119,6 +143,19 @@
         </div>
         {#if said}
             <p class="text-xs leading-relaxed text-textcolor" data-easy-makers-said>{said}</p>
+        {/if}
+        {#if realmWaiting > 0 || realmSaid}
+            <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-makers-realm>
+                {#if realmWaiting > 0}
+                    <p class="text-xs leading-relaxed text-textcolor2">Realm에서 받은 작품 가운데 Realm 아이디가 비어 있는 작품이 {realmWaiting}개 있습니다. Realm에 물어 by 뒤의 이름을 채울 수 있습니다. 작품 번호로만 찾고, 적어 둔 값은 건드리지 않습니다. 처음에는 Realm의 이용 약관 동의를 묻습니다.</p>
+                {/if}
+                <div class="flex justify-end">
+                    <button type="button" class="rounded-md border border-darkborderc px-3 py-2 text-sm text-textcolor hover:border-borderc disabled:opacity-50" data-easy-makers-realm-fill disabled={realmFilling || realmWaiting === 0} onclick={fillFromRealm}>{realmFilling ? 'Realm에 묻는 중…' : 'Realm 아이디 채우기'}</button>
+                </div>
+                {#if realmSaid}
+                    <p class="text-xs leading-relaxed text-textcolor" data-easy-makers-realm-said>{realmSaid}</p>
+                {/if}
+            </div>
         {/if}
     </div>
 {/if}

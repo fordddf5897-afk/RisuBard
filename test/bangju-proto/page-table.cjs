@@ -222,11 +222,19 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
 
     // --- Realm ids by the Realm number
     await press('#realmFillChip');
-    await sleep(300);
-    ok('without the terms of use accepted in this browser, Realm is not asked', asked.length === 0 && (await text('editNote')).startsWith('Realm에 묻지 않았습니다'), `${asked.length} / ${await text('editNote')}`);
-    await page.evaluate(() => localStorage.setItem('tos2', 'true'));
+    await page.waitForFunction(() => document.getElementById('tosDialog').open);
+    const termsLink = await page.$eval('#tosLink', link => `${link.href} ${link.target} ${link.rel}`);
+    ok('without the terms of use accepted in this browser, the page asks for them right there (with the terms to read) before anything goes to Realm', asked.length === 0
+        && termsLink === 'https://sv.risuai.xyz/hub/tos _blank noopener noreferrer', `${asked.length} / ${termsLink}`);
+    await press('#tosDecline');
+    await sleep(200);
+    ok('declining leaves everything as it was', !(await open('tosDialog')) && asked.length === 0 && (await text('editNote')).startsWith('약관에 동의하지 않아 Realm에 묻지 않았습니다')
+        && await page.evaluate(() => localStorage.getItem('tos2')) !== 'true' && await visible('realmFillChip'), `${asked.length} / ${await text('editNote')}`);
     await press('#realmFillChip');
+    await page.waitForFunction(() => document.getElementById('tosDialog').open);
+    await press('#tosAccept');
     await done('Realm 아이디 채우기: 채운 봇 1개');
+    ok('accepting is remembered where the app keeps it (so neither asks again), and the filling goes on by itself', await page.evaluate(() => localStorage.getItem('tos2')) === 'true' && !(await open('tosDialog')));
     await sleep(400);
     ok('with it, each waiting bot is looked up by its Realm number and the "by" name is written where the cell was empty', makers('Bot 0001') === '{"realm":"by_kim"}' && makers('Bot 0002') === '{}' && makers('Bot 0004') === '{"realm":"이미있음"}'
         && asked.map(item => item.id).sort().join() === 'realm-1,realm-2' && (await text('editNote')).includes('Realm에서 찾지 못한 봇 1개'), `${makers('Bot 0001')} ${makers('Bot 0002')} ${makers('Bot 0004')} / ${asked.map(item => item.id).join()} / ${await text('editNote')}`);
@@ -244,6 +252,37 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await sleep(200);
     ok('the makers window has a way to "태그 → 만든 사람"', await open('moveTagDialog') && !(await open('makersDialog')));
     await press('#moveTagCancel');
+    await press('#selectNone');
+
+    // --- one cell written for every picked bot: asked first when the row is one of several picked
+    for (const name of ['Bot 0001', 'Bot 0002', 'Bot 0003']) await (await cellHandle(name, 'td:nth-child(8)')).click();
+    await write('Bot 0002', 'community', '모두에게');
+    await page.waitForFunction(() => document.getElementById('spreadDialog').open);
+    ok('writing in a cell of a picked line, with several picked, asks how far it should go', (await text('spreadTitle')) === '커뮤 아이디 "모두에게"' && (await text('spreadAll')) === '고른 3개 모두'
+        && (await text('spreadNote')).startsWith('이 줄은 고른 봇 3개 가운데 하나입니다.') && makers('Bot 0002') === '{}', `${await text('spreadTitle')} / ${await text('spreadAll')} / ${await text('spreadNote')}`);
+    await press('#spreadAll');
+    await done('커뮤 아이디 "모두에게": 바뀐 봇 3개');
+    await sleep(400);
+    ok('"고른 N개 모두" writes every picked bot (over what one of them had) and no other', makers('Bot 0001') === '{"community":"모두에게"}' && makers('Bot 0002') === '{"community":"모두에게"}' && makers('Bot 0003') === '{"community":"모두에게"}'
+        && makers('Bot 0004') === '{"realm":"이미있음"}' && (await cellValue('Bot 0003', 'community')) === '모두에게' && (await pickedNames()).split(',').length === 3, `${makers('Bot 0001')} ${makers('Bot 0003')} ${makers('Bot 0004')} / ${await pickedNames()}`);
+    await write('Bot 0001', 'community', '하나만');
+    await page.waitForFunction(() => document.getElementById('spreadDialog').open);
+    await press('#spreadOne');
+    await done('Bot 0001 — 커뮤 아이디 "하나만": 적었습니다.');
+    ok('"이 봇만" writes that line alone', makers('Bot 0001') === '{"community":"하나만"}' && makers('Bot 0002') === '{"community":"모두에게"}', `${makers('Bot 0001')} ${makers('Bot 0002')}`);
+    await write('Bot 0002', 'community', '취소될값');
+    await page.waitForFunction(() => document.getElementById('spreadDialog').open);
+    await press('#spreadCancel');
+    await sleep(300);
+    ok('"취소" writes nothing and puts the cell back', makers('Bot 0002') === '{"community":"모두에게"}' && (await cellValue('Bot 0002', 'community')) === '모두에게' && !(await open('spreadDialog')), `${makers('Bot 0002')} / ${await cellValue('Bot 0002', 'community')}`);
+    await write('Bot 0004', 'community', '안고른줄');
+    await done('Bot 0004 — 커뮤 아이디 "안고른줄": 적었습니다.');
+    ok('a line that is not picked is written alone, without a question, whatever is picked', !(await open('spreadDialog')) && makers('Bot 0004') === '{"community":"안고른줄","realm":"이미있음"}' && makers('Bot 0003') === '{"community":"모두에게"}',
+        `${makers('Bot 0004')} ${makers('Bot 0003')}`);
+    await (await cellHandle('Bot 0001', 'td:nth-child(7) .pen')).click();
+    await page.waitForFunction(() => document.getElementById('tagsDialog').open);
+    ok('the pencil on a picked line, with several picked, opens the window for all of them', (await text('tagsNote')).startsWith('고른 보관 봇 3개'), await text('tagsNote'));
+    await press('#tagsCancel');
     await press('#selectNone');
 
     // --- bots in use: the same table, read only for what the app edits
