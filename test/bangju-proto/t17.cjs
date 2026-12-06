@@ -52,7 +52,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
     ok('a bot in use and the archived bots with the same content find each other', JSON.stringify(found.active) === '{"a1":["r1","r3"]}' && JSON.stringify(found.archived) === '{"r1":["a1"],"r3":["a1"]}', JSON.stringify(found));
     ok('two archived bots alike with nothing in use alike would not be reported', !('r2' in found.archived) && !('a2' in found.active));
     const kept = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 2 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
+    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 3 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
     {
         // prints kept by the earlier rule (tags counted as content) are not reused
         const old = path.join(path.dirname(cacheFile), 'old-prints.json');
@@ -60,7 +60,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
         const again = createTwins({ cacheFile: old });
         again.look(active, archived, { force: true });
         await settle(again);
-        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 2, JSON.stringify(again.twins()));
+        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 3, JSON.stringify(again.twins()));
     }
 
     // a restart: nothing is read again while the files are unchanged
@@ -92,4 +92,45 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
     ok('an unreadable card is skipped and the rest still work', JSON.stringify(again.twins()) === '{"active":{"a1":["r3"]},"archived":{"r3":["a1"]}}', JSON.stringify(again.twins()));
 
     fs.rmSync(work, { recursive: true, force: true });
+
+    // --- 같은 읽기에서 나오는 값들: 대략 토큰 수, 에셋 그림 수, 만든 날짜, 비슷한 봇 묶음 ---
+    {
+        const { promptText, countTokens, nameKey, signature, binsOf, overlap, similarGroups, measureCard } = require(path.join(__dirname, '../../server/node/bangju/measure.cjs'));
+        const story = '오래된 도서관의 사서는 조용하지만 책에 대해서는 누구보다 말이 많다. 방문객이 오면 먼저 차를 내오고, 찾는 책이 무엇인지 묻기 전에 날씨 이야기를 한다. 금서 구역의 열쇠는 늘 목에 걸고 다니며, 밤이 되면 직접 문을 잠근다. 책등을 쓸어 보는 것만으로 어느 책이 제자리에 없는지 안다. 겨울에는 난로 옆 자리를 손님에게 내주고 자신은 사다리 위에서 목록을 고친다. 빌려 간 책이 늦게 돌아와도 나무라지 않지만, 접힌 귀퉁이는 그 자리에서 펴 놓는다. 도서관 고양이의 이름은 아무에게도 알려 주지 않는다. 새로 들어온 책은 사흘 동안 창가에 두어 종이 냄새가 가라앉기를 기다린다.';
+        const elsewhere = '북부 대공의 서기는 눈 덮인 성에서 장부를 적는다. 대공은 말수가 적고, 서기는 그 침묵을 읽어 내는 법을 배웠다. 겨울이 길어질수록 장부는 두꺼워지고, 봄이 오면 상단의 마차가 성문 앞에 줄을 선다. 서기는 잉크가 얼지 않게 품에 넣고 다니며, 회의가 길어지면 창밖의 까마귀 수를 센다. 누구도 그 숫자를 물어본 적은 없다. 대공의 편지는 늘 세 줄을 넘지 않고, 서기는 그 세 줄을 서른 줄의 명령서로 옮겨 적는다. 성의 종은 하루에 두 번 울리는데, 서기만이 세 번째 종이 언제 울리는지 안다. 창고의 열쇠는 일곱 개이고 그중 둘은 어느 문에도 맞지 않는다.';
+        const sample = measureCard({ name: '사서', desc: story, firstMessage: '어서 오세요.', globalLore: [{ content: '금서 구역은 지하에 있다.' }, { content: 7 }], additionalAssets: [['a', 'x', 'png'], ['b', 'y', 'png']], emotionImages: [['웃음', 'z']], creation_date: 1700000000000, alternateGreetings: ['세지 않는 글'], chats: [{ message: [{ data: '세지 않는 대화' }] }] });
+        ok('one card\'s measures: the prompt text is the description, messages, instructions and lorebook (not chats or other greetings); assets, creation date', promptText({ desc: 'A', firstMessage: 'B', globalLore: [{ content: 'C' }], alternateGreetings: ['X'] }) === 'A\nB\nC'
+            && sample.tokens === countTokens(`${story}\n어서 오세요.\n금서 구역은 지하에 있다.`) && sample.tokens > 50 && sample.tokens < story.length && sample.assets === 3 && sample.createdAt === 1700000000000 && sample.name === '사서' && sample.sig.length > 0
+            && measureCard({ name: 'x' }).tokens === 0 && measureCard({}).sig === '', JSON.stringify({ ...sample, sig: sample.sig.length }));
+        const S = value => binsOf(signature(value));
+        const grown = `${story} 덧붙임: 사서는 손님이 두고 간 책갈피를 모아 두었다가, 다시 오면 말없이 돌려준다.`;
+        const reworked = `${story.slice(0, Math.floor(story.length * 0.7))}${elsewhere.slice(0, Math.floor(elsewhere.length * 0.3))}`;
+        ok('texts that share most of their words overlap strongly, unrelated ones not at all, short ones are not compared', overlap(S(story), S(story)) === 1 && overlap(S(story), S(grown)) > 0.6 && overlap(S(story), S(reworked)) > 0.45
+            && overlap(S(story), S(elsewhere)) < 0.1 && signature('짧은 글') === '', [overlap(S(story), S(grown)), overlap(S(story), S(reworked)), overlap(S(story), S(elsewhere))].map(value => value.toFixed(2)).join());
+        ok('names are compared without version marks, notes in brackets and "copy"; other numbers stay', ['에덴하임의 사서 v2', '에덴하임의 사서 (수정)', '에덴하임의 사서 복사본', ' 에덴하임의  사서'].every(name => nameKey(name) === '에덴하임의사서')
+            && nameKey('Bot 0001') !== nameKey('Bot 0002') && nameKey('에덴하임의 사서 2') !== nameKey('에덴하임의 사서') && nameKey('?') === '');
+        const groups = similarGroups([
+            { key: 'a:1', name: '사서', sig: signature(story) }, { key: 'r:2', name: '완전히 다른 이름', sig: signature(grown) }, { key: 'a:3', name: '서기', sig: signature(elsewhere) },
+            { key: 'r:4', name: '달빛 여관 v2', sig: '' }, { key: 'a:5', name: '달빛 여관', sig: signature(`${elsewhere} 여관 이야기는 여기서부터 전혀 다르게 흘러간다. `.repeat(3)) }, { key: 'a:6', name: '혼자인 봇', sig: '' },
+        ]);
+        ok('similar bots: grouped when the texts overlap (whatever the names) or the names match (whatever the texts); the rest stay alone', groups.get('a:1') === 'a:1' && groups.get('r:2') === 'a:1'
+            && groups.get('r:4') === groups.get('a:5') && Boolean(groups.get('a:5')) && !groups.has('a:6') && groups.get('a:3') === groups.get('a:5'), JSON.stringify([...groups]));
+
+        const directory = path.join(path.dirname(cacheFile), 'measured');
+        fs.mkdirSync(directory, { recursive: true });
+        const put = (name, value) => { const file = path.join(directory, `${name}.json`); fs.writeFileSync(file, JSON.stringify(value)); return file; };
+        const measured = createTwins({ cacheFile: path.join(directory, 'prints.json') });
+        const inUse = [{ id: 'm1', file: put('m1', card({ name: '사서', desc: story, additionalAssets: [['a', 'x', 'png']], creation_date: 5 })) }, { id: 'm2', file: put('m2', card({ name: '서기', desc: elsewhere })) }];
+        const kept2 = [{ id: 'm3', file: put('m3', card({ name: '도서관 사람', desc: grown, creation_date: 9 })) }];
+        measured.look(inUse, kept2, { force: true });
+        await settle(measured);
+        const values = measured.measures();
+        ok('the list gets the measures of every bot on both sides, and the group of similar ones across them', values.active.m1.t > 50 && values.active.m1.a === values.active.m2.a + 1 && values.active.m1.c === 5 && values.archived.m3.c === 9
+            && values.active.m1.g === 'a:m1' && values.archived.m3.g === 'a:m1' && values.active.m2.g === undefined && values.active.m2.t > 50, JSON.stringify(values));
+        put('m3', card({ name: '도서관 사람', desc: elsewhere.split('').reverse().join('') }));
+        measured.look(inUse, kept2, { force: true, now: Date.now() + 10000 });
+        await settle(measured);
+        ok('a bot that changed is measured again and leaves its group', measured.measures().active.m1.g === undefined && measured.measures().archived.m3.g === undefined, JSON.stringify(measured.measures()));
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 })().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

@@ -12,7 +12,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PRINT_VERSION = 2;
+// Version 2: tags no longer count as content. Version 3: each bot also carries its measures
+// (rough token count, asset pictures, creation date, and the signature "similar bots" are found with).
+const PRINT_VERSION = 3;
+const { measureCard, similarGroups } = require('./measure.cjs');
 
 // Not content: state that changes with use, and ids given anew at every import.
 const NOT_CONTENT = new Set([
@@ -70,13 +73,14 @@ function createTwins({ cacheFile, logger = console } = {}) {
     let working = false;
     let dirty = false;
     let lastLook = 0;
+    let grouped = null;         // key -> group id of similar bots; made again when any bot's record changes
 
     function known() {
         if (!prints) {
             prints = new Map();
             try {
                 const stored = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-                // Version 2: tags no longer count as content. Prints kept by version 1 are made again.
+                // Prints kept by an earlier version are made again.
                 if (stored?.schemaVersion === PRINT_VERSION) for (const [key, value] of Object.entries(stored.prints || {})) prints.set(key, value);
             } catch { /* nothing kept yet */ }
         }
@@ -102,11 +106,13 @@ function createTwins({ cacheFile, logger = console } = {}) {
                 waitingKeys.delete(key);
                 try {
                     const stat = fs.statSync(file);
-                    const print = contentPrint(JSON.parse(fs.readFileSync(file, 'utf8')));
-                    known().set(key, { stamp: `${stat.size}:${Math.round(stat.mtimeMs)}`, print });
+                    const card = JSON.parse(fs.readFileSync(file, 'utf8'));
+                    known().set(key, { stamp: `${stat.size}:${Math.round(stat.mtimeMs)}`, print: contentPrint(card), ...measureCard(card) });
+                    grouped = null;
                 } catch {
                     // The bot left or cannot be read: it has no print.
                     known().delete(key);
+                    grouped = null;
                 }
                 dirty = true;
                 read += 1;
@@ -130,13 +136,13 @@ function createTwins({ cacheFile, logger = console } = {}) {
                 present.add(key);
                 let stamp = '';
                 try { const stat = fs.statSync(file); stamp = `${stat.size}:${Math.round(stat.mtimeMs)}`; } catch { /* gone */ }
-                if (!stamp) { if (map.delete(key)) dirty = true; continue; }
+                if (!stamp) { if (map.delete(key)) { dirty = true; grouped = null; } continue; }
                 if (map.get(key)?.stamp === stamp || waitingKeys.has(key)) continue;
                 waitingKeys.add(key);
                 waiting.push([key, file]);
             }
         }
-        for (const key of [...map.keys()]) if (!present.has(key)) { map.delete(key); dirty = true; }
+        for (const key of [...map.keys()]) if (!present.has(key)) { map.delete(key); dirty = true; grouped = null; }
         if (waiting.length) work(); else keep();
     }
 
@@ -161,7 +167,26 @@ function createTwins({ cacheFile, logger = console } = {}) {
         return { active, archived };
     }
 
-    return { look, pending, twins };
+    // What the list shows about each bot besides the twins, by side and id:
+    // { t: rough tokens, a: asset pictures, c: creation date, g: group of similar bots (when there are two or more) }
+    function measures() {
+        const map = known();
+        if (!grouped) {
+            const entries = [];
+            for (const [key, value] of map) entries.push({ key, name: value?.name || '', sig: value?.sig || '' });
+            grouped = similarGroups(entries);
+        }
+        const active = {};
+        const archived = {};
+        for (const [key, value] of map) {
+            if (!value || typeof value.tokens !== 'number') continue;
+            const group = grouped.get(key);
+            (key[0] === 'a' ? active : archived)[key.slice(2)] = { t: value.tokens, a: value.assets || 0, c: value.createdAt || 0, ...(group ? { g: group } : {}) };
+        }
+        return { active, archived };
+    }
+
+    return { look, pending, twins, measures };
 }
 
 module.exports = { contentPrint, createTwins };

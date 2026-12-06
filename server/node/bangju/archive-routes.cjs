@@ -18,6 +18,7 @@ const { stableId } = require('../user-data-repository.cjs');
 const { collectDatabaseAssetReferences, collectNestedAssetReferences } = require('../orphan-cleanup.cjs');
 const { atomicWriteJson } = require('../file-store.cjs');
 const tagEdit = require('./tag-edit.cjs');
+const appFolders = require('./app-folders.cjs');
 
 // 봇을 넣거나 지울 때 앱이 한 번에 서버로 보낼 수 있는 한도(server.cjs의 express.json 한도).
 const SERVER_REQUEST_LIMIT_BYTES = 100 * 1024 * 1024;
@@ -557,6 +558,12 @@ function registerBangjuArchiveRoutes(app, {
                     folders,
                     // 쓰는 봇 가운데 태그·표지를 아직 읽지 못한 수. 화면이 조금 뒤 /facts로 다시 묻는다.
                     factsPending: factsPending(),
+                    // 휴지통: 보관함에서 지운 봇. 되살리거나 완전히 지울 때까지 여기 있다.
+                    trash: archive.listTrash().map(entry => ({
+                        id: entry.id, name: entry.name || entry.directory, cardBytes: entry.cardBytes || 0, chats: entry.chats || 0,
+                        tags: entry.tags || [], deletedAt: entry.deletedAt || 0, hasCover: false, site: entry.site === true,
+                        folderId: '',
+                    })),
                     totals: {
                         active: active.length, activeCardBytes: sum(active),
                         archived: archived.length, archivedCardBytes: sum(archived),
@@ -595,7 +602,8 @@ function registerBangjuArchiveRoutes(app, {
                 for (const entry of stored) { try { archived.push({ id: entry.id, file: archive.archivedCardFile(entry) }); } catch { /* an entry without a folder */ } }
                 twins.look(active, archived, { force: req.query.fresh === '1' });
             });
-            res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), ...twins.twins() });
+            // measures: 봇마다의 대략 토큰 수, 에셋 그림 수, 만든 날짜, 비슷한 봇 묶음. 같은 읽기에서 나온다(아직 못 읽은 봇은 빠져 있다).
+            res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), ...twins.twins(), measures: twins.measures() });
         } catch (error) { next(error); }
     });
 
@@ -956,6 +964,156 @@ function registerBangjuArchiveRoutes(app, {
         if (lastEditSummary()?.kind === 'folder') forgetEdit();
         return answer;
     }));
+
+    // --- 휴지통: 보관된 봇 지우기, 되살리기, 완전히 지우기 ---
+    // 지우기와 되살리기는 봇 폴더를 보관함과 그 휴지통 사이에서 옮길 뿐이다. 완전히 지우기만 되돌릴 수 없다.
+    async function trashChange(req, res, label, work) {
+        if (!await auth(req, res)) return;
+        const ids = req.body?.ids;
+        if (ids !== undefined && !validIds(ids)) return res.status(400).json({ error: 'ids are required' });
+        await runEdit(res, label, Array.isArray(ids) ? ids.length : 0, async () => {
+            const answer = work(ids);
+            // An undo of an earlier edit must not reach into bots that left the archive: it skips them by itself.
+            logger?.info?.(`[Bangju archive] trash ${label}: ${answer.count} bot(s), failed ${answer.failed.length}`);
+            return answer;
+        });
+    }
+    app.post('/api/bangju/archive/trash', (req, res) => trashChange(req, res, 'trash', ids => {
+        if (!Array.isArray(ids)) throw new Error('ids are required');
+        const result = archive.trashBots({ ids });
+        return { kind: 'trash', count: result.moved.length, moved: result.moved, failed: result.failed };
+    }));
+    app.post('/api/bangju/archive/trash/restore', (req, res) => trashChange(req, res, 'untrash', ids => {
+        if (!Array.isArray(ids)) throw new Error('ids are required');
+        const result = archive.untrashBots({ ids });
+        return { kind: 'untrash', count: result.moved.length, moved: result.moved, failed: result.failed };
+    }));
+    // ids가 없으면 휴지통 전체를 비운다. 화면이 지우기 전에 한 번 더 묻는다.
+    app.post('/api/bangju/archive/trash/purge', (req, res) => trashChange(req, res, 'purge', ids => {
+        const result = archive.purgeTrash(Array.isArray(ids) ? { ids } : {});
+        return { kind: 'purge', count: result.purged.length, purged: result.purged, failed: result.failed, cardBytes: result.cardBytes };
+    }));
+
+    // --- 앱의 폴더 목록 고치기: 쓰는 봇을 다른 폴더로, 앱 폴더의 이름 바꾸기와 지우기 ---
+    // 새 저장 방식은 없다. 앱이 쓰는 그 파일(설정의 characterOrder)을, 앱이 쓰는 그 형식으로, 봇을 불러올 때 이미 쓰는
+    // 길 그대로 고친다: 저장 대기분을 먼저 내려 적고 → 목록을 고쳐 적고 → 열려 있는 앱 화면을 낡은 것으로 만들고(새로고침됨)
+    // → 서버가 다시 읽는다. 서버가 다시 읽지 못하면 고치기 전 목록을 도로 적는다.
+    // 계산은 app-folders.cjs가 한다(앱 자신의 코드와 같은 결과인지 시험이 견준다).
+    function chaIdsOf(ids) {
+        // 화면이 아는 id(목록의 id) -> 폴더 목록이 쓰는 chaId
+        const byListId = new Map();
+        const remember = chaId => { if (typeof chaId === 'string') byListId.set(stableId(chaId, 'character'), chaId); };
+        for (const chaId of appFolders.listedBots((currentSettings()?.characterOrder || []).filter(Boolean))) remember(chaId);
+        try { for (const character of activeDatabase?.()?.characters || []) remember(character?.chaId); } catch { /* the list alone */ }
+        const live = new Set(activeEntries().map(entry => entry.id));
+        return ids.filter(id => live.has(id) && byListId.has(id)).map(id => byListId.get(id));
+    }
+    async function changeAppFolders(req, res, label, change) {
+        if (!await auth(req, res)) return;
+        let mine = null;
+        queued += 1;
+        try {
+            await queue(async () => {
+                const refusal = editRefusal();
+                if (refusal) return res.status(409).json(refusal);
+                mine = { runId: null, direction: label, total: 0, done: 0, current: '', startedAt: new Date().toISOString() };
+                running = mine;
+                const startedAt = performance.now();
+                // Edits the browser already sent must be in the file before it is changed.
+                await flush();
+                if (isBlocked() || hasExternalChanges()) {
+                    return res.status(409).json({ code: 'BANGJU_ARCHIVE_BUSY', error: 'Files changed outside the app; review them first' });
+                }
+                const settings = readSettings();
+                if (!settings || typeof settings !== 'object') return res.status(409).json({ code: 'BANGJU_ARCHIVE_BUSY', error: 'Storage is busy; try again shortly' });
+                const previous = JSON.stringify(settings);
+                const before = Array.isArray(settings.characterOrder) ? settings.characterOrder : [];
+                let answer;
+                try { answer = change(settings, before); }
+                catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+                if (!answer.changed) return res.json({ status: 'done', ...answer.result, totalMs: elapsed(startedAt) });
+                // Whatever was asked, the list must still name the same bots, each once.
+                if (!appFolders.sameBots(before.concat(answer.added || []), settings.characterOrder)) {
+                    logger?.error?.(`[Bangju archive] app folders ${label}: refused, the list would lose or repeat a bot`);
+                    return res.status(500).json({ status: 'failed', code: 'BANGJU_ARCHIVE_FAILED', error: 'The folder list would lose or repeat a bot; nothing was changed' });
+                }
+                atomicWriteJson(dataRoot, SETTINGS_FILE, settings);
+                // Every open tab still holds the old list.
+                revokeSessions();
+                try {
+                    if (process.env.BANGJU_ARCHIVE_TEST_FAIL_RELOAD === '1') throw new Error('injected reload failure (test)');
+                    if (hasExternalChanges()) await adopt();
+                } catch (error) {
+                    // The server could not read the list again: put the earlier one back.
+                    atomicWriteJson(dataRoot, SETTINGS_FILE, JSON.parse(previous));
+                    try { if (hasExternalChanges()) await adopt(); } catch { /* the next page load reads the list again */ }
+                    logger?.error?.(`[Bangju archive] app folders ${label}: reload failed; the list was put back`, error);
+                    return res.status(500).json({ status: 'rolled-back', code: 'BANGJU_ARCHIVE_ROLLED_BACK', error: `목록을 다시 읽지 못해 원래대로 되돌렸습니다: ${String(error?.message || error)}` });
+                }
+                answer.after?.();
+                logger?.info?.(`[Bangju archive] app folders ${label}: ${answer.log || 'done'} in ${elapsed(startedAt)}ms`);
+                res.json({ status: 'done', ...answer.result, totalMs: elapsed(startedAt) });
+            });
+        } catch (error) {
+            logger?.error?.('[Bangju archive] App folder change failed', error);
+            if (!res.headersSent) res.status(500).json({ status: 'failed', code: 'BANGJU_ARCHIVE_FAILED', error: String(error?.message || error) });
+        } finally {
+            queued -= 1;
+            if (mine && running === mine) running = null;
+        }
+    }
+    // 쓰는 봇을 폴더로 옮긴다. folderId ''는 폴더 밖이다. 보관함에서 만든 폴더를 고르면 그 폴더가 이때 앱에 생긴다.
+    app.post('/api/bangju/archive/app-folders/move', (req, res) => {
+        const { ids, folderId } = req.body || {};
+        if (!validIds(ids) || typeof folderId !== 'string') return res.status(400).json({ error: 'ids and folderId are required' });
+        return changeAppFolders(req, res, 'move', (settings, before) => {
+            const chaIds = chaIdsOf(ids);
+            let order = before;
+            let adopted = null;
+            if (folderId && !order.some(entry => appFolders.isFolder(entry) && entry.id === folderId)) {
+                const made = archive.madeFolders().find(folder => folder.id === folderId);
+                if (!made) throw new Error('Folder not found');
+                order = appFolders.addFolder(order, made.id, made.name);
+                adopted = made.id;
+            }
+            const moved = appFolders.moveBots(order, chaIds, folderId, new Set(chaIds));
+            const folder = folderId ? moved.order.find(entry => appFolders.isFolder(entry) && entry.id === folderId) : null;
+            const result = { kind: 'app-move', folderId, folderName: folder?.name || '', changed: moved.moved.length, unchanged: ids.length - moved.moved.length };
+            if (!moved.moved.length) return { changed: false, result };
+            settings.characterOrder = moved.order;
+            return { changed: true, result, added: chaIds, after: () => { if (adopted) archive.forgetFolders([adopted]); }, log: `${moved.moved.length} bot(s) -> "${folder?.name || '(outside folders)'}"` };
+        });
+    });
+    app.post('/api/bangju/archive/app-folders/rename', (req, res) => {
+        const { id, name } = req.body || {};
+        return changeAppFolders(req, res, 'rename', (settings, before) => {
+            const folder = before.find(entry => appFolders.isFolder(entry) && entry.id === id);
+            if (!folder) throw new Error('Folder not found');
+            const trimmed = typeof name === 'string' ? name.trim() : '';
+            if (!trimmed) throw new Error('Folder name is empty');
+            if (trimmed.length > 60) throw new Error('Folder name is too long');
+            const taken = before.some(entry => appFolders.isFolder(entry) && entry.id !== id && String(entry.name || '').trim() === trimmed)
+                || archive.madeFolders().some(made => made.name === trimmed);
+            if (taken) throw new Error('A folder with this name already exists');
+            const result = { kind: 'app-rename', folder: { id, name: trimmed } };
+            if (String(folder.name || '') === trimmed) return { changed: false, result };
+            settings.characterOrder = appFolders.renameFolder(before, id, trimmed);
+            return { changed: true, result, log: `"${folder.name}" -> "${trimmed}"` };
+        });
+    });
+    // 앱의 폴더를 지운다. 안에 있던 쓰는 봇은 폴더가 있던 자리에 그대로 남는다(봇은 지워지지 않는다).
+    app.post('/api/bangju/archive/app-folders/delete', (req, res) => {
+        const { id } = req.body || {};
+        return changeAppFolders(req, res, 'delete', (settings, before) => {
+            const removed = appFolders.removeFolder(before, id);
+            const folder = before.find(entry => appFolders.isFolder(entry) && entry.id === id);
+            settings.characterOrder = removed.order;
+            // the app also drops the folder's shortcut from its quick-access row
+            const quick = settings.characterVault?.quickAccess;
+            if (Array.isArray(quick)) settings.characterVault = { ...settings.characterVault, quickAccess: quick.filter(shortcut => !(shortcut?.kind === 'folder' && shortcut?.id === id)) };
+            return { changed: true, result: { kind: 'app-delete', folder: { id, name: folder?.name || '' }, bots: removed.bots.length }, log: `"${folder?.name || ''}" removed, ${removed.bots.length} bot(s) left in place` };
+        });
+    });
 
     // 마지막으로 고친 것을 되돌린다. 그 뒤에 또 바뀐 봇은 그대로 둔다.
     app.post('/api/bangju/archive/edit/undo', async (req, res) => {

@@ -712,10 +712,12 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     let referencedTimer = null;
     function referencedAssets() {
         const index = reconcileIndex();
-        const stamp = `${index.updatedAt}:${index.characters.length}`;
+        // 휴지통에 있는 봇의 그림도 지킨다(되살리면 그림까지 돌아와야 한다). 완전히 지울 때 풀린다.
+        const trash = reconcileTrash();
+        const stamp = `${index.updatedAt}:${index.characters.length}:${trash.updatedAt}:${trash.characters.length}`;
         if (referenced?.stamp === stamp) return referenced.names;
         const names = new Set();
-        for (const entry of index.characters) {
+        for (const entry of index.characters.concat(trash.characters)) {
             const references = readJson(path.join(referencesRoot, `${entry.id}.json`));
             // A bot whose list is unreadable would lose its protection silently: refuse instead.
             if (!Array.isArray(references?.assets)) throw new Error(`Archive image list is missing for ${entry.name || entry.id}`);
@@ -971,11 +973,123 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         if (kept.length !== folders.length) saveMadeFolders(kept);
     }
 
+    // --- 휴지통: 보관된 봇 지우기 ---
+    // 지운 봇은 바로 없어지지 않는다. 봇 폴더를 보관함 안의 휴지통(trash/characters)으로 옮기고, 목록에서 휴지통 목록으로 옮긴다.
+    // 봇의 파일은 한 글자도 바꾸지 않고, 그림 보호 목록(references)도 그대로 둔다: 되살리면 채팅과 그림까지 그대로 돌아온다.
+    // "완전히 지우기"에서만 봇 폴더와 그림 보호 목록을 지운다(그 봇만 쓰던 그림은 그 뒤 앱의 안 쓰는 그림 정리에서 지워질 수 있다).
+    const trashRoot = path.join(storeRoot, 'trash');
+    const trashCharacters = path.join(trashRoot, 'characters');
+    const trashIndexPath = path.join(trashRoot, 'index.json');
+    const saveTrash = characters => {
+        fs.mkdirSync(trashRoot, { recursive: true });
+        atomicWriteJson(trashIndexPath, { schemaVersion: 1, updatedAt: Date.now(), characters });
+    };
+    // The trash list, made to match the folders that are really there (like reconcileIndex does for the archive):
+    // an entry without its folder is dropped, and a folder without an entry (a stop between the two steps) is listed again.
+    function reconcileTrash() {
+        const stored = readJson(trashIndexPath);
+        const listed = Array.isArray(stored?.characters) ? stored.characters.filter(entry => validId(entry?.id) && typeof entry.directory === 'string') : [];
+        let folders = [];
+        try { folders = fs.readdirSync(trashCharacters, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { /* no trash yet */ }
+        const present = new Set(folders);
+        const kept = listed.filter(entry => present.has(entry.directory));
+        const known = new Set(kept.map(entry => entry.directory));
+        let changed = kept.length !== listed.length;
+        for (const folderName of folders) {
+            if (known.has(folderName)) continue;
+            let details;
+            try { details = summarize(path.join(trashCharacters, folderName), folderName); } catch { continue; }
+            const id = toStableId && details.summary.chaId ? toStableId(details.summary.chaId) : folderName;
+            kept.push({ id, ...details.summary, archivedAt: Date.now(), deletedAt: Date.now() });
+            // its picture list is normally still there; written only when it is not
+            const references = path.join(referencesRoot, `${id}.json`);
+            if (!fs.existsSync(references)) atomicWriteJson(references, { schemaVersion: 1, assets: details.assets });
+            changed = true;
+        }
+        const updatedAt = changed ? Date.now() : (stored?.updatedAt || 0);
+        if (changed) { fs.mkdirSync(trashRoot, { recursive: true }); atomicWriteJson(trashIndexPath, { schemaVersion: 1, updatedAt, characters: kept }); }
+        return { updatedAt, characters: kept };
+    }
+    const listTrash = () => reconcileTrash().characters;
+
+    // Moves bots between the archive and its trash. `toTrash`: true = delete (into the trash), false = bring back.
+    function moveTrash(ids, toTrash) {
+        const unique = namedEntries(ids);
+        const index = reconcileIndex();
+        const archived = index.characters;
+        const trash = reconcileTrash().characters;
+        const [from, to] = toTrash ? [archived, trash] : [trash, archived];
+        const [fromRoot, toRoot] = toTrash ? [archivedCharacters, trashCharacters] : [trashCharacters, archivedCharacters];
+        const moved = [];
+        const failed = [];
+        fs.mkdirSync(toRoot, { recursive: true });
+        const save = () => {
+            // the list the bot arrives in first: a stop between the two leaves it listed twice for a moment, never unlisted
+            if (toTrash) { saveTrash(trash); atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: archived }); }
+            else { atomicWriteJson(indexPath, { schemaVersion: 1, updatedAt: Date.now(), characters: archived }); saveTrash(trash); }
+        };
+        let unsaved = 0;
+        for (const id of unique) {
+            const at = from.findIndex(entry => entry.id === id);
+            const entry = from[at];
+            try {
+                if (!entry) throw new Error(toTrash ? 'Bot is not in the archive' : 'Bot is not in the trash');
+                const source = inside(fromRoot, path.join(fromRoot, entry.directory));
+                const target = inside(toRoot, path.join(toRoot, entry.directory));
+                if (fs.existsSync(target)) throw new Error(toTrash ? 'A bot with the same folder is already in the trash' : 'A bot with the same folder is already in the archive');
+                if (!toTrash && to.some(other => other.id === id)) throw new Error('A bot with the same folder is already in the archive');
+                fs.renameSync(source, target);
+                from.splice(at, 1);
+                if (toTrash) to.push({ ...entry, deletedAt: Date.now() });
+                else { const { deletedAt: _deletedAt, ...back } = entry; to.push(back); }
+                moved.push({ id, name: entry.name || entry.directory });
+                unsaved += 1;
+                if (unsaved >= 25) { save(); unsaved = 0; }
+            } catch (error) {
+                failed.push({ id, name: entry?.name || '', error: String(error?.message || error) });
+            }
+        }
+        if (unsaved) save();
+        return { moved, failed };
+    }
+    const trashBots = ({ ids }) => moveTrash(ids, true);
+    const untrashBots = ({ ids }) => moveTrash(ids, false);
+
+    // Deletes bots in the trash for good: their folder (card, chats, the pictures kept in it) and their picture list.
+    // `ids` omitted = everything in the trash. This cannot be undone.
+    function purgeTrash({ ids } = {}) {
+        const trash = reconcileTrash().characters;
+        const wanted = ids === undefined ? trash.map(entry => entry.id) : namedEntries(ids);
+        const purged = [];
+        const failed = [];
+        let bytes = 0;
+        for (const id of wanted) {
+            const at = trash.findIndex(entry => entry.id === id);
+            const entry = trash[at];
+            try {
+                if (!entry) throw new Error('Bot is not in the trash');
+                const folder = inside(trashCharacters, path.join(trashCharacters, entry.directory));
+                fs.rmSync(folder, { recursive: true, force: true });
+                // Only now is its picture list let go, and only if no other listed bot shares the id.
+                if (!reconcileIndex().characters.some(other => other.id === id)) fs.rmSync(path.join(referencesRoot, `${id}.json`), { force: true });
+                trash.splice(at, 1);
+                saveTrash(trash);
+                bytes += entry.cardBytes || 0;
+                purged.push({ id, name: entry.name || entry.directory });
+            } catch (error) {
+                failed.push({ id, name: entry?.name || '', error: String(error?.message || error) });
+            }
+        }
+        referenced = null;
+        return { purged, failed, cardBytes: bytes };
+    }
+
     return {
         archiveRoot, storeRoot, listArchived, listFacts, archivedCoverPath, archivedCardFile, unprotectedCount, move, recover, recheck,
         pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
         editTags, undoTags, fullTags, setOrder, undoOrder,
         madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders,
+        listTrash, trashBots, untrashBots, purgeTrash,
     };
 }
 
