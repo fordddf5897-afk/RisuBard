@@ -3,6 +3,7 @@
 // 폴더 타일과 폴더 안으로 들어가기, 고른 것 위로, Shift+누르기, 끌어서 고르기, Ctrl+A / Esc / Ctrl+X → Ctrl+V,
 // 봇을 끌어 폴더에 놓기, 최근 추가·토큰·비슷한 것끼리 정렬, 토큰과 에셋 표시,
 // 앱 폴더 이름 바꾸기·지우기, 쓰는 봇을 폴더로 옮기기, 휴지통(지우기, 되살리기, 완전히 지우기), 휴대폰 화면.
+// 뒤로가기·앞으로가기(브라우저 단추, 마우스 옆 단추): 폴더 안 → 폴더 밖 → 앞서 보던 탭, 열린 창 닫기, 새로고침해도 보던 자리.
 // 사용: node page-manage.cjs <base> <root> [사진 폴더]   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path');
 const puppeteer = require('puppeteer-core');
@@ -64,11 +65,21 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     watch();
     // tall enough that every card of this small list is on the screen (a real mouse cannot press what is off it)
     await page.setViewport({ width: 1280, height: 1700, deviceScaleFactor: 1 });
+    // The server takes 10 sign-ins in 30 seconds, and this test signs in often: when it is told to wait, it waits and presses again.
+    const signIn = async () => {
+        await page.type('#password', 'test1234');
+        for (let attempt = 0; ; attempt++) {
+            await page.click('#loginButton');
+            const outcome = await (await page.waitForFunction(() => (document.querySelectorAll('#list .row, #list .tile').length > 0 ? 'in' : (document.getElementById('loginError').textContent ? 'refused' : false)), { timeout: 15000 })).jsonValue();
+            if (outcome === 'in') return;
+            const said = await page.$eval('#loginError', item => item.textContent);
+            if (attempt >= 5 || !said.includes('너무 많아')) throw new Error('the page did not open: ' + said);
+            await sleep(8000);
+        }
+    };
     const open = async () => {
         await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
-        await page.type('#password', 'test1234');
-        await page.click('#loginButton');
-        await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
+        await signIn();
     };
     const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
     const text = id => page.$eval(`#${id}`, item => item.textContent.replace(/\s+/g, ' ').trim());
@@ -135,6 +146,44 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await page.type('#search', '0005');
     ok('while searching, bots inside folders are found too (the tiles step aside)', (await names()) === 'Bot 0005' && (await tiles()) === '', `${await names()} / ${await tiles()}`);
     await page.$eval('#search', box => { box.value = ''; box.dispatchEvent(new Event('input')); });
+
+    // --- back and forward: the browser's buttons, the side buttons of a mouse, the back of a phone
+    const back = async () => { await page.evaluate(() => history.back()); await sleep(400); };
+    const forward = async () => { await page.evaluate(() => history.forward()); await sleep(400); };
+    const standing = () => page.evaluate(() => location.pathname + ' ' + ['tabActive', 'tabArchived', 'tabTrash'].filter(id => document.getElementById(id).getAttribute('aria-selected') === 'true').join()
+        + (document.getElementById('main').classList.contains('hidden') ? ' (logged out)' : ''));
+    const viewerOpen = () => page.$eval('#viewer', box => box.open);
+    const zoom = async () => { await page.$eval('#list .row .zoom', button => button.click()); await page.waitForFunction(() => document.getElementById('viewer').open); await sleep(150); };
+    await tile('자주 쓰는 것');
+    await back();
+    ok('going back from inside a folder comes out to the whole list; the page is not left', (await tiles()).startsWith('새 폴더 | 자주 쓰는 것 2') && (await crumbs()) === '' && (await standing()) === '/bangju/archive tabArchived', `${await tiles()} / ${await standing()}`);
+    await forward();
+    ok('going forward goes inside the folder again', (await crumbs()).startsWith('← 전체 자주 쓰는 것 2개') && (await tiles()) === '', await crumbs());
+    await press('#folderBack'); await sleep(400);
+    const out1 = await tiles();
+    await forward();
+    ok('"← 전체" is that same step back (forward goes inside again)', out1.startsWith('새 폴더') && (await crumbs()).startsWith('← 전체 자주 쓰는 것 2개'), `${out1} / ${await crumbs()}`);
+    await zoom();
+    await back();
+    ok('with a window open, going back closes the window and stays in the folder', !(await viewerOpen()) && (await crumbs()).startsWith('← 전체 자주 쓰는 것 2개') && (await standing()) === '/bangju/archive tabArchived', `${await viewerOpen()} / ${await crumbs()}`);
+    await zoom();
+    await press('#viewerClose'); await sleep(400);
+    await back();
+    ok('a window closed with its own button leaves no step behind: the next back comes out of the folder', !(await viewerOpen()) && (await crumbs()) === '' && (await tiles()).startsWith('새 폴더'), `${await crumbs()} / ${await tiles()}`);
+    await forward(); await forward();
+    ok('forward never opens a window that was closed: it goes inside the folder and stops there', !(await viewerOpen()) && (await crumbs()).startsWith('← 전체 자주 쓰는 것 2개'), `${await viewerOpen()} / ${await crumbs()}`);
+    // the page opened again (F5): the same tab and folder
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await signIn();
+    await sleep(300);
+    ok('after a reload the same tab and folder are shown', (await standing()) === '/bangju/archive tabArchived' && (await crumbs()).startsWith('← 전체 자주 쓰는 것 2개'), `${await standing()} / ${await crumbs()}`);
+    await back();
+    const outside = await tiles();
+    await back();
+    ok('back again returns to the tab seen before ("쓰는 것"), still on the page', outside.startsWith('새 폴더') && (await standing()) === '/bangju/archive tabActive', `${outside} / ${await standing()}`);
+    await forward();
+    ok('and forward comes back to "보관함"', (await standing()) === '/bangju/archive tabArchived' && (await tiles()).startsWith('새 폴더 | 자주 쓰는 것 2'), `${await standing()} / ${await tiles()}`);
+    await until(async () => (await page.$$eval('#list .row .extra', items => items.filter(item => item.textContent).length)) === 4, 20000);
 
     // --- picked on top
     await sortBy('name');
@@ -249,7 +298,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await tile('모음');
     await press('#folderEdit');
     await page.waitForFunction(() => document.getElementById('editFolderDialog').open);
-    ok('the folder window says that this is a folder of the app and what changing it does', (await text('editFolderNote')).startsWith('앱의 폴더입니다. 쓰는 봇 1개, 이 폴더로 돌아올 보관 봇 1개.') && (await text('editFolderNote')).includes('새로고침')
+    ok('the folder window says that this is a folder of the app and what changing it does', (await text('editFolderNote')).startsWith('앱의 폴더입니다. 쓰는 봇 1개, 이 폴더로 돌아올 보관 봇 1개.') && (await text('editFolderNote')).includes('"서버의 최신 내용으로 다시 불러오기"를 누르면 됩니다')
         && await page.$eval('#editFolderName', box => box.value) === '모음', await text('editFolderNote'));
     await page.$eval('#editFolderName', box => { box.value = '모아 둔 것'; });
     await press('#editFolderApply');
@@ -263,6 +312,9 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#editFolderDelete');
     await until(async () => (await tiles()) === '새 폴더 | 자주 쓰는 것 4');
     db = await fresh(); await serverList();
+    await sleep(500);
+    const afterDelete = await page.evaluate(() => JSON.stringify({ folder: history.state.folder, entered: history.state.entered, windows: history.state.windows }));
+    ok('the step into the deleted folder is dropped: the page stands on the whole list, in the list of visits too', afterDelete === '{"folder":"*","entered":false,"windows":0}', afterDelete);
     ok('deleting it here asks first, removes the folder from the app and leaves its bots outside folders', asked.length === 1 && asked[0].includes('폴더 "모아 둔 것"를 지울까요?') && asked[0].includes('쓰는 봇 1개는 폴더 밖으로') && asked[0].includes('봇은 지워지지 않습니다')
         && !db.characterOrder.some(item => item.id === 'folder-2') && db.characterOrder.includes(cha('Bot 0004')) && (await tiles()) === '새 폴더 | 자주 쓰는 것 4' && folderOf('Bot 0008') === ''
         && (await text('editNote')) === '폴더 "모아 둔 것"를 지웠습니다. 그 안의 봇 2개는 폴더 없음이 됐습니다.',
@@ -276,7 +328,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('a bot in use can be put into a folder here; tags and the trash are for kept bots', await visible('folderButton') && !(await visible('tagsButton')) && !(await visible('trashButton')) && await visible('keepOnlyButton'));
     await press('#folderButton');
     await page.waitForFunction(() => document.getElementById('folderDialog').open);
-    ok('the folder window says that the folder list of the app changes', (await text('folderNote')).startsWith('고른 쓰는 봇 1개를 옮길 폴더를 고릅니다.') && (await text('folderNote')).includes('새로고침'), await text('folderNote'));
+    ok('the folder window says that the folder list of the app changes', (await text('folderNote')).startsWith('고른 쓰는 봇 1개를 옮길 폴더를 고릅니다.') && (await text('folderNote')).includes('"다른 탭이나 기기에서 사용되어 저장이 중단되었습니다" 창이 뜹니다'), await text('folderNote'));
     await page.select('#folderChoice', 'folder-1');
     await act(() => press('#folderApply'));
     db = await fresh(); await serverList();
@@ -369,6 +421,9 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await sleep(200);
     ok('tapping a tile goes inside and tapping a card picks it', (await crumbs()).startsWith('← 전체 자주 쓰는 것') && (await pickedNames()) === tapped && await visible('folderButton') && await visible('trashButton'), `${await crumbs()} / ${await pickedNames()}`);
     await shot('m7-phone');
+    await page.evaluate(() => history.back()); await sleep(400);
+    ok('the back of the phone comes out of the folder too (the picked card stays picked)', (await crumbs()) === '' && (await tiles()).startsWith('새 폴더') && await page.evaluate(() => location.pathname) === '/bangju/archive'
+        && (await text('selected')).startsWith('1개 고름'), `${await crumbs()} / ${await tiles()} / ${await text('selected')}`);
     ok('no errors on the page (phone)', errors.length === 0, errors.join(' | '));
     await browser.close();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

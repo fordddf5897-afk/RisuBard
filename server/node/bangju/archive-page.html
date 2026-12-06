@@ -273,8 +273,9 @@
       <li><b>Ctrl + X → 폴더로 들어가서 Ctrl + V</b> — 고른 봇을 그 폴더로 옮깁니다. 폴더 밖(맨 처음 화면)에서 붙이면 폴더 밖으로 나옵니다. 복사는 없고 옮기기만 합니다.</li>
       <li><b>봇을 끌어 폴더에 놓기</b> — 그 폴더로 옮깁니다. 폴더 안에서 "← 전체"에 놓으면 폴더 밖으로 나옵니다. 고른 봇을 끌면 고른 것이 모두 갑니다.</li>
       <li><b>Delete</b> — 고른 보관 봇을 휴지통으로 옮깁니다(먼저 묻습니다).</li>
+      <li><b>뒤로가기·앞으로가기</b>(브라우저 단추, 마우스 옆 단추) — 이 화면 안에서 움직입니다. 폴더 안에서는 폴더 밖으로, 탭을 바꿨으면 앞서 보던 탭으로 돌아가고, 열려 있는 창은 닫힙니다. 맨 처음 화면에서 한 번 더 누르면 그때 이 페이지를 떠납니다.</li>
     </ul>
-    <p class="note">휴대폰에서는 봇을 눌러 고르고, 아래의 "폴더 바꾸기"와 "휴지통으로" 단추를 씁니다.</p>
+    <p class="note">휴대폰에서는 봇을 눌러 고르고, 아래의 "폴더 바꾸기"와 "휴지통으로" 단추를 씁니다. 휴대폰의 뒤로가기도 이 화면 안에서 움직입니다.</p>
   </details>
   <details class="box">
     <summary>보관된 봇 다시 확인</summary>
@@ -282,6 +283,7 @@
     <button id="recheckButton">다시 확인하기</button>
     <pre id="recheckResult"></pre>
   </details>
+  <p class="note foot">여기서 봇을 보관하거나 불러오거나 쓰는 봇의 폴더를 고치면, 그때 열려 있던 앱 화면에는 "다른 탭이나 기기에서 사용되어 저장이 중단되었습니다" 창이 뜹니다. 고장이 아니라 앱이 낡은 화면으로 덮어쓰지 않으려고 멈춘 것입니다. 그 창에서 "서버의 최신 내용으로 다시 불러오기"를 누르면 됩니다.</p>
   <p class="note foot">안 쓰는 봇을 보관함으로 옮기면 앱이 가벼워집니다. 채팅과 그림은 같이 보관되고, 불러오면 그대로 돌아옵니다. <span id="version"></span></p>
   <div class="dock">
     <div class="inner">
@@ -416,6 +418,7 @@
       $('main').classList.remove('hidden');
       $('searchRow').classList.remove('hidden');
       await refresh();
+      startHistory();
       await showLastRun();
       await loadUndo();
     } catch (error) { $('loginError').textContent = error.message; }
@@ -429,6 +432,7 @@
     readFolders();
     fillFolders();
     render();
+    settlePlace();
     if (data.factsPending) watchFacts();
     watchTwins(true);
   }
@@ -527,6 +531,8 @@
   // 폴더 타일이 보이는 때: 폴더 화면이 켜져 있고, 맨 위 단계이고, 좁혀 보는 중이 아닐 때. 그때 목록에는 폴더 밖의 봇만 나온다.
   // 폴더 타일은 폴더 화면의 맨 처음(폴더 밖)에서 보인다. 찾기·태그로 좁혀 볼 때와 "비슷한 것끼리"로 볼 때는 비켜난다:
   // 그때는 폴더와 상관없이 모든 봇을 한 목록으로 본다(다른 폴더에 있는 비슷한 봇도 같이 보이게).
+  // 보관함 화면이 앱의 자료(봇 목록, 폴더 목록)를 바꾸면, 그때 열려 있던 앱 화면은 낡은 것이 된다. 앱은 그 화면에 아래 창을 띄운다.
+  const APP_TABS_NOTE = '다른 곳에 열려 있던 앱 화면에는 "다른 탭이나 기기에서 사용되어 저장이 중단되었습니다" 창이 뜹니다. 거기서 "서버의 최신 내용으로 다시 불러오기"를 누르면 됩니다.';
   const tilesShown = () => folderView && tab !== 'trash' && $('folder').value === '*' && !narrowed() && $('sort').value !== 'similar';
   let similarGroup = () => '';
   function visibleItems() {
@@ -819,7 +825,7 @@
       const number = document.createElement('i');
       number.textContent = folder.count;
       tile.append(name, number);
-      tile.addEventListener('click', () => { $('folder').value = folder.id; window.scrollTo(0, 0); render(); });
+      tile.addEventListener('click', () => visit(() => { $('folder').value = folder.id; window.scrollTo(0, 0); render(); }, true));
       if (!folder.gone) dropTarget(tile, folder.id);
       box.append(tile);
     }
@@ -834,7 +840,7 @@
     back.id = 'folderBack';
     back.textContent = '← 전체';
     back.title = '폴더 밖으로 나가기. 봇을 여기에 끌어다 놓으면 폴더 밖으로 옮깁니다.';
-    back.addEventListener('click', () => { $('folder').value = '*'; render(); });
+    back.addEventListener('click', leaveFolder);
     dropTarget(back, '');
     const name = document.createElement('b');
     name.textContent = id === '' ? '폴더 없음' : (folderNames.get(id) || '');
@@ -979,7 +985,7 @@
       for (const option of select.options) {
         const id = option.value;
         if (tab === 'active' && id !== '*' && id !== '' && !inApp.has(id)) continue;
-        const button = chip(id === '*' ? '전체' : option.textContent, id === '*' ? items.length : (countIn.get(id) || 0), select.value === id, () => { select.value = id; render(); }, made.has(id) ? 'made' : '');
+        const button = chip(id === '*' ? '전체' : option.textContent, id === '*' ? items.length : (countIn.get(id) || 0), select.value === id, () => visit(() => { select.value = id; render(); }), made.has(id) ? 'made' : '');
         button.dataset.folder = id;
         if (made.has(id)) button.title = '보관함에서 만든 폴더입니다. 이 폴더의 봇을 처음 불러올 때 앱에도 생깁니다.';
         folderBox.append(button);
@@ -1079,6 +1085,109 @@
     // 되돌리기 단추는 고친 것이 있는 보관함 탭에서만 보인다.
     $('undoButton').classList.toggle('hidden', tab !== 'archived' || !lastEdit);
     $('editNote').classList.toggle('hidden', !$('editNote').textContent);
+  }
+
+  // --- 뒤로가기·앞으로가기: 브라우저의 단추, 마우스 옆 단추, 휴대폰의 뒤로 ---
+  // 탭을 바꾸거나 폴더 안으로 들어갈 때마다 브라우저의 방문 기록에 한 칸을 쌓는다(주소는 그대로, 서버에는 아무것도 가지 않는다).
+  // 그래서 뒤로가기는 이 페이지를 떠나지 않고 직전 화면으로 돌아간다: 폴더 안 → 폴더 밖 → 앞서 보던 탭.
+  // 창(크게 보기, 폴더 바꾸기 등)이 열려 있으면 뒤로가기는 그 창을 닫는다. 맨 처음 화면에서 한 번 더 누르면 그때 페이지를 떠난다.
+  let recorded = '';        // 방문 기록의 지금 칸이 가리키는 화면(탭과 폴더). 비어 있으면 아직 시작 전이다.
+  let unwinding = false;    // 창을 닫아서 그 창의 칸을 거두는 중
+  try { history.scrollRestoration = 'manual'; } catch {}
+  const placeKey = () => tab + '\n' + $('folder').value;
+  const ours = state => Boolean(state && state.bangju);
+  const placeState = entered => ({ bangju: 1, tab, folder: $('folder').value, entered: Boolean(entered), windows: 0 });
+  function writeHistory(push, state) { try { if (push) history.pushState(state, ''); else history.replaceState(state, ''); } catch {} }
+  function switchTab(name) { tab = name; picked = new Set(); anchorId = null; tagFilter = ''; allTags = false; }
+  // 창을 닫으면 그 창의 칸을 거둔다(브라우저가 한 칸 물러난다). 그 일은 조금 뒤에 일어난다: 창이 닫혔다는 알림이
+  // 늦게 오기도 하고, 물러나는 데도 시간이 든다. 그 사이에는 방문 기록을 건드리지 않고 기다렸다가, 끝난 다음에 한다.
+  // (그 사이에 고쳐 적으면 엉뚱한 칸이 고쳐지고, 물러나는 중에 또 물러나라고 하면 브라우저가 둘을 한 번으로 치는 수가 있다.)
+  const heldWork = [];
+  const steady = () => !unwinding && !(ours(history.state) && history.state.windows && !document.querySelector('dialog[open]'));
+  function whenSteady(work) { if (steady()) work(); else heldWork.push(work); }
+  function runHeld() { while (heldWork.length && steady()) heldWork.shift()(); }
+  // 화면을 옮기는 일(change)을 하고, 탭이나 폴더가 정말 달라졌으면 방문 기록에 한 칸을 쌓는다.
+  // 떠나는 칸에는 보던 높이를 적어 둔다(돌아오면 그 높이로). entered: 폴더 밖에서 폴더 안으로 들어간 것.
+  function visit(change, entered) {
+    const y = window.scrollY;
+    change();
+    if (!recorded || placeKey() === recorded) return;
+    recorded = placeKey();
+    const next = placeState(entered);
+    whenSteady(() => {
+      if (ours(history.state)) writeHistory(false, { ...history.state, y });
+      writeHistory(true, next);
+    });
+  }
+  // "← 전체": 폴더 안으로 들어온 칸이면 뒤로가기와 같다(앞으로가기로 다시 들어갈 수 있다). 아니면 폴더 밖으로 한 칸 나아간다.
+  function leaveFolder() {
+    const state = history.state;
+    if (ours(state) && state.entered && !state.windows && !unwinding && state.tab === tab && state.folder === $('folder').value) history.back();
+    else visit(() => { $('folder').value = '*'; render(); });
+  }
+  // 목록을 새로 받은 뒤: 보던 폴더가 없어져서 폴더 밖이 보이면, 방문 기록도 거기에 맞춘다.
+  function settlePlace() {
+    if (!recorded || placeKey() === recorded) return;
+    recorded = placeKey();
+    whenSteady(() => {
+      const state = history.state;
+      if (ours(state) && state.tab + '\n' + state.folder === placeKey()) return;
+      // 들어와 있던 폴더가 없어진 것이면 그 칸에서 물러난다(그 앞 칸이 바로 이 폴더 밖이다). 아니면 지금 칸을 고쳐 적는다.
+      if (ours(state) && !state.windows && state.entered && state.tab === tab && $('folder').value === '*') history.back();
+      else writeHistory(false, { ...placeState(false), windows: ours(state) && state.windows ? 1 : 0 });
+    });
+  }
+  // 방문 기록의 한 칸이 가리키는 화면을 보여 준다. 그 폴더가 없어졌으면 폴더 밖을 보여 준다.
+  function showPlace(state) {
+    const next = ['active', 'archived', 'trash'].includes(state.tab) ? state.tab : 'active';
+    if (next !== tab) switchTab(next);
+    const wanted = typeof state.folder === 'string' ? state.folder : '*';
+    $('folder').value = [...$('folder').options].some(option => option.value === wanted) ? wanted : '*';
+    render();
+    // 떠날 때 적어 둔 높이로 돌아간다(그만큼 목록을 더 펼쳐서).
+    const y = typeof state.y === 'number' ? state.y : 0;
+    while (drawn < shown.length && document.documentElement.scrollHeight < y + window.innerHeight) drawMore();
+    window.scrollTo(0, y);
+  }
+  // 들어온 직후: 방문 기록의 첫 칸을 적는다. 새로고침으로 다시 들어온 것이면 보던 탭과 폴더를 그대로 보여 준다.
+  function startHistory() {
+    const state = history.state;
+    if (ours(state)) {
+      showPlace(state);
+      recorded = placeKey();
+      if (state.windows) history.back();   // 창이 열려 있던 칸: 창은 이제 없으므로 그 앞 칸으로
+    } else {
+      recorded = placeKey();
+      writeHistory(false, placeState(false));
+    }
+  }
+  window.addEventListener('popstate', event => {
+    const state = event.state;
+    if (!data || !recorded || !ours(state)) return;
+    const open = [...document.querySelectorAll('dialog[open]')];
+    if (unwinding) {
+      // 창을 단추로 닫아서 그 창의 칸을 거둔 것이다. 그 사이에 다른 창이 열렸으면 그 창의 칸을 다시 쌓는다.
+      unwinding = false;
+      if (open.length) writeHistory(true, { ...state, windows: 1 });
+      runHeld();
+      return;
+    }
+    if (open.length && !state.windows) for (const dialog of open) dialog.close();   // 뒤로가기: 열려 있는 창을 닫는다
+    else if (!open.length && state.windows) { history.back(); return; }             // 이미 닫힌 창의 칸으로는 가지 않는다
+    if (state.tab + '\n' + state.folder !== placeKey()) showPlace(state);
+    recorded = placeKey();
+    runHeld();
+  });
+  // 창이 열려 있는 동안에는 방문 기록에 그 창의 칸이 하나 있다. 창을 단추나 Esc로 닫으면 그 칸을 거둔다.
+  for (const dialog of document.querySelectorAll('dialog')) {
+    const showModal = dialog.showModal.bind(dialog);
+    dialog.showModal = () => {
+      showModal();
+      if (recorded && !unwinding && ours(history.state) && !history.state.windows) writeHistory(true, { ...history.state, windows: 1 });
+    };
+    dialog.addEventListener('close', () => {
+      if (recorded && !unwinding && !document.querySelector('dialog[open]') && ours(history.state) && history.state.windows) { unwinding = true; history.back(); }
+    });
   }
 
   // --- 고르기: 누르기, Shift+누르기, 끌어서 고르기, 단축키 ---
@@ -1665,7 +1774,7 @@
   }
   let editingFolder = '';
   // 보관함에서 만든 폴더(아직 앱에 없음)는 보관함 쪽 기록만 고친다. 앱의 폴더는 앱의 폴더 목록을 고친다:
-  // 그때는 다른 곳에 열려 있던 앱 화면이 새로고침된다.
+  // 그때는 다른 곳에 열려 있던 앱 화면에 앱의 "저장이 중단되었습니다" 창이 뜬다(APP_TABS_NOTE).
   function openEditFolder(id) {
     const folder = (data.folders || []).find(item => item.id === id);
     if (busy || !folder) return;
@@ -1674,7 +1783,7 @@
     const used = data.active.filter(item => item.folderId === id).length;
     $('editFolderNote').textContent = folder.made
       ? '보관함에서 만든 폴더입니다. 이 폴더로 정해 둔 보관 봇 ' + kept + '개. 그 봇을 처음 불러올 때 앱에도 이 폴더가 생깁니다.'
-      : '앱의 폴더입니다. 쓰는 봇 ' + used + '개, 이 폴더로 돌아올 보관 봇 ' + kept + '개. 이름을 바꾸거나 지우면 앱의 폴더 목록이 바뀌고, 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.';
+      : '앱의 폴더입니다. 쓰는 봇 ' + used + '개, 이 폴더로 돌아올 보관 봇 ' + kept + '개. 이름을 바꾸거나 지우면 앱의 폴더 목록이 바뀝니다. ' + APP_TABS_NOTE;
     $('editFolderName').value = folder.name;
     $('editFolderError').textContent = '';
     $('editFolderDialog').showModal();
@@ -1710,7 +1819,7 @@
 
   // 봇을 폴더로 옮긴다. 끌어다 놓기, Ctrl+V, 폴더 바꾸기 창이 모두 이 길로 온다. folderId ''는 폴더 밖이다.
   // 보관된 봇: 불러올 때 들어갈 폴더를 정한다(보관함 목록만 바뀐다).
-  // 쓰는 봇: 앱의 폴더 목록을 고친다(다른 곳에 열려 있던 앱 화면은 새로고침된다).
+  // 쓰는 봇: 앱의 폴더 목록을 고친다(다른 곳에 열려 있던 앱 화면에는 앱의 "저장이 중단되었습니다" 창이 뜬다).
   function moveToFolder(ids, folderId) {
     if (!ids.length || tab === 'trash') return;
     const nameOf = answer => (answer.folderId ? (answer.folderName || folderNames.get(answer.folderId) || '(이름 없는 폴더)') : '폴더 없음');
@@ -1723,7 +1832,7 @@
     } else {
       edit('폴더로 옮기기', '/api/bangju/archive/app-folders/move', { ids, folderId }, answer => [
         '폴더 "' + nameOf(answer) + '"로 옮김: 바뀐 봇 ' + answer.changed + '개, 이미 그 폴더인 봇 ' + answer.unchanged + '개',
-        answer.changed ? '앱의 폴더 목록을 고쳤습니다. 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.' : '바뀐 것이 없어 앱의 폴더 목록은 그대로입니다.',
+        answer.changed ? '앱의 폴더 목록을 고쳤습니다. ' + APP_TABS_NOTE : '바뀐 것이 없어 앱의 폴더 목록은 그대로입니다.',
       ]);
     }
   }
@@ -1772,7 +1881,7 @@
     if (typeof preselect === 'string') choice.value = preselect;
     $('folderNote').textContent = (tab === 'archived'
       ? '고른 보관 봇 ' + items.length + '개가 불러올 때 들어갈 폴더를 정합니다. 새 폴더는 여기서 만들 수 있습니다. 간편 모드에서도 폴더를 고칠 수 있습니다.'
-      : '고른 쓰는 봇 ' + items.length + '개를 옮길 폴더를 고릅니다. 앱의 폴더 목록이 바뀌고, 다른 곳에 열려 있던 앱 화면은 새로고침됩니다.')
+      : '고른 쓰는 봇 ' + items.length + '개를 옮길 폴더를 고릅니다. 앱의 폴더 목록이 바뀝니다. ' + APP_TABS_NOTE)
       + ((data.folders || []).length ? '' : ' 지금은 폴더가 하나도 없습니다.');
     $('folderPlan').textContent = '지금: ' + [...now].map(([key, number]) => (key ? folderNames.get(key) : '폴더 없음') + ' ' + number + '개').join(' · ');
     $('folderDialog').showModal();
@@ -1822,7 +1931,7 @@
   $('loginButton').addEventListener('click', login);
   $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
   for (const [id, name] of [['tabActive', 'active'], ['tabArchived', 'archived'], ['tabTrash', 'trash']]) {
-    $(id).addEventListener('click', () => { tab = name; picked = new Set(); anchorId = null; tagFilter = ''; allTags = false; noteEdit(''); render(); });
+    $(id).addEventListener('click', () => visit(() => { switchTab(name); noteEdit(''); render(); }));
   }
   $('trashButton').addEventListener('click', trashPicked);
   $('purgeButton').addEventListener('click', () => purge(false));
@@ -1835,7 +1944,7 @@
   $('sort').addEventListener('change', () => { showSortEnd(); render(); });
   $('sortFlip').addEventListener('click', () => { const sort = $('sort').value; flipped[sort] = !flipped[sort]; showSortEnd(); render(); });
   showSortEnd();
-  $('folder').addEventListener('change', render);
+  $('folder').addEventListener('change', () => visit(render));
   // 표지는 이제 작게 줄인 그림이라 기본으로 켠다(꺼 둔 적이 있으면 꺼진 채로).
   $('showCovers').checked = true;
   try { $('showCovers').checked = localStorage.getItem('bangju.covers') !== '0'; } catch {}
