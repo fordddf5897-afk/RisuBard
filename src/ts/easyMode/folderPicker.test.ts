@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { defaultView, pickerCounts, pickerRows, takeSnapshot, tapTarget, viewOf } from './folderPicker'
 import type { EasyWork } from './works'
 
-const work = (chaId: string): EasyWork => ({ index: 0, chaId, name: chaId, subtitle: '', tags: [], image: '', creator: '', lastInteraction: 0, createdAt: 0, chatCount: 0, siteBased: false })
+const work = (chaId: string): EasyWork => ({ index: 0, chaId, name: chaId, subtitle: '', tags: [], image: '', creator: '', makers: { community: '', realm: '' }, lastInteraction: 0, createdAt: 0, chatCount: 0, siteBased: false })
 const works = ['a', 'b', 'c', 'd', 'e'].map(work)
 // a, b: no folder · c: this folder · d, e: another folder
 const where = () => new Map([['c', 'here'], ['d', 'there'], ['e', 'there']])

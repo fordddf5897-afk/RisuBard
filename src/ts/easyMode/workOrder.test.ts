@@ -3,7 +3,7 @@ import { groupCounts, orderByTags, orderWorks } from './workOrder'
 import { formatBytes, sizeOfCharacter, utf8Length } from './workSize'
 import type { EasyWork } from './works'
 
-const work = (name: string, tags: string[], extra: Partial<EasyWork> = {}): EasyWork => ({ index: 0, chaId: name, name, subtitle: '', tags, image: '', creator: '', lastInteraction: 0, createdAt: 0, chatCount: 0, siteBased: false, ...extra })
+const work = (name: string, tags: string[], extra: Partial<EasyWork> = {}): EasyWork => ({ index: 0, chaId: name, name, subtitle: '', tags, image: '', creator: '', makers: { community: '', realm: '' }, lastInteraction: 0, createdAt: 0, chatCount: 0, siteBased: false, ...extra })
 const names = (works: EasyWork[]) => works.map((item) => item.name).join(',')
 
 describe('putting works with similar tags next to each other', () => {
