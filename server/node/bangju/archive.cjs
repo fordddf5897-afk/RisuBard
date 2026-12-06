@@ -858,8 +858,8 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     // kept counts the bots that carry the tag but already have another value there (not overwritten).
     async function editMakers({ ids, change, pause }) {
         let kept = 0;
-        const result = await editCards(ids, card => {
-            const outcome = makersEdit.editCard(card, change);
+        const result = await editCards(ids, (card, entry) => {
+            const outcome = makersEdit.editCard(card, change, entry.id);
             if (outcome.kept) kept += 1;
             return outcome;
         }, pause);

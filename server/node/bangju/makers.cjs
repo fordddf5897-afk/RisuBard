@@ -45,8 +45,18 @@ const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // What the request asks for, checked. Two forms:
 //   { set: { community?: string, realm?: string } }      the named values are written ('' clears one); a value left out stays
 //   { fromTag: { tag, kind, drop? }, overwrite? }        bots that carry the tag get it as that value; drop: the tag is then removed
+//   { realmOf: { "<bot id>": "name", ... } }             each named bot gets that Realm id, only where it has none (never over a value)
 function requested(change) {
     if (!plain(change)) throw new Error('A change is required');
+    if (plain(change.realmOf)) {
+        const realmOf = {};
+        for (const [id, name] of Object.entries(change.realmOf)) {
+            const value = clean(name);
+            if (typeof id === 'string' && id && value && value.length <= MAX_MAKER_LENGTH) realmOf[id] = value;
+        }
+        if (!Object.keys(realmOf).length) throw new Error('A change is required');
+        return { realmOf };
+    }
     if (plain(change.fromTag)) {
         const tag = tagEdit.clean(change.fromTag.tag);
         if (!tag) throw new Error('No tag given');
@@ -68,10 +78,15 @@ function requested(change) {
 
 // Applies a checked change to a parsed card (in place). Returns whether anything changed, and the state before and after.
 // kept: the bot carries the tag but already has another value there, and the change does not overwrite.
-function editCard(card, change) {
+function editCard(card, change, id) {
     const before = state(card);
     const makers = makersOf(card);
-    if (change.fromTag) {
+    if (change.realmOf) {
+        const value = change.realmOf[id];
+        if (!value || makers.realm) return { changed: false, kept: Boolean(value && makers.realm && makers.realm !== value), before, after: before };
+        makers.realm = value;
+        putMakers(card, makers);
+    } else if (change.fromTag) {
         const { tag, kind, drop } = change.fromTag;
         const carried = (Array.isArray(card?.tags) ? card.tags : []).some(item => tagEdit.clean(item) === tag);
         if (!carried) return { changed: false, before, after: before };

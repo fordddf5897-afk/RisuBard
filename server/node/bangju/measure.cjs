@@ -165,6 +165,8 @@ function measureCard(card) {
         // who made it: the two values 방주 keeps (community id, Realm id) and the card's own "creator" field
         makers: makersOf(card),
         creator: text(card?.additionalData?.creator || card?.creator).trim().slice(0, 60),
+        // the Realm number the app stamps on a bot it downloads from Realm (exact: the author can be looked up by it)
+        realmId: text(card?.realmId || card?.extentions?.risuRealmImportId).trim().slice(0, 80),
     };
 }
 

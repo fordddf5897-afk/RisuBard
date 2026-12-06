@@ -14,6 +14,8 @@
     import EasyFolderEditor from './EasyFolderEditor.svelte'
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
+    import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
+    import { toast } from 'svelte-sonner'
 
     interface Props {
         onOpenWork: (chaId: string) => void
@@ -47,6 +49,17 @@
     let managingTags = $state(false)
     // 방주: tags that are really a community id or a Realm id are moved into the "who made it" values here.
     let managingMakers = $state(false)
+    // 방주: bots downloaded from Realm inside the app get the entry's "by" name as their Realm id, where none is written.
+    // Looked at when the home opens and when a bot is added. (The toast is raised directly: the app's notify helpers
+    // also close a progress window that may be open, which a background step must not do.)
+    $effect(() => {
+        void DBState.db.characters.length
+        untrack(() => {
+            void fillRealmMakers().then((filled) => {
+                if (filled > 0) toast.success(`Realm 아이디 ${filled}개를 채웠습니다`, { description: 'Realm에서 받은 봇의 만든 사람(by 뒤의 이름)입니다. 작품 화면의 만든 사람에서 고칠 수 있습니다.' })
+            }).catch(() => {})
+        })
+    })
     // On touch screens the chips stick right under the header, so they need its height.
     let headerHeight = $state(0)
 

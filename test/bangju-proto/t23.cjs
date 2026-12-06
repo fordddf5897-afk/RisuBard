@@ -135,4 +135,30 @@ const without = (value, keys) => Object.fromEntries(Object.entries(value).filter
     ok('restoring a bot brings its makers back with it', back.json.moved.length === 1 && JSON.stringify(restored?.extentions?.bangjuMakers) === '{"community":"커뮤길동","realm":"realm_kim"}', JSON.stringify(restored?.extentions));
     const activeSeen = await until(async () => { const got = (await tab.get('/api/bangju/archive/twins')).json; return got.pending === 0 && got.measures?.active?.[restored.chaId]?.mc ? got : null; });
     ok('and the page gets them for a bot in use too', activeSeen?.measures?.active?.[restored.chaId]?.mr === 'realm_kim', JSON.stringify(activeSeen?.measures?.active?.[restored.chaId]));
+
+    // --- Realm ids by the Realm number: the bot keeps the number of the Realm entry it was downloaded from
+    read = await tab.readDb();
+    const realmBot = read.db.characters.find(c => c.name === 'Bot 0011');
+    await tab.patchDb([{ op: 'add', path: `/characters/${read.db.characters.indexOf(realmBot)}/extentions`, value: { risuRealmImportId: 'realm-abc' } }], serverHash(read.db));
+    const withNumber = await until(async () => { const got = (await tab.get('/api/bangju/archive/twins')).json; return got.pending === 0 && got.measures?.active?.[realmBot.chaId]?.ri ? got : null; });
+    ok('the page is told the Realm number of a bot in use, and when its file last changed', withNumber?.measures?.active?.[realmBot.chaId]?.ri === 'realm-abc' && withNumber.measures.active[realmBot.chaId].m > 1700000000000, JSON.stringify(withNumber?.measures?.active?.[realmBot.chaId]));
+    await tab.post('/api/bangju/archive/move', { ids: [realmBot.chaId], direction: 'archive' });
+    tab = await client(base).login();
+    list = (await tab.get('/api/bangju/archive')).json;
+    const keptBot = name => list.archived.find(c => c.name === name);
+    const makersOf = one => ({ community: '', realm: '', ...(one.extentions?.bangjuMakers || {}) });
+    const empty1 = keptBot('Bot 0011').id;
+    const holder = list.archived.find(c => c.id !== empty1 && makersOf(card(c.id)).realm);
+    const keptSeen = await until(async () => { const got = (await tab.get('/api/bangju/archive/twins')).json; return got.pending === 0 && got.measures?.archived?.[empty1]?.ri ? got : null; });
+    ok('and of a kept bot', keptSeen?.measures?.archived?.[empty1]?.ri === 'realm-abc' && !keptSeen.measures.archived[empty1].mr, JSON.stringify(keptSeen?.measures?.archived?.[empty1]));
+    const heldBefore = makersOf(card(holder.id)).realm;
+    const filledIn = await edit([empty1, holder.id], { realmOf: { [empty1]: '  by   kim ', [holder.id]: '다른이름', 'no-such-bot': 'x' } });
+    ok('names by bot are written only where the Realm id is empty (a bot that holder one keeps it)', filledIn.json.changed === 1 && filledIn.json.kept === 1 && makersOf(card(empty1)).realm === 'by kim' && makersOf(card(holder.id)).realm === heldBefore
+        && filledIn.json.now?.[empty1]?.realm === 'by kim', JSON.stringify({ changed: filledIn.json.changed, kept: filledIn.json.kept, now: filledIn.json.now, had: heldBefore }));
+    const asked2 = await edit([empty1], { realmOf: { [empty1]: '또다른이름' } });
+    ok('asking asked2 does not write over what is there', asked2.json.changed === 0 && makersOf(card(empty1)).realm === 'by kim', JSON.stringify(asked2.json).slice(0, 200));
+    const takenBack = await tab.post('/api/bangju/archive/edit/undo', {});
+    ok('and it is taken back like any other edit', takenBack.status === 200 && makersOf(card(empty1)).realm === '' && makersOf(card(holder.id)).realm === heldBefore, `${takenBack.status} ${JSON.stringify(makersOf(card(empty1)))}`);
+    const refused = [await edit([empty1], { realmOf: {} }), await edit([empty1], { realmOf: { [empty1]: 'x'.repeat(61) } }), await edit([empty1], { realmOf: 'x' })];
+    ok('a request without a usable name is refused', refused.every(answer => answer.status === 400), refused.map(answer => answer.status).join());
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

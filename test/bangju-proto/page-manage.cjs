@@ -277,14 +277,14 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('each card says about how many tokens it is and whether it has extra pictures', / 토큰 · 에셋 1장$/.test(extras['Bot 0009']) && / 토큰 · 에셋 없음$/.test(extras['Bot 0010']) && / 토큰 · 에셋 1장$/.test(extras['Bot 0006']),
         JSON.stringify(extras));
     await sortBy('similar');
-    ok('"비슷한 것끼리" brings bots with the same or nearly the same text together, whatever their names', (await names()).startsWith('Bot 0007,Bot 0008,Bot 0009,') && (await heads()) === '비슷한 봇 묶음 · 3개 | 비슷한 봇이 없는 것 · 3개',
+    ok('"비슷한 것끼리" brings bots with the same or nearly the same text together, whatever their names', (await names()).startsWith('Bot 0007,Bot 0008,Bot 0009,') && (await heads()) === '비슷한 봇 묶음 · 3개하나만 남기고 고르기 | 비슷한 봇이 없는 것 · 3개',
         `${await names()} / ${await heads()}`);
     await shot('m5-similar');
     await sortBy('name');
     await press('#folderViewToggle');
     await sortBy('similar');
     ok('with the folder screen on, "비슷한 것끼리" still shows the bots of every folder in one list (the tiles step aside) and says so', (await tiles()) === '' && (await names()).startsWith('Bot 0007,Bot 0008,Bot 0009,')
-        && (await names()).split(',').length === 6 && (await heads()) === '비슷한 봇 묶음 · 3개 | 비슷한 봇이 없는 것 · 3개' && (await text('sortNote')).startsWith('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로'),
+        && (await names()).split(',').length === 6 && (await heads()) === '비슷한 봇 묶음 · 3개하나만 남기고 고르기 | 비슷한 봇이 없는 것 · 3개' && (await text('sortNote')).startsWith('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로'),
         `${await tiles()} / ${await names()} / ${await heads()} / ${await text('sortNote')}`);
     await click('Bot 0007');
     await chord('x'); await chord('v');

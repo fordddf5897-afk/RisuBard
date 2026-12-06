@@ -97,6 +97,8 @@ function client(base, password = 'test1234') {
             const buffer = Buffer.from(await r.arrayBuffer());
             return { status: r.status, type: r.headers.get('content-type') || '', etag: r.headers.get('etag') || '', cache: r.headers.get('cache-control') || '', bytes: buffer.length, buffer };
         },
+        // the headers of a signed-in request (for a test that fetches something itself, such as a download)
+        signed: (extra = {}) => headers(extra),
         async get(url) {
             const r = await rfetch(`${base}${url}`, { headers: headers() });
             const text = await r.text();

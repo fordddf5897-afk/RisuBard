@@ -1,0 +1,279 @@
+'use strict';
+// 보관함 화면의 둘째 묶음, 실제 브라우저:
+//   표 보기(한 줄에 봇 하나, 머리글로 정렬, Realm·커뮤 칸에 바로 적기, 칸의 ✎로 그 봇 하나만 태그·폴더 고치기),
+//   비슷한 봇 묶음에서 하나만 남기고 고르기(중복 정리), Realm 아이디 채우기(Realm 번호로만, 약관 동의가 있을 때만),
+//   "태그 → 만든 사람" 단추의 자리, 목록·그림 내려받기.
+// 사용: node page-table.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
+const fs = require('node:fs'); const path = require('node:path'); const os = require('node:os');
+const puppeteer = require('puppeteer-core');
+const fflate = require('fflate');
+const { client, serverHash } = require('./h.cjs');
+const [base, root] = process.argv.slice(2);
+const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;;) { const got = await check(); if (got) return got; if (Date.now() > end) return got; await sleep(150); } };
+const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}${(k * 7919 + 13) % 100003}`).join(' ');
+(async () => {
+    const tab = await client(base).login();
+    const read = await tab.readDb();
+    const at = name => read.db.characters.findIndex(c => c.name === name);
+    const chaId = name => read.db.characters[at(name)].chaId;
+    const shared = textOf('같은글', 400);
+    const added = Date.UTC(2026, 2, 14, 3);
+    await tab.patchDb([
+        { op: 'add', path: `/characters/${at('Bot 0001')}/tags`, value: ['판타지', '일상'] },
+        { op: 'add', path: `/characters/${at('Bot 0001')}/extentions`, value: { risuRealmImportId: 'realm-1' } },
+        { op: 'add', path: `/characters/${at('Bot 0001')}/creation_date`, value: added },
+        { op: 'add', path: `/characters/${at('Bot 0002')}/extentions`, value: { risuRealmImportId: 'realm-2' } },
+        { op: 'add', path: `/characters/${at('Bot 0003')}/extentions`, value: { bangjuMakers: { community: 'gildong' } } },
+        { op: 'add', path: `/characters/${at('Bot 0004')}/extentions`, value: { risuRealmImportId: 'realm-4', bangjuMakers: { realm: '이미있음' } } },
+        // three bots with the same or nearly the same text (one group of similar bots)
+        { op: 'replace', path: `/characters/${at('Bot 0005')}/desc`, value: shared },
+        { op: 'replace', path: `/characters/${at('Bot 0006')}/desc`, value: shared },
+        { op: 'replace', path: `/characters/${at('Bot 0007')}/desc`, value: shared + ' ' + textOf('덧붙임', 30) },
+        { op: 'replace', path: `/characters/${at('Bot 0008')}/desc`, value: textOf('혼자', 900) },
+        // the others are unlike each other
+        ...[['Bot 0001', '하나'], ['Bot 0002', '두울'], ['Bot 0003', '세엣'], ['Bot 0004', '네엣']].map(([name, seed], n) => ({ op: 'replace', path: `/characters/${at(name)}/desc`, value: textOf(seed, 500 + n * 150) })),
+        { op: 'add', path: `/characters/${at('Bot 0010')}/extentions`, value: { bangjuMakers: { community: '쓰는봇커뮤' } } },
+        { op: 'replace', path: '/characterOrder', value: [
+            { name: '모음', data: [chaId('Bot 0003'), chaId('Bot 0009')], color: 'default', id: 'folder-1' },
+            ...read.db.characters.map(c => c.chaId).filter(id => id !== chaId('Bot 0003') && id !== chaId('Bot 0009')),
+        ] },
+    ], serverHash(read.db));
+    let list = (await tab.get('/api/bangju/archive')).json;
+    const names = ['Bot 0001', 'Bot 0002', 'Bot 0003', 'Bot 0004', 'Bot 0005', 'Bot 0006', 'Bot 0007', 'Bot 0008'];
+    await tab.post('/api/bangju/archive/move', { ids: names.map(name => list.active.find(c => c.name === name).id), direction: 'archive' });
+    const serverList = async () => { list = (await tab.get('/api/bangju/archive')).json; return list; };
+    await serverList();
+    const id = name => list.archived.find(c => c.name === name).id;
+    const card = name => JSON.parse(fs.readFileSync(path.join(root, 'risubard/bangju-archive/characters', id(name), 'metadata.json'), 'utf8'));
+    const makers = name => JSON.stringify(card(name).extentions?.bangjuMakers || {});
+
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('dialog', dialog => dialog.accept());
+    await page.evaluateOnNewDocument(() => {
+        try { if (!localStorage.getItem('bangju.pickedTop')) localStorage.setItem('bangju.pickedTop', '0'); } catch {}
+        // the name the page gives the file it hands to the browser (headless Chrome here saves it under a name of its own)
+        window.savedAs = [];
+        const click = HTMLAnchorElement.prototype.click;
+        HTMLAnchorElement.prototype.click = function () { if (this.download) window.savedAs.push(this.download); return click.call(this); };
+    });
+    // Realm stands in here: one bot is known there, one is gone. What the page sends is kept to look at.
+    const asked = [];
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+        const url = request.url();
+        const hit = url.match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
+        if (!hit) return request.continue();
+        asked.push({ id: decodeURIComponent(hit[1]), headers: request.headers() });
+        if (hit[1] === 'realm-1') return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'realm-1', name: 'x', authorname: 'by_kim', creatorName: '다른이름' }) });
+        return request.respond({ status: 404, contentType: 'text/plain', body: 'not found' });
+    });
+    const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'bangju-dl-'));
+    const cdp = await page.createCDPSession();
+    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await page.setViewport({ width: 1500, height: 1500, deviceScaleFactor: 1 });
+    await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
+    await page.type('#password', 'test1234');
+    await page.click('#loginButton');
+    await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
+    const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
+    const visible = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
+    const press = sel => page.$eval(sel, item => item.click());
+    const open = sel => page.$eval(`#${sel}`, box => box.open);
+    const rows = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).join(','));
+    const done = words => until(async () => (await text('editNote')).includes(words));
+    // one cell of the table by the bot's name and the column's place (0 = the checkbox)
+    const cellText = (name, column) => page.$$eval('#list tr.row', (items, wanted, at) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const cell = row && row.children[at]; return cell ? cell.textContent.trim() : null; }, name, column);
+    const cellValue = (name, kind) => page.$$eval('#list tr.row', (items, wanted, which) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const input = row && row.querySelector(`input[data-kind="${which}"]`); return input ? input.value : null; }, name, kind);
+    const cellHandle = async (name, selector) => (await page.evaluateHandle((wanted, which) => [...document.querySelectorAll('#list tr.row')].find(item => item.querySelector('.name').textContent === wanted).querySelector(which), name, selector)).asElement();
+    const write = async (name, kind, value, key = 'Enter') => {
+        const input = await cellHandle(name, `input[data-kind="${kind}"]`);
+        await input.click();
+        await page.evaluate(box => box.select(), input);
+        await page.keyboard.press('Backspace');
+        if (value) await page.keyboard.type(value);
+        await page.keyboard.press(key);
+    };
+    const pickedNames = () => page.$$eval('#list .row.picked .name', items => items.map(item => item.textContent).join(','));
+
+    await press('#tabArchived');
+    await until(async () => (await page.evaluate(() => document.querySelectorAll('#list .row').length)) > 0);
+    // --- where things are
+    const chips = await page.$$eval('.chips-row.tools > *', items => items.filter(item => !item.classList.contains('hidden')).map(item => item.id));
+    ok('"태그 → 만든 사람" is the first chip of the row in the archive tab', chips[0] === 'moveTagChip', chips.join());
+    await until(async () => (await visible('realmFillChip')), 20000);
+    ok('bots that carry a Realm number and no Realm id are counted on a chip (a bot that has one already is not)', (await text('realmFillChip')) === 'Realm 아이디 채우기 2개', await text('realmFillChip'));
+
+    // --- the table
+    await press('#viewTable');
+    await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 8, { timeout: 15000 });
+    const heads = await page.$$eval('#list thead th', items => items.map(item => item.textContent.trim()).filter(Boolean).join(' | '));
+    ok('the table has one line per bot and a column per value; the column it is sorted by is marked', heads === '이름 | Realm 아이디 | 커뮤 아이디 | 폴더 | 태그 | 토큰 | 에셋 | 용량 ⇅ | 채팅 · 마지막 대화 | 추가한 날짜 | 수정 날짜'
+        && await page.$eval('#viewTable', b => b.getAttribute('aria-pressed')) === 'true', heads);
+    ok('it lists the bots of every folder (no folder tiles; the folder is a column) and the folder screen switch steps aside', (await page.$$eval('#list .tile', items => items.length)) === 0
+        && (await cellText('Bot 0003', 5)).startsWith('모음') && !(await visible('folderViewToggle')) && await page.evaluate(() => localStorage.getItem('bangju.view')) === 'table', await cellText('Bot 0003', 5));
+    const day = time => new Date(time).toLocaleDateString('ko-KR', { year: '2-digit', month: 'numeric', day: 'numeric' });
+    await until(async () => (await cellText('Bot 0001', 11)) !== '');
+    ok('the values are there: makers, tags, tokens, the day it was added and the day its file last changed', (await cellValue('Bot 0003', 'community')) === 'gildong' && (await cellValue('Bot 0004', 'realm')) === '이미있음'
+        && (await cellText('Bot 0001', 6)).startsWith('판타지, 일상') && /\d/.test(await cellText('Bot 0001', 7)) && (await cellText('Bot 0001', 11)) === day(added) && (await cellText('Bot 0001', 12)) === day(Date.now()),
+        `${await cellText('Bot 0001', 6)} / ${await cellText('Bot 0001', 7)} / ${await cellText('Bot 0001', 11)} / ${await cellText('Bot 0001', 12)}`);
+
+    // --- writing in a cell
+    await write('Bot 0005', 'realm', 'realm_lee');
+    await done('Bot 0005 — Realm 아이디 "realm_lee": 적었습니다.');
+    ok('typing in a Realm cell and pressing Enter writes that one bot', makers('Bot 0005') === '{"realm":"realm_lee"}' && makers('Bot 0006') === '{}' && await visible('undoButton'), `${makers('Bot 0005')} / ${await text('editNote')}`);
+    ok('what was written is offered when typing in the other cells', (await page.$$eval('#knownRealm option', items => items.map(item => item.value).join())) === '이미있음,realm_lee'
+        || (await page.$$eval('#knownRealm option', items => items.map(item => item.value).sort().join())) === ['realm_lee', '이미있음'].sort().join(), await page.$$eval('#knownRealm option', items => items.map(item => item.value).join()));
+    await write('Bot 0006', 'community', '커뮤 길동');
+    await done('Bot 0006 — 커뮤 아이디 "커뮤 길동": 적었습니다.');
+    await write('Bot 0006', 'realm', 'zzz', 'Escape');
+    await sleep(300);
+    ok('the other cell works the same; Esc leaves the cell as it was and writes nothing', makers('Bot 0006') === '{"community":"커뮤 길동"}' && (await cellValue('Bot 0006', 'realm')) === '', `${makers('Bot 0006')} / ${await cellValue('Bot 0006', 'realm')}`);
+    await write('Bot 0005', 'realm', '');
+    await done('Bot 0005 — Realm 아이디 비움: 적었습니다.');
+    ok('emptying a cell takes the value off the bot', makers('Bot 0005') === '{}' && (await cellValue('Bot 0005', 'realm')) === '', makers('Bot 0005'));
+    await press('#undoButton');
+    await until(async () => makers('Bot 0005') === '{"realm":"realm_lee"}');
+    await until(async () => (await cellValue('Bot 0005', 'realm')) === 'realm_lee');
+    ok('"방금 고친 것 되돌리기" takes the last cell back', makers('Bot 0005') === '{"realm":"realm_lee"}' && (await cellValue('Bot 0005', 'realm')) === 'realm_lee', `${makers('Bot 0005')} / ${await cellValue('Bot 0005', 'realm')}`);
+
+    // --- picking and sorting
+    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
+    await page.keyboard.down('Shift');
+    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
+    await page.keyboard.up('Shift');
+    await sleep(200);
+    const pickedBefore = await pickedNames();
+    ok('a click on a line picks it (not on a cell being written), Shift+click picks the range', pickedBefore.split(',').length >= 2 && pickedBefore.includes('Bot 0001') && pickedBefore.includes('Bot 0002') && (await text('selected')).includes('개 고름'), `${pickedBefore} / ${await text('selected')}`);
+    await press('#selectNone');
+    await press('#list thead button[data-column="name"]');
+    await sleep(200);
+    const byName = await rows();
+    await press('#list thead button[data-column="name"]');
+    await sleep(200);
+    ok('a click on a heading sorts by that column, a second click turns it over', byName === names.join(',') && (await rows()) === [...names].reverse().join(',') && await page.$eval('#sort', box => box.value) === 'name', `${byName} / ${await rows()}`);
+    await press('#list thead button[data-column="changed"]');
+    // (the server reads a changed file again within a few seconds; the table follows when the values arrive)
+    await until(async () => (await rows()).startsWith('Bot 0005,Bot 0006'), 12000);
+    ok('"수정 날짜" puts the bot whose file changed last on top', (await rows()).startsWith('Bot 0005,Bot 0006') && await page.$eval('#sort', box => box.value) === 'changed' && (await text('sortFlip')) === '⇅ 최근에 바뀐 것부터', `${await rows()} / ${await text('sortFlip')}`);
+    await press('#list thead button[data-column="name"]');
+    await press('#list thead button[data-column="name"]');
+    await sleep(200);
+
+    // --- the pencil in a cell works on that one bot, whatever is picked
+    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0007', 'td:nth-child(7) .pen')).click();
+    await page.waitForFunction(() => document.getElementById('tagsDialog').open);
+    ok('the pencil in the tag cell opens the tag window for that one bot', (await text('tagsNote')).startsWith('고른 보관 봇 1개'), await text('tagsNote'));
+    await page.type('#tagsInput', '새태그');
+    await press('#tagsApply');
+    await done('태그 넣기 [새태그]: 바뀐 봇 1개');
+    await sleep(400);
+    ok('only that bot got the tag, and what was picked stays picked', JSON.stringify(card('Bot 0007').tags || []) === '["새태그"]' && !(card('Bot 0001').tags || []).includes('새태그') && !(card('Bot 0002').tags || []).includes('새태그')
+        && (await pickedNames()) === 'Bot 0001,Bot 0002' && (await cellText('Bot 0007', 6)).startsWith('새태그'), `${JSON.stringify(card('Bot 0007').tags)} / ${await pickedNames()} / ${await cellText('Bot 0007', 6)}`);
+    await (await cellHandle('Bot 0008', 'td:nth-child(6) .pen')).click();
+    await page.waitForFunction(() => document.getElementById('folderDialog').open);
+    await page.select('#folderChoice', 'folder-1');
+    await press('#folderApply');
+    await done('들어갈 폴더 정하기');
+    await sleep(400);
+    await serverList();
+    const folderOf = name => list.archived.find(c => c.name === name).folderId || '';
+    ok('the pencil in the folder cell moves that one bot', folderOf('Bot 0008') === 'folder-1' && folderOf('Bot 0001') === '' && folderOf('Bot 0002') === '' && (await cellText('Bot 0008', 5)).startsWith('모음') && (await pickedNames()) === 'Bot 0001,Bot 0002',
+        `${folderOf('Bot 0008')}/${folderOf('Bot 0001')} ${await cellText('Bot 0008', 5)} / ${await pickedNames()}`);
+    await press('#selectNone');
+
+    // --- duplicates: similar bots side by side, all but one of a group picked with one button
+    ok('the button for all groups is only there while similar bots are grouped', !(await visible('sparesChip')));
+    await page.select('#sort', 'similar');
+    await page.$eval('#sort', box => box.dispatchEvent(new Event('change')));
+    await until(async () => (await page.$$eval('#list tr.group', items => items.length)) === 2);
+    const groups = await page.$$eval('#list tr.group', items => items.map(item => item.textContent.trim()).join(' | '));
+    ok('"비슷한 것끼리" in the table: the group of similar bots has a button on its heading', groups === '비슷한 봇 묶음 · 3개하나만 남기고 고르기 | 비슷한 봇이 없는 것 · 5개' && (await rows()).startsWith('Bot 0005,Bot 0006,Bot 0007,') && await visible('sparesChip'), `${groups} / ${await rows()}`);
+    await press('#list tr.group .group-pick');
+    await done('비슷한 봇 묶음 1개에서 2개를 골랐습니다');
+    ok('it picks all of the group but the bot talked to last, and only picks', (await pickedNames()) === 'Bot 0005,Bot 0006' && (await text('editNote')).includes('"휴지통으로"를 누르면') && (await serverList()).archived.length === 8,
+        `${await pickedNames()} / ${await text('editNote')}`);
+    await press('#selectNone');
+    await press('#sparesChip');
+    await done('비슷한 봇 묶음 1개에서 2개를 골랐습니다');
+    ok('the chip does the same for every group at once', (await pickedNames()) === 'Bot 0005,Bot 0006', await pickedNames());
+
+    // --- the download
+    await press('#catalogChip');
+    await page.waitForFunction(() => document.getElementById('catalogDialog').open);
+    ok('the download window offers the whole tab or what is picked (what is picked first, when something is)', (await text('catalogAll')) === '보관함 전체 8개' && (await text('catalogPicked')) === '고른 것만 2개'
+        && await page.$eval('#catalogPicked', b => b.getAttribute('aria-pressed')) === 'true' && (await text('catalogNote')) === '봇 2개를 담습니다.', `${await text('catalogAll')} / ${await text('catalogPicked')} / ${await text('catalogNote')}`);
+    await press('#catalogApply');
+    await done('목록·그림을 내려받았습니다: 봇 2개');
+    const file = await until(() => fs.readdirSync(downloads).find(name => !name.endsWith('.crdownload')), 30000);
+    await sleep(500);
+    const savedAs = (await page.evaluate(() => window.savedAs)).join();
+    const packed = file ? fflate.unzipSync(new Uint8Array(fs.readFileSync(path.join(downloads, file)))) : {};
+    const lines = packed['목록.csv'] ? fflate.strFromU8(packed['목록.csv']).split('\r\n').filter(Boolean) : [];
+    ok('one zip comes down, named for the tab and the day, with the picked bots in it', /^방주-보관함-\d{4}-\d\d-\d\d\.zip$/.test(savedAs) && lines.length === 3 && lines[1].startsWith('"Bot 0005","realm_lee"') && lines[2].startsWith('"Bot 0006","","커뮤 길동"')
+        && Object.keys(packed).includes('그림/Bot 0005 - realm_lee.txt') && Object.keys(packed).includes('그림/Bot 0006 - 커뮤 길동.png') && !(await open('catalogDialog')), `${savedAs} (${file}) / ${lines.slice(1).join(' / ').slice(0, 200)} / ${Object.keys(packed).join(' | ')}`);
+    await press('#selectNone');
+
+    // --- Realm ids by the Realm number
+    await press('#realmFillChip');
+    await sleep(300);
+    ok('without the terms of use accepted in this browser, Realm is not asked', asked.length === 0 && (await text('editNote')).startsWith('Realm에 묻지 않았습니다'), `${asked.length} / ${await text('editNote')}`);
+    await page.evaluate(() => localStorage.setItem('tos2', 'true'));
+    await press('#realmFillChip');
+    await done('Realm 아이디 채우기: 채운 봇 1개');
+    await sleep(400);
+    ok('with it, each waiting bot is looked up by its Realm number and the "by" name is written where the cell was empty', makers('Bot 0001') === '{"realm":"by_kim"}' && makers('Bot 0002') === '{}' && makers('Bot 0004') === '{"realm":"이미있음"}'
+        && asked.map(item => item.id).sort().join() === 'realm-1,realm-2' && (await text('editNote')).includes('Realm에서 찾지 못한 봇 1개'), `${makers('Bot 0001')} ${makers('Bot 0002')} ${makers('Bot 0004')} / ${asked.map(item => item.id).join()} / ${await text('editNote')}`);
+    ok('nothing about the login or this page\'s address goes with the question', asked.length === 2 && asked.every(item => !item.headers['risu-auth'] && !item.headers.referer && !item.headers.cookie), JSON.stringify(asked.map(item => [item.headers.referer, item.headers.cookie, item.headers['risu-auth']])));
+    ok('the chip goes away when no bot is waiting (the one Realm does not know is not asked again here)', !(await visible('realmFillChip')) && (await cellValue('Bot 0001', 'realm')) === 'by_kim', await cellValue('Bot 0001', 'realm'));
+    await press('#undoButton');
+    await until(async () => makers('Bot 0001') === '{}');
+    ok('and it can be taken back', makers('Bot 0001') === '{}', makers('Bot 0001'));
+
+    // --- "태그 → 만든 사람" from the makers window
+    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
+    await press('#makersButton');
+    await page.waitForFunction(() => document.getElementById('makersDialog').open);
+    await press('#makersMoveTag');
+    await sleep(200);
+    ok('the makers window has a way to "태그 → 만든 사람"', await open('moveTagDialog') && !(await open('makersDialog')));
+    await press('#moveTagCancel');
+    await press('#selectNone');
+
+    // --- bots in use: the same table, read only for what the app edits
+    await press('#tabActive');
+    await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 4, { timeout: 15000 });
+    await until(async () => (await cellText('Bot 0010', 4)) === '쓰는봇커뮤');
+    ok('bots in use show in the same table; their makers and tags are read only here, the folder can be changed', (await cellText('Bot 0010', 4)) === '쓰는봇커뮤' && (await page.$$eval('#list tr.row input[data-kind]', items => items.length)) === 0
+        && (await page.$$eval('#list tr.row td:nth-child(7) .pen', items => items.length)) === 0 && (await page.$$eval('#list tr.row td:nth-child(6) .pen', items => items.length)) === 4 && (await cellText('Bot 0009', 5)).startsWith('모음')
+        && (await text('sortNote')).includes('쓰는 봇의 만든 사람과 태그는 앱(간편 홈)에서 고칩니다'), `${await cellText('Bot 0010', 4)} / ${await text('sortNote')}`);
+    await press('#catalogChip');
+    await page.waitForFunction(() => document.getElementById('catalogDialog').open);
+    ok('the download is offered for the bots in use too', (await text('catalogAll')) === '쓰는 것 전체 4개' && await page.$eval('#catalogPicked', b => b.disabled), await text('catalogAll'));
+    await press('#catalogCancel');
+
+    // --- the trash has no table: it shows as lines
+    await press('#tabArchived');
+    await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 8, { timeout: 15000 });
+    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
+    await press('#trashButton');
+    await done('휴지통으로 옮기기');
+    await press('#tabTrash');
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 1, { timeout: 15000 });
+    ok('the trash is shown as lines while the table is chosen', await page.$eval('#list', box => box.className.includes('lines') && !box.querySelector('table')) && (await rows()) === 'Bot 0002', await page.$eval('#list', box => box.className));
+    await press('#viewCards');
+    await press('#tabArchived');
+    await page.select('#sort', 'name');
+    await page.$eval('#sort', box => box.dispatchEvent(new Event('change')));
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length > 0 && !document.querySelector('#list table'), { timeout: 15000 });
+    ok('back to cards: the folder screen and its tiles return', (await page.$$eval('#list .tile', items => items.length)) > 0 && await visible('folderViewToggle'));
+    ok('no script errors', errors.length === 0, errors.join(' | '));
+    await browser.close();
+    fs.rmSync(downloads, { recursive: true, force: true });
+})().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

@@ -528,6 +528,50 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the app opens on the home once more', await open());
     await typeInto('input[type=search]', '');
 
+    // --- Realm ids by themselves: a bot downloaded from Realm inside the app carries the entry's number;
+    // the home asks Realm for the "by" name of such bots and writes it where no Realm id is written.
+    const apiR = await client(base).login();
+    const readR = await apiR.readDb();
+    const plainBots = readR.db.characters.filter(c => c.type !== 'group' && !c.trashTime && c.name !== 'Bot 0011' && !c.extentions?.bangjuMakers && !c.extentions?.bangju).slice(0, 2);
+    const atR = bot => readR.db.characters.indexOf(bot);
+    await apiR.patchDb([
+        { op: 'add', path: `/characters/${atR(plainBots[0])}/realmId`, value: 'realm-a' },
+        { op: 'add', path: `/characters/${atR(plainBots[1])}/extentions`, value: { ...(plainBots[1].extentions || {}), risuRealmImportId: 'realm-b' } },
+        // this one has a Realm id written already ("단독"): it is not asked about
+        { op: 'add', path: `/characters/${readR.db.characters.findIndex(c => c.name === 'Bot 0011')}/realmId`, value: 'realm-c' },
+    ], serverHash(readR.db));
+    const askedRealm = [];
+    const onRealm = request => {
+        const hit = request.url().match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
+        if (!hit) return request.continue().catch(() => {});
+        askedRealm.push({ id: decodeURIComponent(hit[1]), headers: request.headers() });
+        if (hit[1] === 'realm-a') return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'realm-a', authorname: 'by_realm_kim', creatorName: 'account' }) });
+        return request.respond({ status: 404, contentType: 'text/plain', body: 'not found' });
+    };
+    await page.setRequestInterception(true);
+    page.on('request', onRealm);
+    await page.evaluate(() => { localStorage.removeItem('tos2'); localStorage.removeItem('bangju.realmTried'); });
+    const openedPlain = await open();
+    await sleep(1500);
+    ok('without the terms of use accepted in this browser, Realm is not asked about anything', openedPlain && askedRealm.length === 0 && !savedMakers()[plainBots[0].name], `${askedRealm.length} ${JSON.stringify(savedMakers()[plainBots[0].name])}`);
+    await page.evaluate(() => localStorage.setItem('tos2', 'true'));
+    const openedAgreed = await open();
+    // (the note on screen goes away after a few seconds: it is looked for first, the saved file after)
+    const realmToast = await until(() => page.evaluate(() => [...document.querySelectorAll('[data-sonner-toast]')].map(item => item.textContent).filter(text => text.includes('Realm')).join(' | ')), 15000);
+    const filledByRealm = await until(async () => (savedMakers()[plainBots[0].name]?.realm === 'by_realm_kim' ? savedMakers() : null));
+    ok('with it, a bot with a Realm number and no Realm id gets the "by" name, and the home says so', openedAgreed && filledByRealm?.[plainBots[0].name]?.realm === 'by_realm_kim' && String(realmToast).includes('Realm 아이디 1개를 채웠습니다'),
+        `${JSON.stringify(filledByRealm?.[plainBots[0].name])} / toast: ${realmToast}`);
+    ok('a bot that has a Realm id is not asked about and keeps it; one Realm does not know stays empty', askedRealm.map(item => item.id).sort().join() === 'realm-a,realm-b'
+        && filledByRealm?.['Bot 0011']?.realm === '단독' && !filledByRealm?.[plainBots[1].name], `${askedRealm.map(item => item.id).join()} / ${JSON.stringify(filledByRealm?.['Bot 0011'])} / ${JSON.stringify(filledByRealm?.[plainBots[1].name])}`);
+    ok('only the number of the entry goes out (no login, no cookie, not this page\'s address)', askedRealm.length === 2 && askedRealm.every(item => !item.headers['risu-auth'] && !item.headers.cookie && !item.headers.referer && !item.headers.authorization),
+        JSON.stringify(askedRealm.map(item => Object.keys(item.headers).filter(key => !key.startsWith('sec-')))));
+    const openedOnceMore = await open();
+    await sleep(1500);
+    const triedKept = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('bangju.realmTried') || '{}')));
+    ok('the bot Realm did not know is triedKept and not asked about again on the next visit', openedOnceMore && askedRealm.length === 2 && triedKept.join() === plainBots[1].chaId, `${askedRealm.length} / ${triedKept.join()}`);
+    page.off('request', onRealm);
+    await page.setRequestInterception(false);
+
     // E3 and the archive link in easy-mode settings
     await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());
     await page.waitForSelector('[data-easy-open-modules]', { timeout: 10000 });

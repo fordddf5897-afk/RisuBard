@@ -19,6 +19,8 @@ const { collectDatabaseAssetReferences, collectNestedAssetReferences } = require
 const { atomicWriteJson } = require('../file-store.cjs');
 const tagEdit = require('./tag-edit.cjs');
 const makersEdit = require('./makers.cjs');
+const catalog = require('./catalog.cjs');
+const { measureCard } = require('./measure.cjs');
 const appFolders = require('./app-folders.cjs');
 
 // 봇을 넣거나 지울 때 앱이 한 번에 서버로 보낼 수 있는 한도(server.cjs의 express.json 한도).
@@ -354,7 +356,7 @@ function registerBangjuArchiveRoutes(app, {
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -648,35 +650,37 @@ function registerBangjuArchiveRoutes(app, {
         job.catch(() => {}).finally(() => smallMaking.delete(file));
         return job;
     }
+    // Where the cover of a bot is: its name, a stamp that changes with it, and a way to read it. name '' = the bot has no cover.
+    function coverSource(id) {
+        const kept = archive.archivedCoverPath(id);
+        if (kept) {
+            const stat = fs.statSync(kept);
+            return { name: kept, stamp: `${stat.size}-${Math.round(stat.mtimeMs)}`, read: () => fs.readFileSync(kept) };
+        }
+        const stored = archive.listArchived().find(entry => entry.id === id);
+        const name = stored ? (stored.image || '') : (factsOf(id)?.image || '');
+        if (name && kv?.get) return { name, stamp: String(kv.updatedAt ? (kv.updatedAt(`assets/${name}`) ?? '') : ''), read: () => kv.get(`assets/${name}`) };
+        return { name: '', stamp: '', read: () => null };
+    }
+    // The small cover of a bot (WebP, made once and kept), or null when there is none or it cannot be made.
+    async function smallCoverOf(id) {
+        if (typeof vips !== 'function') return null;
+        const { name, stamp, read } = coverSource(id);
+        if (!name) return null;
+        // One small file per picture (not per bot): bots that share a cover share it.
+        const key = crypto.createHash('sha256').update(name).digest('hex').slice(0, 32);
+        const file = path.join(smallDirectory, `a${SMALL_SIDE}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
+        try { return await smallCover(file, read); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); return null; }
+    }
     app.get('/api/bangju/archive/cover/:id', async (req, res) => {
         if (!await auth(req, res)) return;
         try {
             const id = String(req.params.id || '');
             const wantSmall = req.query.small === '1' && typeof vips === 'function';
             let bytes = null;
-            let name = '';
-            let stamp = '';
-            let read = () => null;
-            const kept = archive.archivedCoverPath(id);
-            if (kept) {
-                name = kept;
-                const stat = fs.statSync(kept);
-                stamp = `${stat.size}-${Math.round(stat.mtimeMs)}`;
-                read = () => fs.readFileSync(kept);
-            } else {
-                const stored = archive.listArchived().find(entry => entry.id === id);
-                name = stored ? (stored.image || '') : (factsOf(id)?.image || '');
-                if (name && kv?.get) {
-                    stamp = String(kv.updatedAt ? (kv.updatedAt(`assets/${name}`) ?? '') : '');
-                    read = () => kv.get(`assets/${name}`);
-                }
-            }
+            const { name, read } = coverSource(id);
             if (wantSmall && name) {
-                // One small file per picture (not per bot): bots that share a cover share it.
-                const key = crypto.createHash('sha256').update(name).digest('hex').slice(0, 32);
-                const file = path.join(smallDirectory, `a${SMALL_SIDE}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
-                let small = null;
-                try { small = await smallCover(file, read); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); }
+                const small = await smallCoverOf(id);
                 if (!small) return res.status(404).set('Cache-Control', 'no-store').json({ error: 'No small cover' });
                 return res.set('Cache-Control', 'private, max-age=604800').set('X-Content-Type-Options', 'nosniff').type('image/webp').send(small);
             }
@@ -687,6 +691,85 @@ function registerBangjuArchiveRoutes(app, {
         } catch (error) {
             logger?.warn?.('[Bangju archive] Cover unavailable', error);
             res.status(404).json({ error: 'No cover image' });
+        }
+    });
+
+    // 목록·섬네일 내려받기: 압축 파일 하나(봇마다 작은 표지, 엑셀·CSV 목록, NAS 없이 여는 표). 읽기만 한다.
+    // { tab: 'archived' | 'active', ids?: [...] }: ids가 없으면 그 탭의 봇 전부.
+    const asTime = value => (typeof value === 'number' ? value : (Date.parse(value) || 0));
+    // The picture that goes into the download: the small cover as a JPEG (every file manager shows those), the small WebP
+    // itself when it cannot be converted, and the cover file as it is when no small one can be made (a format the picture tool does not read).
+    async function exportCover(id) {
+        const small = await smallCoverOf(id);
+        if (!small) {
+            try {
+                const { name, read } = coverSource(id);
+                const bytes = name ? await read() : null;
+                const ext = path.extname(name).slice(1).toLowerCase();
+                return bytes && bytes.length && COVER_TYPES[ext] ? { bytes: Buffer.from(bytes), ext } : null;
+            } catch { return null; }
+        }
+        try {
+            const library = await vips();
+            const image = library.Image.newFromBuffer(Buffer.from(small));
+            let flat = null;
+            try {
+                flat = image.hasAlpha() ? image.flatten({ background: [32, 35, 49] }) : null;
+                return { bytes: Buffer.from((flat || image).writeToBuffer('.jpg', { Q: 85 })), ext: 'jpg' };
+            } finally { if (flat) flat.delete(); image.delete(); }
+        } catch { return { bytes: Buffer.from(small), ext: 'webp' }; }
+    }
+    app.post('/api/bangju/archive/catalog', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const tab = req.body?.tab === 'active' ? 'active' : 'archived';
+        const wanted = Array.isArray(req.body?.ids) ? new Set(req.body.ids.filter(id => typeof id === 'string')) : null;
+        try {
+            const startedAt = performance.now();
+            const stored = archive.listArchived();
+            const placement = folderMap();
+            const folderNames = new Map(allFolders(placement).map(folder => [folder.id, folder.name]));
+            const listed = tab === 'active'
+                ? listActive(stored, placement).map(item => ({ ...item, file: path.join(dataRoot, repository.characterDirectoryPath(item.id), 'metadata.json') }))
+                : stored.map(entry => ({
+                    id: entry.id, name: entry.name, cardBytes: entry.cardBytes, chats: entry.chats, lastChatAt: lastChatAt(entry.sidebar), archivedAt: entry.archivedAt,
+                    tags: entry.tags || [], folderId: entry.order?.folderId || '', folderName: entry.order?.folderName || '', file: archive.archivedCardFile(entry),
+                }));
+            const chosen = wanted && wanted.size ? listed.filter(item => wanted.has(item.id)) : listed;
+            if (!chosen.length) return res.status(400).json({ error: 'Nothing to export' });
+            const measured = twins.measures()[tab] || {};
+            // Each bot's own file is read for what the list does not carry: every tag, the makers, the first lines of the description.
+            const rowOf = item => {
+                let card = null;
+                let changedAt = 0;
+                try { changedAt = fs.statSync(item.file).mtimeMs; card = JSON.parse(fs.readFileSync(item.file, 'utf8')); } catch { card = null; }
+                const seen = measured[item.id] || {};
+                const fresh = !measured[item.id] && card ? measureCard(card) : null;
+                const makers = card ? makersEdit.makersOf(card) : { community: seen.mc || '', realm: seen.mr || '' };
+                return {
+                    id: item.id, name: (card && typeof card.name === 'string' ? card.name : item.name) || '',
+                    realm: makers.realm, community: makers.community,
+                    creator: card ? String(card.additionalData?.creator || card.creator || '').trim().slice(0, 60) : (seen.cr || ''),
+                    folder: item.folderId ? (folderNames.get(item.folderId) || item.folderName || '') : '',
+                    tags: card ? [...new Set((Array.isArray(card.tags) ? card.tags : []).map(tag => tagEdit.clean(String(tag ?? ''))).filter(Boolean))] : (item.tags || []),
+                    tokens: fresh ? fresh.tokens : (seen.t || 0), assets: fresh ? fresh.assets : (seen.a || 0),
+                    bytes: item.cardBytes || 0, chats: item.chats || 0,
+                    addedAt: fresh ? fresh.createdAt : (seen.c || 0), changedAt, lastChatAt: asTime(item.lastChatAt), archivedAt: asTime(item.archivedAt),
+                    description: card && typeof card.desc === 'string' ? card.desc.slice(0, 600) : '',
+                };
+            };
+            const title = tab === 'active' ? '방주 · 쓰는 봇 목록' : '방주 · 보관함 목록';
+            // The answer starts at once and grows bot by bot (nothing waits for the whole list to be read first).
+            res.status(200).set({
+                'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+                'Content-Disposition': `attachment; filename="bangju-${tab}-${catalog.day(Date.now())}.zip"`,
+            });
+            const result = await catalog.write({ items: chosen, rowOf, title, withArchived: tab === 'archived', coverOf: row => exportCover(row.id), out: chunk => res.write(Buffer.from(chunk)) });
+            res.end();
+            logger?.info?.(`[Bangju archive] catalog ${tab}: ${result.bots} bot(s), ${result.pictures} picture(s), ${elapsed(startedAt)}ms`);
+        } catch (error) {
+            logger?.warn?.('[Bangju archive] catalog failed', error);
+            if (!res.headersSent) res.status(500).json({ error: String(error?.message || error) });
+            else res.destroy();
         }
     });
 
