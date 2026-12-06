@@ -161,4 +161,35 @@ const without = (value, keys) => Object.fromEntries(Object.entries(value).filter
     ok('and it is taken back like any other edit', takenBack.status === 200 && makersOf(card(empty1)).realm === '' && makersOf(card(holder.id)).realm === heldBefore, `${takenBack.status} ${JSON.stringify(makersOf(card(empty1)))}`);
     const refused = [await edit([empty1], { realmOf: {} }), await edit([empty1], { realmOf: { [empty1]: 'x'.repeat(61) } }), await edit([empty1], { realmOf: 'x' })];
     ok('a request without a usable name is refused', refused.every(answer => answer.status === 400), refused.map(answer => answer.status).join());
+
+    // --- pairs: "this Realm id and this community id are one maker". The page sends the pairs it is sure of;
+    // a bot that ends up with one id of a pair and nothing in the other box gets the other id. Never over a value.
+    list = (await tab.get('/api/bangju/archive')).json;
+    const four = list.archived.slice(0, 4).map(c => c.id);
+    await edit(four, { set: { community: '', realm: '' } });
+    await edit([four[1]], { set: { community: '이미있는값' } });
+    await edit([four[2]], { set: { community: '짝커뮤' } });
+    const pairSet = await edit([four[0], four[1]], { set: { realm: 'pair_kim' }, pairs: [{ realm: ' pair_kim ', community: '짝커뮤' }] });
+    ok('an id written with its pair: the empty box beside it is filled, a box that has a value is left alone', pairSet.status === 200 && pairSet.json.changed === 2
+        && JSON.stringify(makersOf(card(four[0]))) === '{"community":"짝커뮤","realm":"pair_kim"}' && JSON.stringify(makersOf(card(four[1]))) === '{"community":"이미있는값","realm":"pair_kim"}'
+        && pairSet.json.now?.[four[0]]?.community === '짝커뮤', `${pairSet.status} ${JSON.stringify(makersOf(card(four[0])))} ${JSON.stringify(makersOf(card(four[1])))} / ${JSON.stringify(pairSet.json.now)}`);
+    const pairBack = await tab.post('/api/bangju/archive/edit/undo', {});
+    ok('one step back takes both values of that edit away', pairBack.status === 200 && JSON.stringify(makersOf(card(four[0]))) === '{"community":"","realm":""}' && JSON.stringify(makersOf(card(four[1]))) === '{"community":"이미있는값","realm":""}',
+        `${pairBack.status} ${JSON.stringify(makersOf(card(four[0])))} ${JSON.stringify(makersOf(card(four[1])))}`);
+    // pairs alone, over many bots: only a bot with one id of a pair is touched, in either direction
+    await edit([four[0]], { set: { realm: 'pair_kim' } });
+    const pairsOnly = await edit(four, { pairs: [{ realm: 'pair_kim', community: '짝커뮤' }, { realm: 'nobody', community: '없는커뮤' }] });
+    ok('pairs alone fill the bots that have one id of a pair (Realm → community and community → Realm) and no other bot', pairsOnly.status === 200 && pairsOnly.json.changed === 2 && pairsOnly.json.unchanged === 2
+        && JSON.stringify(makersOf(card(four[0]))) === '{"community":"짝커뮤","realm":"pair_kim"}' && JSON.stringify(makersOf(card(four[2]))) === '{"community":"짝커뮤","realm":"pair_kim"}'
+        && JSON.stringify(makersOf(card(four[1]))) === '{"community":"이미있는값","realm":""}' && JSON.stringify(makersOf(card(four[3]))) === '{"community":"","realm":""}',
+        `${pairsOnly.status} ${pairsOnly.json.changed}/${pairsOnly.json.unchanged} ${four.map(id => JSON.stringify(makersOf(card(id)))).join(' ')}`);
+    const emptied = await edit([four[0]], { set: { community: '' } });
+    ok('an emptied box stays empty when no pair is sent with it', emptied.json.changed === 1 && JSON.stringify(makersOf(card(four[0]))) === '{"community":"","realm":"pair_kim"}', JSON.stringify(makersOf(card(four[0]))));
+    const guess = [
+        await edit(four, { pairs: [{ realm: 'pair_kim', community: '짝커뮤' }, { realm: 'pair_kim', community: '다른커뮤' }] }),
+        await edit(four, { pairs: [{ realm: 'a', community: '짝커뮤' }, { realm: 'b', community: '짝커뮤' }] }),
+        await edit(four, { pairs: [{ realm: 'a' }] }), await edit(four, { pairs: [] }), await edit(four, { pairs: 'x' }),
+    ];
+    ok('a list in which an id stands in two pairs is refused whole (nothing is filled by a guess), and so is a pair with one id', guess.every(answer => answer.status === 400)
+        && JSON.stringify(makersOf(card(four[0]))) === '{"community":"","realm":"pair_kim"}', guess.map(answer => answer.status).join());
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

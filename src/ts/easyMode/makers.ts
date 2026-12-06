@@ -12,10 +12,19 @@ export const MAKER_NAMES: Record<MakerKind, string> = { community: '커뮤 아�
 export const MAX_MAKER_LENGTH = 60
 
 export interface Makers { community: string; realm: string }
-/** What may be asked for: written values ('' clears one, a kind left out stays), or a tag moved into one value. */
+/**
+ * 짝: "이 Realm 아이디와 이 커뮤 아이디는 같은 사람". 둘 다 적힌 봇에서 알아낸다(knownPairs).
+ * A change may carry pairs: after it, a bot that has one id of a pair and nothing in the other box gets the other id.
+ */
+export interface MakerPair { realm: string; community: string }
+/**
+ * What may be asked for: written values ('' clears one, a kind left out stays), or a tag moved into one value —
+ * and beside either, or alone, pairs to fill the empty box of.
+ */
 export type MakersChange =
-    | { set: Partial<Makers> }
-    | { fromTag: { tag: string; kind: MakerKind; drop: boolean }; overwrite: boolean }
+    | { set: Partial<Makers>; pairs?: readonly MakerPair[] }
+    | { fromTag: { tag: string; kind: MakerKind; drop: boolean }; overwrite: boolean; pairs?: readonly MakerPair[] }
+    | { pairs: readonly MakerPair[] }
 
 interface CardLike { tags?: unknown; extentions?: Record<string, unknown> | null }
 
@@ -46,20 +55,81 @@ export function withMakers(extentions: Record<string, unknown> | null | undefine
  */
 export function planMakers(card: CardLike, change: MakersChange): { changed: boolean; kept: boolean; makers: Makers; dropTag: string | null } {
     const makers = makersOf(card)
-    const same = { changed: false, kept: false, makers, dropTag: null }
+    const next = { ...makers }
+    let kept = false
+    let dropTag: string | null = null
+    // touched: the change itself wrote a value into this bot. Pairs sent beside a change go only to such bots:
+    // a tag moved in one bot must not fill the boxes of the others. Pairs sent alone go to every bot named.
+    let touched = !('fromTag' in change) && !('set' in change)
     if ('fromTag' in change) {
         const tag = cleanTag(change.fromTag.tag)
         const carried = (Array.isArray(card.tags) ? card.tags : []).some((item) => cleanTag(item) === tag)
-        if (!tag || !carried) return same
-        const value = cleanMaker(tag)
-        const kind = change.fromTag.kind
-        if (makers[kind] && makers[kind] !== value && !change.overwrite) return { ...same, kept: true }
-        const next = { ...makers, [kind]: value }
-        return { changed: next[kind] !== makers[kind] || change.fromTag.drop, kept: false, makers: next, dropTag: change.fromTag.drop ? tag : null }
+        if (tag && carried) {
+            const value = cleanMaker(tag)
+            const kind = change.fromTag.kind
+            if (next[kind] && next[kind] !== value && !change.overwrite) kept = true
+            else {
+                next[kind] = value
+                touched = true
+                if (change.fromTag.drop) dropTag = tag
+            }
+        }
+    } else if ('set' in change) {
+        for (const kind of MAKER_KINDS) if (typeof change.set[kind] === 'string') next[kind] = cleanMaker(change.set[kind])
+        touched = true
     }
-    const next = { ...makers }
-    for (const kind of MAKER_KINDS) if (typeof change.set[kind] === 'string') next[kind] = cleanMaker(change.set[kind])
-    return { changed: next.community !== makers.community || next.realm !== makers.realm, kept: false, makers: next, dropTag: null }
+    // The pairs come last: they look at what the bot holds after the change above, and only fill an empty box.
+    for (const pair of touched ? change.pairs ?? [] : []) {
+        const realm = cleanMaker(pair.realm)
+        const community = cleanMaker(pair.community)
+        if (!realm || !community) continue
+        if (next.realm === realm && !next.community) next.community = community
+        else if (next.community === community && !next.realm) next.realm = realm
+    }
+    return { changed: next.community !== makers.community || next.realm !== makers.realm || dropTag !== null, kept, makers: next, dropTag }
+}
+
+/**
+ * The pairs that are certain among these bots: two ids written together on some bot, each of them never written with any other.
+ * An id seen with two different partners belongs to no pair (nothing is filled by a guess).
+ */
+export function knownPairs(all: readonly Makers[]): MakerPair[] {
+    const byRealm = new Map<string, Set<string>>()
+    const byCommunity = new Map<string, Set<string>>()
+    const add = (map: Map<string, Set<string>>, key: string, value: string) => {
+        if (!map.has(key)) map.set(key, new Set())
+        map.get(key)!.add(value)
+    }
+    for (const makers of all) {
+        if (!makers.realm || !makers.community) continue
+        add(byRealm, makers.realm, makers.community)
+        add(byCommunity, makers.community, makers.realm)
+    }
+    const pairs: MakerPair[] = []
+    for (const [realm, others] of byRealm) {
+        if (others.size !== 1) continue
+        const [community] = others
+        if (byCommunity.get(community)!.size === 1) pairs.push({ realm, community })
+    }
+    return pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'))
+}
+
+/** The pair an id stands in, undefined when it stands in none. */
+export function pairOf(pairs: readonly MakerPair[], kind: MakerKind, value: string): MakerPair | undefined {
+    const wanted = cleanMaker(value)
+    return wanted ? pairs.find((pair) => pair[kind] === wanted) : undefined
+}
+
+/** The bots a list of pairs would fill: one id of a pair written, the other box empty. */
+export function pairFills<T extends { makers: Makers }>(works: readonly T[], pairs: readonly MakerPair[]): { work: T; pair: MakerPair; kind: MakerKind }[] {
+    const fills: { work: T; pair: MakerPair; kind: MakerKind }[] = []
+    for (const work of works) {
+        const { realm, community } = work.makers
+        if (Boolean(realm) === Boolean(community)) continue
+        const pair = realm ? pairOf(pairs, 'realm', realm) : pairOf(pairs, 'community', community)
+        if (pair) fills.push({ work, pair, kind: realm ? 'community' : 'realm' })
+    }
+    return fills
 }
 
 /** Every value written so far for one kind with how many bots carry it, most used first. */

@@ -169,6 +169,9 @@
   .sheet td.pic { width: 34px; padding: 3px 0 3px 8px; }
   .sheet .cover { width: 30px; height: 30px; border-radius: 7px; font-size: 13px; background-color: var(--soft); }
   .list.table.plain .pic { display: none; }
+  .list.table.pic-m td.pic { width: 62px; } .list.table.pic-m .sheet .cover { width: 56px; height: 56px; border-radius: 10px; font-size: 20px; }
+  .list.table.pic-l td.pic { width: 126px; } .list.table.pic-l .sheet .cover { width: 120px; height: 120px; border-radius: 12px; font-size: 34px; }
+  .tile-all { grid-column: 1 / -1; justify-self: start; padding: 7px 14px; border-radius: 999px; font-size: 13px; }
   .sheet td.title { max-width: 280px; }
   .sheet td.title .name { font-weight: 600; }
   .sheet td.title .tags { margin-top: 2px; }
@@ -237,7 +240,7 @@
     <a href="/">앱 열기</a>
   </div>
   <div class="top-row hidden" id="searchRow">
-    <input id="search" type="search" placeholder="이름이나 태그로 찾기">
+    <input id="search" type="search" placeholder="이름, 태그, 아이디(Realm·커뮤)로 찾기" title="봇 이름, 태그, Realm 아이디, 커뮤 아이디, 카드에 적힌 제작자로 찾습니다">
   </div>
 </header>
 <div class="page">
@@ -290,12 +293,18 @@
       <button id="viewLines" type="button" aria-pressed="false">줄</button>
       <button id="viewTable" type="button" aria-pressed="false" title="엑셀처럼 한 줄에 봇 하나씩, 모든 정보를 한 표로 봅니다">표</button>
     </span>
+    <span class="seg hidden" id="picSize" role="group" aria-label="표의 그림 크기" title="표 보기에서 표지 그림의 크기">
+      <button type="button" data-size="s" aria-pressed="true">그림 작게</button>
+      <button type="button" data-size="m" aria-pressed="false">중간</button>
+      <button type="button" data-size="l" aria-pressed="false">크게</button>
+    </span>
     <label class="toggle"><input id="showCovers" type="checkbox"> 표지 보기</label>
   </div>
   <p class="note hidden" id="sortNote" style="margin-top:8px"></p>
   <div class="chips-row tools">
     <button id="moveTagChip" type="button" class="chip hidden" title="태그로 달아 둔 아이디를 만든 사람 칸(커뮤 아이디, Realm 아이디)으로 옮깁니다">태그 → 만든 사람</button>
     <button id="realmFillChip" type="button" class="chip hidden" title="앱 안에서 Realm으로 받은 봇은 Realm 번호가 봇에 남아 있습니다. 그 번호로 Realm에 물어, by 뒤에 나오는 이름을 Realm 아이디 칸에 적습니다(칸이 빈 봇만)."></button>
+    <button id="pairFillChip" type="button" class="chip hidden" title="Realm 아이디와 커뮤 아이디가 둘 다 적힌 봇에서 짝을 알아내, 한쪽만 적힌 보관 봇의 빈 칸을 채웁니다. 누르면 무엇이 채워지는지 먼저 보여 줍니다."></button>
     <button id="selectAll" class="chip">찾은 것 모두 고르기</button>
     <button id="selectNone" class="chip">고르기 풀기</button>
     <span class="chip group-chip">위에서 <input id="topCount" type="number" min="1" value="100" aria-label="위에서 몇 개"> 개 <button id="selectTop">고르기</button></span>
@@ -434,6 +443,14 @@
   <p class="note" id="catalogNote"></p>
   <div class="actions"><button type="button" id="catalogCancel">닫기</button><button type="button" id="catalogApply" class="primary">내려받기</button></div>
 </dialog>
+<!-- 짝으로 채우기: 무엇이 어떻게 채워지는지 먼저 보여 주고, 누를 때만 채운다 -->
+<dialog id="pairDialog">
+  <h2>짝으로 채우기</h2>
+  <p class="note">Realm 아이디와 커뮤 아이디가 둘 다 적힌 봇에서 "이 둘은 같은 사람"이라는 짝을 알아냅니다. 한쪽만 적힌 보관 봇의 빈 칸을 아래 짝으로 채웁니다. 값이 있는 칸은 건드리지 않습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.</p>
+  <ul class="note help" id="pairList"></ul>
+  <p class="note" id="pairSkipped"></p>
+  <div class="actions"><button type="button" id="pairCancel">닫기</button><button type="button" id="pairApply" class="primary"></button></div>
+</dialog>
 <!-- 표의 칸에 적었는데 그 줄이 고른 봇 여럿 가운데 하나일 때: 어디까지 적을지 묻는다 -->
 <dialog id="spreadDialog">
   <h2 id="spreadTitle"></h2>
@@ -553,6 +570,7 @@
   const twinsOf = item => (tab === 'trash' ? null : (tab === 'active' ? twins.active : twins.archived)[item.id]) || null;
   // 봇마다의 대략 토큰 수(t), 에셋 그림 수(a), 만든 날짜(c), 비슷한 봇 묶음(g). 서버가 같은 읽기에서 채운다.
   let measures = { active: {}, archived: {} };
+  let measuresTick = 0;   // 값이 바뀔 때마다 올린다(짝을 다시 알아낼 때를 안다)
   let measuresLeft = 0;
   const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
   const tokenText = number => (number < 1000 ? String(number) : (number / 1000).toFixed(number < 100000 ? 1 : 0) + 'k');
@@ -583,6 +601,7 @@
       const had = Object.keys(measures.active).length + Object.keys(measures.archived).length;
       const leftBefore = measuresLeft;
       measures = { active: got.active || {}, archived: got.archived || {} };
+      measuresTick += 1;
       measuresLeft = answer.pending || 0;
       // 방금 여기서 고친 만든 사람 값: 서버가 그 봇의 파일을 다시 읽어 같은 값을 줄 때까지는 고친 값을 보여 준다.
       for (const [id, pin] of pinnedMakers) {
@@ -604,6 +623,9 @@
     const select = $('folder');
     const chosen = select.value;
     const options = [['*', '모든 폴더']].concat((data.folders || []).map(folder => [folder.id, folder.name || '(이름 없는 폴더)']));
+    // 전체 보기('**'): 폴더 화면에서, 폴더와 상관없이 그 탭의 봇을 전부 한 목록으로 본다. 폴더 화면에서만 쓰는 자리다
+    // (폴더 화면이 꺼져 있거나 표 보기이면 '모든 폴더'가 이미 그 화면이라, drawChips가 '모든 폴더'로 돌려놓는다).
+    options.push([EVERYTHING, '전체 보기']);
     const gone = new Map();
     for (const item of data.archived) if (item.folderName !== undefined && item.folderId) gone.set(item.folderId, item.folderName);
     for (const [id, name] of gone) options.push([id, (name || '(이름 없는 폴더)') + ' (없어진 폴더)']);
@@ -659,6 +681,7 @@
   // 그때는 폴더와 상관없이 모든 봇을 한 목록으로 본다(다른 폴더에 있는 비슷한 봇도 같이 보이게).
   // 보관함 화면이 앱의 자료(봇 목록, 폴더 목록)를 바꾸면, 그때 열려 있던 앱 화면은 낡은 것이 된다. 앱은 그 화면에 아래 창을 띄운다.
   const APP_TABS_NOTE = '다른 곳에 열려 있던 앱 화면에는 "다른 탭이나 기기에서 사용되어 저장이 중단되었습니다" 창이 뜹니다. 거기서 "서버의 최신 내용으로 다시 불러오기"를 누르면 됩니다.';
+  const EVERYTHING = '**';
   // 표 보기는 폴더와 상관없이 모든 봇을 한 표에 보여 준다(폴더는 한 칸으로 보이고, 폴더 칩으로 좁힌다).
   const folderScreen = () => folderView && view !== 'table';
   const tilesShown = () => folderScreen() && tab !== 'trash' && $('folder').value === '*' && !narrowed() && $('sort').value !== 'similar';
@@ -667,11 +690,11 @@
   function visibleItems() {
     const folder = $('folder').value;
     const tiles = tilesShown();
-    const items = here().filter(item => tab === 'trash' || (tiles ? !groupOf(item) : folder === '*' || (item.folderId || '') === folder));
+    const items = here().filter(item => tab === 'trash' || (tiles ? !groupOf(item) : folder === '*' || folder === EVERYTHING || (item.folderId || '') === folder));
     const query = $('search').value.trim().toLowerCase();
     const filtered = query
       ? items.filter(item => (item.name || '').toLowerCase().includes(query) || (item.tags || []).some(tag => tag.toLowerCase().includes(query))
-        || makerLine(item).toLowerCase().includes(query))
+        || makerLine(item).toLowerCase().includes(query) || ((measureOf(item) || {}).cr || '').toLowerCase().includes(query))
       : items;
     if (tagFilter) for (let at = filtered.length - 1; at >= 0; at--) if (!(filtered[at].tags || []).includes(tagFilter)) filtered.splice(at, 1);
     if (twinsOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!twinsOf(filtered[at])) filtered.splice(at, 1);
@@ -886,10 +909,13 @@
     if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
     if (choice === 'all') {
       const { kind, value, ids } = asked;
-      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: { set: { [kind]: value } } }, answer => {
+      const pair = pairFor(kind, value);
+      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } }, answer => {
+        const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
         takeMakers(answer.now);
         return [
-          MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+          MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
           '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
         ];
       });
@@ -907,19 +933,24 @@
     cellChain = cellChain.catch(() => {}).then(async () => {
       for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
       let failure = '';
+      let paired = '';
       if (busy) failure = '다른 작업이 끝나지 않았습니다. 잠시 뒤에 다시 적어 주세요.';
       else {
         busy = true; count();
         try {
-          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: { set: { [kind]: value } } });
+          // 적은 아이디의 짝이 정해져 있으면 같이 보낸다: 다른 칸이 비어 있을 때만 서버가 그 짝을 채운다.
+          const pair = pairFor(kind, value);
+          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } });
           if ((answer.failed || []).length) failure = FAIL_REASONS[answer.failed[0].error] || answer.failed[0].error;
           else {
+            paired = pair && filledNow(answer.now, otherKind(kind)) ? pair[otherKind(kind)] : '';
             takeMakers(answer.now);
             // 봇 파일이 방금 바뀌었다: 서버가 다시 읽어 주기 전에도 "수정 날짜"가 맞게.
             if (answer.changed && measures.archived[id]) measures.archived[id].m = Date.now();
             if ('undo' in answer) showUndo(answer.undo || null);
             fillKnownMakers();
-            $('editNote').textContent = nameOfBot(id) + ' — ' + MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다.';
+            $('editNote').textContent = nameOfBot(id) + ' — ' + MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다.'
+              + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : '');
           }
         } catch (error) { failure = EDIT_ERRORS[error.message] || error.message; }
         finally { busy = false; count(); }
@@ -932,6 +963,9 @@
         cell.classList.toggle('failed', Boolean(failure));
         if (document.activeElement !== cell || failure) cell.value = cellValueNow(id, kind);
       }
+      // 짝으로 같이 채워진 옆 칸도 지금 값으로 맞춘다.
+      const beside = cellOf(id, otherKind(kind));
+      if (beside && document.activeElement !== beside) beside.value = cellValueNow(id, otherKind(kind));
     });
   }
   // 적을 때 고를 수 있게, 지금까지 적은 값들을 칸에 알려 준다(브라우저가 치는 대로 걸러 보여 준다).
@@ -1044,6 +1078,9 @@
     return row;
   }
   const tableShown = () => view === 'table' && tab !== 'trash';
+  // 표의 그림 크기: 작게(s) · 중간(m) · 크게(l). 이 브라우저에 기억한다.
+  let sheetPic = 's';
+  try { const kept = localStorage.getItem('bangju.sheetPic'); if (kept === 'm' || kept === 'l') sheetPic = kept; } catch {}
 
   function rowFor(item) {
     if (tableShown()) return sheetRow(item);
@@ -1087,7 +1124,7 @@
     name.textContent = item.name || '(이름 없음)';
     main.append(name);
     // 폴더 이름은 폴더별로 묶어 보거나 한 폴더만 볼 때는 줄마다 되풀이하지 않는다.
-    const showFolder = groupOf(item) && $('sort').value !== 'folder' && $('folder').value === '*';
+    const showFolder = groupOf(item) && $('sort').value !== 'folder' && ($('folder').value === '*' || $('folder').value === EVERYTHING);
     const twin = twinsOf(item);
     if (showFolder || twin || item.site || (item.tags || []).length) {
       const tags = document.createElement('div');
@@ -1200,7 +1237,7 @@
     const list = [];
     for (const option of $('folder').options) {
       const id = option.value;
-      if (id === '*' || id === '') continue;
+      if (id === '*' || id === '' || id === EVERYTHING) continue;
       const folder = known.get(id);
       // 없어진 폴더는 그 폴더로 기억된 보관 봇이 있을 때만(보관함 탭에서) 보인다.
       if (!folder && !(tab === 'archived' && counts.get(id))) continue;
@@ -1219,7 +1256,15 @@
     addName.textContent = '새 폴더';
     add.append(addName);
     add.addEventListener('click', () => openNewFolder());
-    box.append(add);
+    // 전체 보기: 폴더와 상관없이 이 탭의 봇을 전부 본다(뒤로가기나 "← 폴더 화면"으로 돌아온다).
+    const everything = document.createElement('button');
+    everything.type = 'button';
+    everything.className = 'tile-all';
+    everything.id = 'allTile';
+    everything.textContent = '전체 보기 · 모든 폴더의 봇 ' + here().length + '개';
+    everything.title = '폴더와 상관없이 이 탭의 봇을 전부 한 목록으로 봅니다. 전체를 훑거나 겹치는 봇을 가려낼 때 씁니다.';
+    everything.addEventListener('click', () => visit(() => { $('folder').value = EVERYTHING; window.scrollTo(0, 0); render(); }, true));
+    box.append(everything, add);
     for (const folder of foldersHere()) {
       const tile = document.createElement('button');
       tile.type = 'button';
@@ -1245,12 +1290,13 @@
     const back = document.createElement('button');
     back.type = 'button';
     back.id = 'folderBack';
-    back.textContent = '← 전체';
-    back.title = '폴더 밖으로 나가기. 봇을 여기에 끌어다 놓으면 폴더 밖으로 옮깁니다.';
+    const all = id === EVERYTHING;
+    back.textContent = all ? '← 폴더 화면' : '← 전체';
+    back.title = all ? '폴더 화면으로 돌아가기' : '폴더 밖으로 나가기. 봇을 여기에 끌어다 놓으면 폴더 밖으로 옮깁니다.';
     back.addEventListener('click', leaveFolder);
-    dropTarget(back, '');
+    if (!all) dropTarget(back, '');
     const name = document.createElement('b');
-    name.textContent = id === '' ? '폴더 없음' : (folderNames.get(id) || '');
+    name.textContent = all ? '전체 보기 (모든 폴더의 봇)' : id === '' ? '폴더 없음' : (folderNames.get(id) || '');
     const total = document.createElement('span');
     total.className = 'note';
     total.textContent = shown.length + '개';
@@ -1317,7 +1363,9 @@
     $('keepOnlyButton').classList.toggle('hidden', tab !== 'active');
     const list = $('list');
     // 휴지통에는 표로 볼 값이 없어 줄 보기로 보여 준다.
-    list.className = 'list ' + (view === 'table' && tab === 'trash' ? 'lines' : view) + ($('showCovers').checked ? '' : ' plain');
+    list.className = 'list ' + (view === 'table' && tab === 'trash' ? 'lines' : view) + ($('showCovers').checked ? '' : ' plain') + (tableShown() && sheetPic !== 's' ? ' pic-' + sheetPic : '');
+    $('picSize').classList.toggle('hidden', !tableShown() || !$('showCovers').checked);
+    for (const button of $('picSize').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.size === sheetPic));
     // 고른 것이 바뀌어 다시 그릴 때는 이미 펼쳐 본 만큼을 그대로 펼쳐 둔다.
     const keep = keepDrawn ? drawn : 0;
     keepDrawn = false;
@@ -1350,7 +1398,7 @@
         const empty = document.createElement('div');
         empty.className = 'empty';
         const filtered = narrowed() || $('folder').value !== '*';
-        const insideFolder = folderScreen() && tab !== 'trash' && $('folder').value !== '*' && !narrowed();
+        const insideFolder = folderScreen() && tab !== 'trash' && $('folder').value !== '*' && $('folder').value !== EVERYTHING && !narrowed();
         empty.textContent = tab === 'trash' ? '휴지통이 비어 있습니다.'
           : insideFolder ? '이 폴더에는 ' + (tab === 'active' ? '쓰는 봇' : '보관된 봇') + '이 없습니다.'
           : filtered ? '찾는 봇이 없습니다.' : (tab === 'active' ? '쓰는 봇이 없습니다.' : '보관함이 비어 있습니다.');
@@ -1407,18 +1455,21 @@
     const inApp = new Set(folders.filter(folder => !folder.made).map(folder => folder.id));
     // 쓰는 것 탭에는 앱의 폴더만 있다(보관함에서 만든 폴더와 없어진 폴더는 보관된 봇의 것이다).
     // (폴더 화면에서는 보관함에서 만든 폴더에도 들어가 볼 수 있다: 쓰는 봇을 거기로 옮길 수 있으므로)
-    if (tab === 'active' && select.value !== '*' && select.value !== '' && !inApp.has(select.value) && !(folderScreen() && made.has(select.value))) select.value = '*';
+    if (tab === 'active' && select.value !== '*' && select.value !== '' && select.value !== EVERYTHING && !inApp.has(select.value) && !(folderScreen() && made.has(select.value))) select.value = '*';
+    // 전체 보기는 폴더 화면의 것이다: 폴더 화면이 아니면(꺼졌거나, 표 보기이거나, 휴지통이면) '모든 폴더'가 같은 화면이다.
+    if (select.value === EVERYTHING && (!folderScreen() || tab === 'trash')) select.value = '*';
     const countIn = new Map();
     for (const item of items) { const key = item.folderId || ''; countIn.set(key, (countIn.get(key) || 0) + 1); }
     const folderBox = $('folderChips');
     folderBox.textContent = '';
     // 폴더 화면이 켜져 있으면 폴더는 목록의 타일로 보이므로 이 줄은 숨긴다. 휴지통에는 폴더가 없다.
-    if (!folderScreen() && tab !== 'trash' && (tab === 'archived' || select.options.length > 2)) {
+    // (목록에는 '모든 폴더', '폴더 없음', '전체 보기'가 늘 있다: 그보다 많아야 쓰는 것 탭에 고를 폴더가 있는 것이다.)
+    if (!folderScreen() && tab !== 'trash' && (tab === 'archived' || select.options.length > 3)) {
       // 새 폴더는 맨 앞(간편 모드와 같다). 보관된 봇을 나눠 담는 데 쓰므로 보관함 탭에만 있다.
       if (tab === 'archived') { const add = chip('+ 새 폴더', null, false, () => openNewFolder(), 'add'); add.id = 'newFolderChip'; folderBox.append(add); }
       for (const option of select.options) {
         const id = option.value;
-        if (tab === 'active' && id !== '*' && id !== '' && !inApp.has(id)) continue;
+        if (id === EVERYTHING || (tab === 'active' && id !== '*' && id !== '' && !inApp.has(id))) continue;
         const button = chip(id === '*' ? '전체' : option.textContent, id === '*' ? items.length : (countIn.get(id) || 0), select.value === id, () => visit(() => { select.value = id; render(); }), made.has(id) ? 'made' : '');
         button.dataset.folder = id;
         if (made.has(id)) button.title = '보관함에서 만든 폴더입니다. 이 폴더의 봇을 처음 불러올 때 앱에도 생깁니다.';
@@ -1430,7 +1481,7 @@
     // 태그: 지금 탭, 고른 폴더 안에서 많이 쓰는 순. 하나를 누르면 그 태그의 봇만 보인다(다시 누르면 풀린다).
     const counts = new Map();
     for (const item of items) {
-      if (select.value !== '*' && (item.folderId || '') !== select.value) continue;
+      if (select.value !== '*' && select.value !== EVERYTHING && (item.folderId || '') !== select.value) continue;
       for (const tag of new Set(item.tags || [])) counts.set(tag, (counts.get(tag) || 0) + 1);
     }
     if (tagFilter && !counts.has(tagFilter)) tagFilter = '';
@@ -1516,6 +1567,10 @@
     $('emptyTrash').classList.toggle('hidden', tab !== 'trash' || !(data.trash || []).length);
     $('moveTagChip').classList.toggle('hidden', tab !== 'archived' || !data.archived.length);
     $('moveTagChip').disabled = busy;
+    const pairLeft = tab === 'archived' ? pairWaiting().length : 0;
+    $('pairFillChip').classList.toggle('hidden', !pairLeft);
+    $('pairFillChip').textContent = '짝으로 채우기 ' + pairLeft + '개';
+    $('pairFillChip').disabled = busy;
     const realmLeft = tab === 'archived' ? realmWaiting().length : 0;
     $('realmFillChip').classList.toggle('hidden', !realmLeft);
     $('realmFillChip').textContent = 'Realm 아이디 채우기 ' + realmLeft + '개';
@@ -1756,7 +1811,7 @@
       // 폴더 화면이 꺼져 있고 폴더를 고르지 않았으면 어디로 옮길지 알 수 없다(잘라 둔 것은 그대로 둔다).
       if (!folderScreen() && folder === '*') { noteEdit('옮길 폴더를 먼저 고르세요: 폴더 칩을 누르거나 "폴더 화면"을 켜고 폴더 안으로 들어간 뒤 Ctrl+V를 누릅니다.'); return; }
       // 폴더 화면이지만 모든 폴더의 봇을 한 목록으로 보는 중(찾기·태그·비슷한 것끼리)에도 붙일 곳이 없다.
-      if (folder === '*' && !tilesShown()) { noteEdit('지금은 모든 폴더의 봇을 한 목록으로 보는 중이라 붙일 곳이 없습니다. 찾기를 지우거나 다른 정렬을 고른 뒤, 옮길 폴더로 들어가서 Ctrl+V를 누르세요.'); return; }
+      if ((folder === '*' && !tilesShown()) || folder === EVERYTHING) { noteEdit('지금은 모든 폴더의 봇을 한 목록으로 보는 중이라 붙일 곳이 없습니다. 찾기를 지우거나 다른 정렬을 고른 뒤, 옮길 폴더로 들어가서 Ctrl+V를 누르세요.'); return; }
       const into = folder === '*' ? '' : folder;
       if (into && !(data.folders || []).some(item => item.id === into)) { noteEdit('없어진 폴더에는 넣을 수 없습니다.'); return; }
       const ids = clipboard.ids;
@@ -2208,6 +2263,7 @@
   // 서버가 돌려준 "지금 값"을 화면이 가진 값에 바로 반영한다(서버가 파일을 다시 읽어 줄 때까지 기다리지 않게).
   const pinnedMakers = new Map();
   function takeMakers(now) {
+    measuresTick += 1;
     for (const [id, value] of Object.entries(now || {})) {
       pinnedMakers.set(id, { mc: value.community || '', mr: value.realm || '', at: Date.now() });
       const measure = measures.archived[id];
@@ -2224,7 +2280,11 @@
     }
     const set = makersChange();
     const words = Object.keys(set).map(kind => MAKER_KINDS[kind].name + (set[kind] ? ' "' + set[kind] + '"' : ' 비우기'));
-    $('makersPlan').textContent = words.length ? '적용하면: ' + words.join(', ') + '. 적지 않은 칸은 그대로 둡니다.' : '바꿀 칸에 적거나 "이 칸 비우기"를 고르세요. 적지 않은 칸은 그대로 둡니다.';
+    const pair = pairForSet(set);
+    $('makersPlan').textContent = words.length
+      ? '적용하면: ' + words.join(', ') + '. 적지 않은 칸은 그대로 둡니다.'
+        + (pair ? ' 짝: ' + MAKER_KINDS[otherKind(Object.keys(set)[0])].name + ' "' + pair[otherKind(Object.keys(set)[0])] + '"도 그 칸이 비어 있는 봇에 같이 채웁니다.' : '')
+      : '바꿀 칸에 적거나 "이 칸 비우기"를 고르세요. 적지 않은 칸은 그대로 둡니다.';
     $('makersApply').disabled = !words.length;
   }
   function makersChange() {
@@ -2234,6 +2294,11 @@
       else if ($(name).value.trim()) set[kind] = $(name).value.trim();
     }
     return set;
+  }
+  // 한 칸에만 값을 적었을 때(다른 칸은 건드리지 않을 때) 그 아이디의 짝.
+  function pairForSet(set) {
+    const kinds = Object.keys(set);
+    return kinds.length === 1 && set[kinds[0]] ? pairFor(kinds[0], set[kinds[0]]) : null;
   }
   function openMakers() {
     const items = pickedArchived();
@@ -2255,10 +2320,14 @@
     if (!Object.keys(set).length) return;
     const ids = pickedArchived().map(item => item.id);
     $('makersDialog').close();
-    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: { set } }, answer => {
+    const pair = pairForSet(set);
+    const other = pair ? otherKind(Object.keys(set)[0]) : '';
+    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set, pairs: [pair] } : { set } }, answer => {
+      const paired = pair ? filledNow(answer.now, other) : 0;
       takeMakers(answer.now);
       return [
-        '만든 사람 고치기: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+        '만든 사람 고치기: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+          + (paired ? '. 짝인 ' + MAKER_KINDS[other].name + ' "' + pair[other] + '"도 봇 ' + paired + '개에 같이 채웠습니다' : ''),
         '보관된 봇의 파일에 적었습니다. 불러오면 이 값 그대로 돌아옵니다.',
       ];
     });
@@ -2291,19 +2360,103 @@
     if (!tag || !moveTagKind) return;
     const kind = moveTagKind;
     const change = { fromTag: { tag, kind, drop: $('moveTagDrop').checked }, overwrite: $('moveTagOver').checked };
+    const pair = pairFor(kind, tag.replace(/\s+/g, ' ').trim());
+    if (pair) change.pairs = [pair];
     const ids = data.archived.slice(0, 5000).map(item => item.id);
     $('moveTagDialog').close();
     await edit('태그에서 옮기기', '/api/bangju/archive/makers/edit', { ids, change }, answer => {
+      const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
       takeMakers(answer.now);
       return [
         '태그 "' + tag + '" → ' + MAKER_KINDS[kind].name + ': 바뀐 봇 ' + answer.changed + '개'
           + (answer.kept ? ', 이미 다른 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+          + (paired ? ', 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 같이 채운 봇 ' + paired + '개' : '')
           + (answer.changed || answer.kept ? '' : ' (이 태그가 달린 보관 봇이 없거나 이미 옮겨져 있습니다)'),
         change.fromTag.drop ? '그 태그는 봇에서 뺐습니다.' : '태그는 그대로 두었습니다.',
       ];
     });
     // 여러 태그를 이어서 옮길 수 있게 창을 다시 연다(고른 종류와 설정은 그대로).
     if (tab === 'archived' && !busy) openMoveTag(true);
+  }
+
+  // --- 짝: Realm 아이디와 커뮤 아이디가 같은 사람의 것일 때 ---
+  // 둘 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 한 아이디가 서로 다른 둘과 같이 적혀 있으면 그 아이디는 짝이 없는 것으로
+  // 친다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
+  let pairCache = null;
+  function pairBook() {
+    if (pairCache && pairCache.tick === measuresTick) return pairCache;
+    const byRealm = new Map();
+    const byCommunity = new Map();
+    const add = (map, key, value) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(value); };
+    for (const group of [measures.active, measures.archived]) for (const measure of Object.values(group)) {
+      if (!measure || !measure.mr || !measure.mc) continue;
+      add(byRealm, measure.mr, measure.mc);
+      add(byCommunity, measure.mc, measure.mr);
+    }
+    const pairs = [];
+    const unsure = [];
+    for (const [realm, others] of byRealm) {
+      const [community] = others;
+      if (others.size === 1 && byCommunity.get(community).size === 1) pairs.push({ realm, community });
+      else if (others.size > 1) unsure.push('Realm "' + realm + '" (커뮤 ' + [...others].join(', ') + ')');
+    }
+    for (const [community, others] of byCommunity) if (others.size > 1) unsure.push('커뮤 "' + community + '" (Realm ' + [...others].join(', ') + ')');
+    pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'));
+    pairCache = { tick: measuresTick, pairs, unsure, byRealm: new Map(pairs.map(pair => [pair.realm, pair])), byCommunity: new Map(pairs.map(pair => [pair.community, pair])) };
+    return pairCache;
+  }
+  // 그 아이디의 짝(하나로 정해져 있을 때만).
+  const pairFor = (kind, value) => (value ? (kind === 'realm' ? pairBook().byRealm : pairBook().byCommunity).get(value) : undefined) || null;
+  const otherKind = kind => (kind === 'realm' ? 'community' : 'realm');
+  // 방금 고친 것의 답(now)에서, 그 칸이 비어 있다가 채워진 보관 봇의 수. takeMakers보다 먼저 센다.
+  const filledNow = (now, kind) => Object.entries(now || {}).filter(([id, makers]) => !(measures.archived[id] || {})[MAKER_KINDS[kind].key] && makers[kind]).length;
+  // 한쪽만 적혀 있고 그 아이디의 짝이 정해져 있는 보관 봇.
+  function pairWaiting() {
+    const book = pairBook();
+    if (!book.pairs.length) return [];
+    const list = [];
+    for (const item of data.archived) {
+      const measure = measures.archived[item.id];
+      if (!measure || Boolean(measure.mr) === Boolean(measure.mc)) continue;
+      const pair = measure.mr ? book.byRealm.get(measure.mr) : book.byCommunity.get(measure.mc);
+      if (pair) list.push({ item, pair, kind: measure.mr ? 'community' : 'realm' });
+    }
+    return list;
+  }
+  let pairPlan = null;
+  function openPairs() {
+    if (busy || tab !== 'archived') return;
+    const waiting = pairWaiting();
+    if (!waiting.length) return;
+    noteEdit('');
+    const counts = new Map();
+    for (const { pair } of waiting) counts.set(pair, (counts.get(pair) || 0) + 1);
+    const list = $('pairList');
+    list.textContent = '';
+    for (const [pair, number] of [...counts].slice(0, 200)) {
+      const line = document.createElement('li');
+      line.textContent = 'Realm "' + pair.realm + '" ↔ 커뮤 "' + pair.community + '" — 채울 봇 ' + number + '개';
+      list.append(line);
+    }
+    if (counts.size > 200) { const more = document.createElement('li'); more.textContent = '… 그 밖의 짝 ' + (counts.size - 200) + '개'; list.append(more); }
+    const unsure = pairBook().unsure;
+    $('pairSkipped').textContent = unsure.length ? '짝이 하나로 정해지지 않아 채우지 않는 아이디: ' + unsure.slice(0, 12).join(' · ') + (unsure.length > 12 ? ' … 외 ' + (unsure.length - 12) + '개' : '') + '. 잘못 적힌 봇을 고치면 짝으로 잡힙니다.' : '';
+    pairPlan = { ids: waiting.map(entry => entry.item.id), pairs: [...counts.keys()] };
+    $('pairApply').textContent = '보관 봇 ' + waiting.length + '개 채우기';
+    $('pairDialog').showModal();
+  }
+  function applyPairs() {
+    const plan = pairPlan;
+    pairPlan = null;
+    $('pairDialog').close();
+    if (!plan) return;
+    edit('짝으로 채우기', '/api/bangju/archive/makers/edit', { ids: plan.ids, change: { pairs: plan.pairs } }, answer => {
+      takeMakers(answer.now);
+      return [
+        '짝으로 채우기: 채운 봇 ' + answer.changed + '개' + (answer.unchanged ? ', 그대로 둔 봇 ' + answer.unchanged + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : ''),
+        '한쪽만 적혀 있던 보관 봇의 빈 칸을, 둘 다 적힌 봇에서 알아낸 짝으로 채웠습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
+      ];
+    });
   }
 
   // --- Realm 아이디 채우기 ---
@@ -2347,10 +2500,14 @@
       noteEdit(unreachable >= 3 ? 'Realm에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.' : 'Realm 아이디 채우기: Realm에서 만든 사람 이름을 찾지 못했습니다(' + missed + '개. Realm에서 내려간 작품일 수 있습니다).');
       return;
     }
-    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: { realmOf } }, answer => {
+    // 받아 온 이름마다 짝이 정해져 있으면 같이 보낸다(커뮤 칸이 비어 있는 봇에만 채워진다).
+    const pairs = [...new Set(Object.values(realmOf))].map(name => pairFor('realm', name)).filter(Boolean);
+    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: pairs.length ? { realmOf, pairs } : { realmOf } }, answer => {
+      const paired = pairs.length ? filledNow(answer.now, 'community') : 0;
       takeMakers(answer.now);
       return [
         'Realm 아이디 채우기: 채운 봇 ' + answer.changed + '개' + (answer.kept ? ', 이미 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '')
+          + (paired ? ', 짝인 커뮤 아이디도 같이 채운 봇 ' + paired + '개' : '')
           + (missed ? ', Realm에서 찾지 못한 봇 ' + missed + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
           + (unreachable >= 3 ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : ''),
         'Realm의 by 뒤에 나오는 이름을 Realm 아이디 칸에 적었습니다(칸이 비어 있던 봇만). "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
@@ -2630,6 +2787,14 @@
   for (const id of ['makerCommunityClear', 'makerRealmClear']) $(id).addEventListener('change', drawMakers);
   $('moveTagChip').addEventListener('click', () => openMoveTag(false));
   $('makersMoveTag').addEventListener('click', () => { $('makersDialog').close(); openMoveTag(false); });
+  for (const button of $('picSize').querySelectorAll('button')) button.addEventListener('click', () => {
+    sheetPic = button.dataset.size;
+    try { localStorage.setItem('bangju.sheetPic', sheetPic); } catch {}
+    redraw();
+  });
+  $('pairFillChip').addEventListener('click', openPairs);
+  $('pairCancel').addEventListener('click', () => $('pairDialog').close());
+  $('pairApply').addEventListener('click', applyPairs);
   $('realmFillChip').addEventListener('click', fillRealm);
   $('tosDecline').addEventListener('click', () => { $('tosDialog').close(); noteEdit('약관에 동의하지 않아 Realm에 묻지 않았습니다. 다시 누르면 동의할 수 있습니다.'); });
   $('tosAccept').addEventListener('click', () => {

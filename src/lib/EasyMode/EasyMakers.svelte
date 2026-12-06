@@ -6,7 +6,7 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { listWorks, popularTags } from 'src/ts/easyMode/works'
     import { suggestTags } from 'src/ts/easyMode/tagEdit'
-    import { MAKER_KINDS, MAKER_NAMES, knownMakers, type MakerKind } from 'src/ts/easyMode/makers'
+    import { MAKER_KINDS, MAKER_NAMES, knownMakers, knownPairs, makersOf, pairFills, pairOf, planMakers, type MakerKind, type MakerPair, type MakersChange } from 'src/ts/easyMode/makers'
     import { allWorkIds, applyMakers, undoMakers, type MakersUndo } from 'src/ts/easyMode/makersApply'
     import { realmCandidates } from 'src/ts/easyMode/realmFill'
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
@@ -34,6 +34,24 @@
             typed = { community: single.makers.community, realm: single.makers.realm }
         }
     })
+    // 짝: 둘 다 적힌 다른 작품에서 알아낸 "이 Realm 아이디와 이 커뮤 아이디는 같은 사람". 한 칸에 적은 아이디의 짝이 하나로
+    // 정해져 있고 다른 칸이 비어 있으면, 적는 순간 그 칸도 채워 보여 준다(저장 전이라 고칠 수 있다). 짝이 정해지지 않으면 채우지 않는다.
+    const pairs = $derived(knownPairs(works.filter((work) => work.chaId !== only).map((work) => work.makers)))
+    let autoFilled: { kind: MakerKind; value: string } | null = null
+    let pairedNote = $state('')
+    function wrote(kind: MakerKind) {
+        const other: MakerKind = kind === 'realm' ? 'community' : 'realm'
+        // What was filled for an earlier spelling of this id is taken back, unless the user changed it since.
+        if (autoFilled && autoFilled.kind === other && typed[other] === autoFilled.value) typed[other] = ''
+        autoFilled = null
+        pairedNote = ''
+        const pair = pairOf(pairs, kind, typed[kind])
+        if (pair && !typed[other].trim()) {
+            typed[other] = pair[other]
+            autoFilled = { kind: other, value: pair[other] }
+            pairedNote = `짝으로 같이 채웠습니다: ${MAKER_NAMES[other]} "${pair[other]}". 다르면 고친 뒤 저장하세요.`
+        }
+    }
     const picksFor = (kind: MakerKind) => suggestTags(knownMakers(allMakers, kind), typed[kind], 12).filter((item) => item.tag !== typed[kind].trim())
     const dirty = $derived(Boolean(single) && (typed.community.trim() !== single!.makers.community || typed.realm.trim() !== single!.makers.realm))
 
@@ -56,9 +74,15 @@
 
     function move() {
         if (!cleanTag || !kind) return
-        const result = applyMakers(allWorkIds(), { fromTag: { tag: cleanTag, kind, drop }, overwrite })
+        const pair = pairOf(allPairs, kind, cleanTag)
+        const other: MakerKind = kind === 'realm' ? 'community' : 'realm'
+        const change: MakersChange = pair ? { fromTag: { tag: cleanTag, kind, drop }, overwrite, pairs: [pair] } : { fromTag: { tag: cleanTag, kind, drop }, overwrite }
+        // counted before it is written: works whose other box is empty now and holds the pair's id afterwards
+        const paired = pair ? DBState.db.characters.filter((item) => item && !makersOf(item)[other] && planMakers(item, change).makers[other]).length : 0
+        const result = applyMakers(allWorkIds(), change)
         lastUndo = result.changed ? result.undo : null
         said = `태그 "${cleanTag}" → ${MAKER_NAMES[kind]}: 바뀐 작품 ${result.changed}개`
+            + (paired && pair ? `, 짝인 ${MAKER_NAMES[other]} "${pair[other]}"도 같이 채운 작품 ${paired}개` : '')
             + (result.kept ? `, 이미 다른 값이 있어 그대로 둔 작품 ${result.kept}개` : '')
             + (result.changed || result.kept ? (drop ? '. 그 태그는 뺐습니다.' : '. 태그는 그대로 두었습니다.') : ' (이 태그가 달린 작품이 없거나 이미 옮겨져 있습니다)')
         tag = ''
@@ -69,6 +93,21 @@
         const restored = undoMakers(lastUndo)
         lastUndo = null
         said = `되돌렸습니다: 작품 ${restored}개`
+    }
+
+    // --- pairs for the works that are there already: shown first, filled only when pressed.
+    const allPairs = $derived(knownPairs(allMakers))
+    const waitingForPair = $derived(pairFills(works, allPairs))
+    const pairLines = $derived.by(() => {
+        const counts = new Map<MakerPair, number>()
+        for (const fill of waitingForPair) counts.set(fill.pair, (counts.get(fill.pair) ?? 0) + 1)
+        return [...counts].map(([pair, count]) => ({ pair, count }))
+    })
+    function fillPairs() {
+        if (!waitingForPair.length) return
+        const result = applyMakers(waitingForPair.map((fill) => fill.work.chaId), { pairs: pairLines.map((line) => line.pair) })
+        lastUndo = result.changed ? result.undo : null
+        said = `짝으로 채우기: 채운 작품 ${result.changed}개`
     }
 
     // --- Realm ids by the Realm number: works downloaded from Realm inside the app that have no Realm id written.
@@ -99,18 +138,21 @@
         {#each MAKER_KINDS as item (item)}
             <label class="flex flex-col gap-1 text-sm">
                 <span class="font-semibold">{MAKER_NAMES[item]}</span>
-                <input type="text" maxlength="60" autocomplete="off" class="rounded-md border border-darkborderc bg-darkbg px-3 py-2 text-sm text-textcolor" placeholder={item === 'community' ? '받은 커뮤니티 사이트의 아이디' : 'realm.risuai.net의 by 뒤에 나오는 이름'} data-easy-maker-input={item} bind:value={typed[item]} />
+                <input type="text" maxlength="60" autocomplete="off" class="rounded-md border border-darkborderc bg-darkbg px-3 py-2 text-sm text-textcolor" placeholder={item === 'community' ? '받은 커뮤니티 사이트의 아이디' : 'realm.risuai.net의 by 뒤에 나오는 이름'} data-easy-maker-input={item} bind:value={typed[item]} oninput={() => wrote(item)} />
             </label>
             {#if picksFor(item).length}
                 <div class="-mt-1 flex flex-wrap gap-1.5" data-easy-maker-picks={item}>
                     {#each picksFor(item) as pick (pick.tag)}
-                        <button type="button" class="rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" class:font-semibold={pick.match === 'start'} onclick={() => { typed[item] = pick.tag }}>
+                        <button type="button" class="rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" class:font-semibold={pick.match === 'start'} onclick={() => { typed[item] = pick.tag; wrote(item) }}>
                             {pick.tag} <span class="opacity-60">{pick.count}</span>
                         </button>
                     {/each}
                 </div>
             {/if}
         {/each}
+        {#if pairedNote}
+            <p class="text-xs leading-relaxed text-textcolor2" data-easy-maker-paired>{pairedNote}</p>
+        {/if}
         <div class="flex justify-end gap-2">
             <button type="button" class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-accenttext disabled:opacity-50" data-easy-makers-save disabled={!dirty} onclick={save}>저장</button>
         </div>
@@ -143,6 +185,20 @@
         </div>
         {#if said}
             <p class="text-xs leading-relaxed text-textcolor" data-easy-makers-said>{said}</p>
+        {/if}
+        {#if waitingForPair.length}
+            <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-makers-pairs>
+                <p class="text-xs leading-relaxed text-textcolor2">한쪽 아이디만 적힌 작품 {waitingForPair.length}개의 빈 칸을 짝으로 채울 수 있습니다. 짝은 두 아이디가 다 적힌 작품에서 알아낸 것이고, 하나로 정해지지 않는 아이디는 채우지 않습니다. 값이 있는 칸은 건드리지 않습니다.</p>
+                <ul class="list-disc pl-5 text-xs leading-relaxed text-textcolor">
+                    {#each pairLines.slice(0, 30) as line (line.pair.realm)}
+                        <li>Realm "{line.pair.realm}" ↔ 커뮤 "{line.pair.community}" — 채울 작품 {line.count}개</li>
+                    {/each}
+                    {#if pairLines.length > 30}<li>… 그 밖의 짝 {pairLines.length - 30}개</li>{/if}
+                </ul>
+                <div class="flex justify-end">
+                    <button type="button" class="rounded-md border border-darkborderc px-3 py-2 text-sm text-textcolor hover:border-borderc" data-easy-makers-pairs-fill onclick={fillPairs}>작품 {waitingForPair.length}개 채우기</button>
+                </div>
+            </div>
         {/if}
         {#if realmWaiting > 0 || realmSaid}
             <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-makers-realm>

@@ -146,7 +146,7 @@
                 <SearchIcon size={18} class="shrink-0 text-textcolor2" />
                 <input
                     class="min-w-0 flex-1 bg-transparent text-sm text-textcolor outline-hidden placeholder:text-textcolor2"
-                    placeholder="작품 이름, 태그, 제작자 검색"
+                    placeholder="작품 이름, 태그, 제작자, 아이디 검색"
                     bind:value={query}
                     type="search"
                     autocomplete="off"

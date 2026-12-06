@@ -4,7 +4,7 @@
 import { DBState } from 'src/ts/stores.svelte'
 import { hubURL } from 'src/ts/characterCards'
 import { applyMakers } from './makersApply'
-import { makersOf } from './makers'
+import { knownPairs, makersOf, pairOf } from './makers'
 import { REALM_FILL_LIMIT, REALM_TRIED_KEY, readTried, realmCandidates, realmNameOf } from './realmFill'
 
 const TOS_KEY = 'tos2'
@@ -68,7 +68,10 @@ async function run(options: RealmFillOptions): Promise<RealmFillResult> {
         // Written only if the box is still empty (the user may have typed one meanwhile).
         const target = DBState.db.characters.find((item) => item?.chaId === chaId)
         if (name && target && !makersOf(target).realm) {
-            result.filled += applyMakers([chaId], { set: { realm: name } }).changed
+            // The name's pair comes with it: where that Realm id goes with one community id on other bots,
+            // and this bot's community box is empty, that box is filled too.
+            const pair = pairOf(knownPairs(DBState.db.characters.filter(Boolean).map((item) => makersOf(item))), 'realm', name)
+            result.filled += applyMakers([chaId], pair ? { set: { realm: name }, pairs: [pair] } : { set: { realm: name } }).changed
             delete tried[chaId]
         } else if (!name) {
             result.missed += 1

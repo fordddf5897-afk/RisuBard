@@ -42,7 +42,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         .map(node => (node.classList.contains('group') ? '[' + node.textContent + ']' : node.querySelector('.name').textContent)).join(' | '));
 
     const options = await page.$$eval('#folder option', list => list.map(option => option.textContent).join(' | '));
-    ok('the folder box offers the app\'s folders', options === '모든 폴더 | 자주 쓰는 것 | 판타지 | 폴더 없음', options);
+    // ("전체 보기" is the folder screen's place for every bot of the tab; the box itself is not shown)
+    ok('the folder box offers the app\'s folders', options === '모든 폴더 | 자주 쓰는 것 | 판타지 | 전체 보기 | 폴더 없음', options);
 
     await page.select('#sort', 'name');
     await page.select('#folder', 'folder-1');

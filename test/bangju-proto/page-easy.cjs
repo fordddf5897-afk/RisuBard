@@ -591,6 +591,48 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     page.off('request', onRealm);
     await page.setRequestInterception(false);
 
+    // --- pairs: "this Realm id and this community id are one maker", learned from works that carry both
+    // (Bot 0011 carries Realm 단독 and community gil since the makers section above).
+    const apiP = await client(base).login();
+    const readP = await apiP.readDb();
+    const free = readP.db.characters.filter(c => c.type !== 'group' && !c.trashTime && !c.extentions?.bangjuMakers && !c.extentions?.bangju && !c.realmId && !c.extentions?.risuRealmImportId).slice(0, 2);
+    await apiP.patchDb([{ op: 'add', path: `/characters/${readP.db.characters.indexOf(free[0])}/extentions`, value: { ...(free[0].extentions || {}), bangjuMakers: { realm: '단독' } } }], serverHash(readP.db));
+    const openedPairs = await open();
+    await page.$eval('[data-easy-makers-manage]', button => button.click());
+    await page.waitForSelector('[data-easy-makers-pairs-fill]', { timeout: 10000 });
+    const pairBox = await page.$eval('[data-easy-makers-pairs]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const beforeFill = `${savedMakers()[free[0].name]?.realm || '-'}/${savedMakers()[free[0].name]?.community || '-'}`;
+    await page.$eval('[data-easy-makers-pairs-fill]', button => button.click());
+    const pairSaid = await until(() => page.$eval('[data-easy-makers-said]', item => item.textContent.trim()).catch(() => ''), 8000);
+    const pairSaved = await until(async () => (savedMakers()[free[0].name]?.community === 'gil' ? savedMakers()[free[0].name] : null));
+    ok('"만든 사람" on the home shows which works a pair would fill, and fills them only when pressed', openedPairs && pairBox.includes('Realm "단독" ↔ 커뮤 "gil" — 채울 작품 1개') && beforeFill === '단독/-'
+        && pairSaid === '짝으로 채우기: 채운 작품 1개' && pairSaved?.realm === '단독', `${pairBox.slice(-70)} / ${beforeFill} / ${pairSaid} / ${JSON.stringify(pairSaved)}`);
+    await page.$eval('[data-easy-makers-undo]', button => button.click());
+    const pairUndone = await until(async () => (savedMakers()[free[0].name] && !savedMakers()[free[0].name].community ? true : null));
+    ok('and "방금 것 되돌리기" takes it back', pairUndone === true, JSON.stringify(savedMakers()[free[0].name]));
+    await closeSheet();
+    // on a work page: an id typed in one box fills the other box with its pair at once (before saving), and takes it back when the id changes
+    await typeInto('input[type=search]', free[1].name);
+    await sleep(400);
+    await page.click('[data-easy-work-card]');
+    await page.waitForSelector('[data-easy-edit-makers]', { timeout: 10000 });
+    await page.$eval('[data-easy-edit-makers]', button => button.click());
+    await page.waitForSelector('[data-easy-makers="one"]', { timeout: 10000 });
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll('[data-easy-maker-input]')].map(box => box.getAttribute('data-easy-maker-input') + '=' + box.value).join());
+    await page.type('[data-easy-maker-input="community"]', 'gil');
+    const filledLive = await boxes();
+    const liveNote = await page.$eval('[data-easy-maker-paired]', item => item.textContent.trim()).catch(() => '');
+    await page.type('[data-easy-maker-input="community"]', 'x');
+    const takenBack = await boxes();
+    await page.keyboard.press('Backspace');
+    const filledAgain = await boxes();
+    ok('typing an id fills the other box with its pair as it is typed; a different id takes that back', filledLive === 'community=gil,realm=단독' && liveNote.startsWith('짝으로 같이 채웠습니다: Realm 아이디 "단독"')
+        && takenBack === 'community=gilx,realm=' && filledAgain === 'community=gil,realm=단독', `${filledLive} / ${liveNote} / ${takenBack} / ${filledAgain}`);
+    await page.$eval('[data-easy-makers-save]', button => button.click());
+    const liveSaved = await until(async () => (savedMakers()[free[1].name]?.realm === '단독' ? savedMakers()[free[1].name] : null));
+    ok('saving writes both', liveSaved?.community === 'gil' && liveSaved?.realm === '단독', JSON.stringify(liveSaved));
+    ok('the app opens on the home once more (after the pairs)', await open());
+
     // E3 and the archive link in easy-mode settings
     await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());
     await page.waitForSelector('[data-easy-open-modules]', { timeout: 10000 });
