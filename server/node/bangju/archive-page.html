@@ -13,7 +13,7 @@
   }
   * { box-sizing: border-box; }
   html { background: var(--bg); }
-  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0; padding: 0 0 170px; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0; padding: 0 0 170px; min-height: 100vh; box-sizing: border-box; background: var(--bg); color: var(--text); }
   .page { max-width: 1152px; margin: 0 auto; padding: 0 16px; }
   /* 위에 붙어 있는 머리: 제목과 검색창 */
   header.top { position: sticky; top: 0; z-index: 5; background: rgba(41, 45, 62, .95); backdrop-filter: blur(6px); }
@@ -171,6 +171,13 @@
   .list.table.plain .pic { display: none; }
   .list.table.pic-m td.pic { width: 62px; } .list.table.pic-m .sheet .cover { width: 56px; height: 56px; border-radius: 10px; font-size: 20px; }
   .list.table.pic-l td.pic { width: 126px; } .list.table.pic-l .sheet .cover { width: 120px; height: 120px; border-radius: 12px; font-size: 34px; }
+  /* 그림·카드로 봇 찾기 */
+  #lookDialog { width: min(720px, 94vw); }
+  .drop { display: block; border: 2px dashed var(--line-strong); border-radius: 14px; padding: 22px 14px; text-align: center; color: var(--muted); cursor: pointer; margin: 8px 0; }
+  .drop.over { border-color: var(--accent); color: var(--text); background: var(--selected); }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .find.look { grid-template-columns: 48px minmax(0, 1fr) auto; }
+  .find.look .jump { font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-left: 4px; }
   /* 이름으로 Realm에서 찾기: 찾은 것을 한 줄씩 견주어 보여 준다 */
   #nameFindDialog { width: min(760px, 94vw); }
   .finds { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; margin: 8px 0; }
@@ -322,6 +329,7 @@
     <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
     <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
     <button id="sparesChip" type="button" class="chip hidden" title="비슷한 봇 묶음마다 하나만 남기고 나머지를 고릅니다. 남기는 봇: 가장 최근에 대화한 봇(같으면 채팅이 많은 봇, 그다음 용량이 큰 봇). 고르기만 하고 아무것도 옮기거나 지우지 않습니다.">묶음마다 하나만 남기고 고르기</button>
+    <button id="lookChip" type="button" class="chip hidden" title="그림 파일이나 봇 카드(PNG, CHARX, JSON)를 넣으면, 표지가 비슷하거나 내용이 겹치는 봇을 쓰는 것·보관함 전부에서 찾아 줍니다. 파일을 이 화면에 끌어다 놓아도 됩니다.">그림·카드로 봇 찾기</button>
     <button id="catalogChip" type="button" class="chip hidden" title="봇마다 작은 표지 그림과, 엑셀·브라우저로 여는 목록을 압축 파일 하나로 내려받습니다(NAS 없이 볼 수 있게)">목록·그림 내려받기</button>
     <button id="emptyTrash" type="button" class="chip hidden danger">휴지통 비우기</button>
   </div>
@@ -453,6 +461,16 @@
   </div>
   <p class="note" id="catalogNote"></p>
   <div class="actions"><button type="button" id="catalogCancel">닫기</button><button type="button" id="catalogApply" class="primary">내려받기</button></div>
+</dialog>
+<!-- 그림·카드로 봇 찾기: 넣은 그림이나 봇 카드와 같은(비슷한) 봇을 찾아 보여 준다. 아무것도 바꾸지 않는다 -->
+<dialog id="lookDialog">
+  <h2>그림·카드로 봇 찾기</h2>
+  <p class="note">그림 파일이나 봇 카드(PNG, CHARX, JSON)를 넣으면, <b>표지가 비슷한 봇</b>과 (카드라면) <b>내용이 겹치는 봇</b>을 쓰는 것·보관함 전부에서 찾습니다. 이미 갖고 있는 봇인지 볼 때 씁니다. 파일을 이 화면 어디에든 끌어다 놓아도 됩니다.</p>
+  <p class="note">파일은 올라가지 않습니다. 이 브라우저에서 작게 줄인 그림(32×32)과 글의 지문만 서버에 보내 견줍니다. 아무것도 바뀌지 않습니다.</p>
+  <label class="drop" id="lookDrop"><input type="file" id="lookFile" accept="image/*,.charx,.json"><span>여기에 끌어다 놓거나, 눌러서 파일 고르기</span></label>
+  <p class="note" id="lookStatus"></p>
+  <div class="finds" id="lookList"></div>
+  <div class="actions"><button type="button" id="lookCancel">닫기</button></div>
 </dialog>
 <!-- 이름으로 Realm에서 찾기: 누를 때만 찾고, 찾은 것을 보여 준 뒤 체크한 것만 적는다 -->
 <dialog id="nameFindDialog">
@@ -934,13 +952,14 @@
     if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
     if (choice === 'all') {
       const { kind, value, ids } = asked;
-      const pair = pairFor(kind, value);
-      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } }, answer => {
-        const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
+      const pairs = pairFor(kind, value);
+      const partner = partnerOf(kind, value);
+      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } }, answer => {
+        const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
         takeMakers(answer.now);
         return [
           MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
+            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
           '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
         ];
       });
@@ -959,23 +978,27 @@
       for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
       let failure = '';
       let paired = '';
+      let doubt = '';
       if (busy) failure = '다른 작업이 끝나지 않았습니다. 잠시 뒤에 다시 적어 주세요.';
       else {
         busy = true; count();
         try {
           // 적은 아이디의 짝이 정해져 있으면 같이 보낸다: 다른 칸이 비어 있을 때만 서버가 그 짝을 채운다.
-          const pair = pairFor(kind, value);
-          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } });
+          const pairs = pairFor(kind, value);
+          const partner = partnerOf(kind, value);
+          // 짝을 못 채우는 까닭(그 아이디가 둘 이상과 같이 적혀 있고, 옆 칸이 비어 있을 때)은 적은 뒤에 알려 준다.
+          doubt = !pairs && !cellValueNow(id, otherKind(kind)) ? pairDoubt(kind, value) : '';
+          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } });
           if ((answer.failed || []).length) failure = FAIL_REASONS[answer.failed[0].error] || answer.failed[0].error;
           else {
-            paired = pair && filledNow(answer.now, otherKind(kind)) ? pair[otherKind(kind)] : '';
+            paired = pairs && filledNow(answer.now, otherKind(kind)) ? partner : '';
             takeMakers(answer.now);
             // 봇 파일이 방금 바뀌었다: 서버가 다시 읽어 주기 전에도 "수정 날짜"가 맞게.
             if (answer.changed && measures.archived[id]) measures.archived[id].m = Date.now();
             if ('undo' in answer) showUndo(answer.undo || null);
             fillKnownMakers();
             $('editNote').textContent = nameOfBot(id) + ' — ' + MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다.'
-              + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : '');
+              + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : doubt ? ' ' + doubt : '');
           }
         } catch (error) { failure = EDIT_ERRORS[error.message] || error.message; }
         finally { busy = false; count(); }
@@ -1604,6 +1627,8 @@
     $('realmFillChip').classList.toggle('hidden', !realmLeft);
     $('realmFillChip').textContent = 'Realm 아이디 채우기 ' + realmLeft + '개';
     $('realmFillChip').disabled = busy;
+    $('lookChip').classList.toggle('hidden', tab === 'trash' || !(data.active.length + data.archived.length));
+    $('lookChip').disabled = busy;
     $('catalogChip').classList.toggle('hidden', tab === 'trash' || !here().length);
     $('catalogChip').disabled = busy;
     $('sparesChip').classList.toggle('hidden', tab === 'trash' || $('sort').value !== 'similar' || !baseOrder.some(item => similarGroup(item)));
@@ -1757,8 +1782,22 @@
   let dragged = null;      // 끌고 있는 봇들 { tab, ids }
   let marquee = null;      // 끌어서 고르는 중의 네모
   const NOT_GROUND = '.row, thead, .tile, .crumbs, button, input, select, textarea, a, label, summary, details, dialog, .dock, header, .chips-row, .tabs, .box, .group, .more, .sortbar';
+  // 스크롤 막대를 누른 것은 빈 곳을 누른 것이 아니다. 파이어폭스는 스크롤 막대를 끄는 동안에도 마우스 움직임을 페이지에 알려 줘서,
+  // 막대를 끌어 내리면 끌어서 고르기가 시작됐다. 자리를 차지하는 막대는 위치로, 겹쳐 뜨는 막대는 누른 곳이 <html> 자체인 것으로 안다
+  // (body가 화면을 다 덮고 있어서 빈 곳을 누르면 body나 그 안이 눌린다).
+  function onScrollBar(event) {
+    const root = document.documentElement;
+    if (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight) return true;
+    if (event.target === root) return true;
+    try {
+      const original = event.originalTarget;   // 파이어폭스만: 막대의 속 부품
+      if (original && original !== event.target && /scrollbar|slider|thumb/i.test(String(original.localName || ''))) return true;
+    } catch { return true; }
+    return false;
+  }
   document.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'mouse' || event.button !== 0 || !data || busy || $('main').classList.contains('hidden')) return;
+    if (onScrollBar(event)) return;
     if (!(event.target instanceof Element) || event.target.closest(NOT_GROUND) || document.querySelector('dialog[open]')) return;
     const adding = event.ctrlKey || event.metaKey;
     marquee = { x: event.pageX, y: event.pageY, base: adding ? new Set(picked) : new Set(), box: null, moved: false, adding };
@@ -2312,7 +2351,7 @@
     const pair = pairForSet(set);
     $('makersPlan').textContent = words.length
       ? '적용하면: ' + words.join(', ') + '. 적지 않은 칸은 그대로 둡니다.'
-        + (pair ? ' 짝: ' + MAKER_KINDS[otherKind(Object.keys(set)[0])].name + ' "' + pair[otherKind(Object.keys(set)[0])] + '"도 그 칸이 비어 있는 봇에 같이 채웁니다.' : '')
+        + (pair ? ' 짝: ' + MAKER_KINDS[pair.other].name + ' "' + pair.partner + '"도 그 칸이 비어 있는 봇에 같이 채웁니다.' : pairDoubtForSet(set) ? ' ' + pairDoubtForSet(set) : '')
       : '바꿀 칸에 적거나 "이 칸 비우기"를 고르세요. 적지 않은 칸은 그대로 둡니다.';
     $('makersApply').disabled = !words.length;
   }
@@ -2327,7 +2366,12 @@
   // 한 칸에만 값을 적었을 때(다른 칸은 건드리지 않을 때) 그 아이디의 짝.
   function pairForSet(set) {
     const kinds = Object.keys(set);
-    return kinds.length === 1 && set[kinds[0]] ? pairFor(kinds[0], set[kinds[0]]) : null;
+    const pairs = kinds.length === 1 && set[kinds[0]] ? pairFor(kinds[0], set[kinds[0]]) : null;
+    return pairs ? { pairs, partner: partnerOf(kinds[0], set[kinds[0]]), other: otherKind(kinds[0]) } : null;
+  }
+  function pairDoubtForSet(set) {
+    const kinds = Object.keys(set);
+    return kinds.length === 1 && set[kinds[0]] ? pairDoubt(kinds[0], set[kinds[0]]) : '';
   }
   function openMakers() {
     const items = pickedArchived();
@@ -2350,13 +2394,13 @@
     const ids = pickedArchived().map(item => item.id);
     $('makersDialog').close();
     const pair = pairForSet(set);
-    const other = pair ? otherKind(Object.keys(set)[0]) : '';
-    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set, pairs: [pair] } : { set } }, answer => {
+    const other = pair ? pair.other : '';
+    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set, pairs: pair.pairs } : { set } }, answer => {
       const paired = pair ? filledNow(answer.now, other) : 0;
       takeMakers(answer.now);
       return [
         '만든 사람 고치기: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-          + (paired ? '. 짝인 ' + MAKER_KINDS[other].name + ' "' + pair[other] + '"도 봇 ' + paired + '개에 같이 채웠습니다' : ''),
+          + (paired ? '. 짝인 ' + MAKER_KINDS[other].name + ' "' + pair.partner + '"도 봇 ' + paired + '개에 같이 채웠습니다' : ''),
         '보관된 봇의 파일에 적었습니다. 불러오면 이 값 그대로 돌아옵니다.',
       ];
     });
@@ -2389,17 +2433,19 @@
     if (!tag || !moveTagKind) return;
     const kind = moveTagKind;
     const change = { fromTag: { tag, kind, drop: $('moveTagDrop').checked }, overwrite: $('moveTagOver').checked };
-    const pair = pairFor(kind, tag.replace(/\s+/g, ' ').trim());
-    if (pair) change.pairs = [pair];
+    const moved = tag.replace(/\s+/g, ' ').trim();
+    const pairs = pairFor(kind, moved);
+    const partner = partnerOf(kind, moved);
+    if (pairs) change.pairs = pairs;
     const ids = data.archived.slice(0, 5000).map(item => item.id);
     $('moveTagDialog').close();
     await edit('태그에서 옮기기', '/api/bangju/archive/makers/edit', { ids, change }, answer => {
-      const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
+      const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
       takeMakers(answer.now);
       return [
         '태그 "' + tag + '" → ' + MAKER_KINDS[kind].name + ': 바뀐 봇 ' + answer.changed + '개'
           + (answer.kept ? ', 이미 다른 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-          + (paired ? ', 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 같이 채운 봇 ' + paired + '개' : '')
+          + (paired ? ', 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 같이 채운 봇 ' + paired + '개' : '')
           + (answer.changed || answer.kept ? '' : ' (이 태그가 달린 보관 봇이 없거나 이미 옮겨져 있습니다)'),
         change.fromTag.drop ? '그 태그는 봇에서 뺐습니다.' : '태그는 그대로 두었습니다.',
       ];
@@ -2409,8 +2455,9 @@
   }
 
   // --- 짝: Realm 아이디와 커뮤 아이디가 같은 사람의 것일 때 ---
-  // 둘 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 한 아이디가 서로 다른 둘과 같이 적혀 있으면 그 아이디는 짝이 없는 것으로
-  // 친다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
+  // 두 아이디가 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 방향이 따로다: 어떤 커뮤 아이디가 늘 한 가지 Realm 아이디와만
+  // 같이 적혀 있으면 "그 커뮤 아이디 → 그 Realm 아이디"를 알고, 반대 방향도 같은 식으로 따로 본다. 한 아이디가 서로 다른 둘과
+  // 같이 적혀 있으면 그 아이디에서는 채우지 않는다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
   let pairCache = null;
   function pairBook() {
     if (pairCache && pairCache.tick === measuresTick) return pairCache;
@@ -2422,35 +2469,51 @@
       add(byRealm, measure.mr, measure.mc);
       add(byCommunity, measure.mc, measure.mr);
     }
-    const pairs = [];
+    const single = map => { const out = new Map(); for (const [key, others] of map) if (others.size === 1) out.set(key, [...others][0]); return out; };
     const unsure = [];
-    for (const [realm, others] of byRealm) {
-      const [community] = others;
-      if (others.size === 1 && byCommunity.get(community).size === 1) pairs.push({ realm, community });
-      else if (others.size > 1) unsure.push('Realm "' + realm + '" (커뮤 ' + [...others].join(', ') + ')');
-    }
+    for (const [realm, others] of byRealm) if (others.size > 1) unsure.push('Realm "' + realm + '" (커뮤 ' + [...others].join(', ') + ')');
     for (const [community, others] of byCommunity) if (others.size > 1) unsure.push('커뮤 "' + community + '" (Realm ' + [...others].join(', ') + ')');
-    pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'));
-    pairCache = { tick: measuresTick, pairs, unsure, byRealm: new Map(pairs.map(pair => [pair.realm, pair])), byCommunity: new Map(pairs.map(pair => [pair.community, pair])) };
+    pairCache = { tick: measuresTick, toRealm: single(byCommunity), toCommunity: single(byRealm), partners: { realm: byRealm, community: byCommunity }, unsure };
     return pairCache;
   }
-  // 그 아이디의 짝(하나로 정해져 있을 때만).
-  const pairFor = (kind, value) => (value ? (kind === 'realm' ? pairBook().byRealm : pairBook().byCommunity).get(value) : undefined) || null;
   const otherKind = kind => (kind === 'realm' ? 'community' : 'realm');
+  // 그 아이디와 같이 적히는 다른 칸의 아이디(늘 한 가지와만 같이 적혀 있을 때만). 없으면 ''.
+  const partnerOf = (kind, value) => (value ? (kind === 'community' ? pairBook().toRealm : pairBook().toCommunity).get(value) : '') || '';
+  // 그 짝 하나를 요청에 싣는 모양(없으면 null).
+  function pairFor(kind, value) {
+    const other = partnerOf(kind, value);
+    if (!other) return null;
+    return kind === 'community' ? { toRealm: { [value]: other } } : { toCommunity: { [value]: other } };
+  }
+  // 왜 채우지 않았는지: 그 아이디가 둘 이상과 같이 적혀 있을 때의 설명(아니면 '').
+  function pairDoubt(kind, value) {
+    const others = value ? pairBook().partners[kind].get(value) : null;
+    if (!others || others.size < 2) return '';
+    const other = MAKER_KINDS[otherKind(kind)].name;
+    return MAKER_KINDS[kind].name + ' "' + value + '"는 ' + other + ' ' + [...others].slice(0, 4).map(name => '"' + name + '"').join(', ') + '와 같이 적혀 있어 ' + other + ' 칸은 채우지 않았습니다.';
+  }
   // 방금 고친 것의 답(now)에서, 그 칸이 비어 있다가 채워진 보관 봇의 수. takeMakers보다 먼저 센다.
   const filledNow = (now, kind) => Object.entries(now || {}).filter(([id, makers]) => !(measures.archived[id] || {})[MAKER_KINDS[kind].key] && makers[kind]).length;
-  // 한쪽만 적혀 있고 그 아이디의 짝이 정해져 있는 보관 봇.
+  // 한쪽만 적혀 있고, 그 아이디에서 다른 칸을 알 수 있는 보관 봇.
   function pairWaiting() {
     const book = pairBook();
-    if (!book.pairs.length) return [];
+    if (!book.toRealm.size && !book.toCommunity.size) return [];
     const list = [];
     for (const item of data.archived) {
       const measure = measures.archived[item.id];
       if (!measure || Boolean(measure.mr) === Boolean(measure.mc)) continue;
-      const pair = measure.mr ? book.byRealm.get(measure.mr) : book.byCommunity.get(measure.mc);
-      if (pair) list.push({ item, pair, kind: measure.mr ? 'community' : 'realm' });
+      const from = measure.mr ? 'realm' : 'community';
+      const id = measure.mr || measure.mc;
+      const fill = partnerOf(from, id);
+      if (fill) list.push({ item, from, id, fill });
     }
     return list;
+  }
+  // Realm 아이디 여러 개에 대해, 커뮤 아이디를 알 수 있는 것만 요청에 싣는 모양으로(없으면 null).
+  function pairsForNames(names) {
+    const toCommunity = {};
+    for (const name of new Set(names)) { const other = partnerOf('realm', name); if (other) toCommunity[name] = other; }
+    return Object.keys(toCommunity).length ? { toCommunity } : null;
   }
   let pairPlan = null;
   function openPairs() {
@@ -2459,18 +2522,24 @@
     if (!waiting.length) return;
     noteEdit('');
     const counts = new Map();
-    for (const { pair } of waiting) counts.set(pair, (counts.get(pair) || 0) + 1);
+    const pairs = { toRealm: {}, toCommunity: {} };
+    for (const { from, id, fill } of waiting) {
+      const text = from === 'realm' ? 'Realm "' + id + '" → 커뮤 "' + fill + '"' : '커뮤 "' + id + '" → Realm "' + fill + '"';
+      counts.set(text, (counts.get(text) || 0) + 1);
+      (from === 'realm' ? pairs.toCommunity : pairs.toRealm)[id] = fill;
+    }
     const list = $('pairList');
     list.textContent = '';
-    for (const [pair, number] of [...counts].slice(0, 200)) {
+    for (const [text, number] of [...counts].slice(0, 200)) {
       const line = document.createElement('li');
-      line.textContent = 'Realm "' + pair.realm + '" ↔ 커뮤 "' + pair.community + '" — 채울 봇 ' + number + '개';
+      line.textContent = text + ' — 채울 봇 ' + number + '개';
       list.append(line);
     }
-    if (counts.size > 200) { const more = document.createElement('li'); more.textContent = '… 그 밖의 짝 ' + (counts.size - 200) + '개'; list.append(more); }
+    if (counts.size > 200) { const more = document.createElement('li'); more.textContent = '… 그 밖에 ' + (counts.size - 200) + '가지'; list.append(more); }
     const unsure = pairBook().unsure;
-    $('pairSkipped').textContent = unsure.length ? '짝이 하나로 정해지지 않아 채우지 않는 아이디: ' + unsure.slice(0, 12).join(' · ') + (unsure.length > 12 ? ' … 외 ' + (unsure.length - 12) + '개' : '') + '. 잘못 적힌 봇을 고치면 짝으로 잡힙니다.' : '';
-    pairPlan = { ids: waiting.map(entry => entry.item.id), pairs: [...counts.keys()] };
+    $('pairSkipped').textContent = unsure.length ? '둘 이상과 같이 적혀 있어 그 아이디에서는 채우지 않는 것: ' + unsure.slice(0, 12).join(' · ') + (unsure.length > 12 ? ' … 외 ' + (unsure.length - 12) + '개' : '') + '. 잘못 적힌 봇을 고치면 다시 채울 수 있습니다.' : '';
+    for (const side of ['toRealm', 'toCommunity']) if (!Object.keys(pairs[side]).length) delete pairs[side];
+    pairPlan = { ids: waiting.map(entry => entry.item.id), pairs };
     $('pairApply').textContent = '보관 봇 ' + waiting.length + '개 채우기';
     $('pairDialog').showModal();
   }
@@ -2531,9 +2600,9 @@
       return;
     }
     // 받아 온 이름마다 짝이 정해져 있으면 같이 보낸다(커뮤 칸이 비어 있는 봇에만 채워진다).
-    const pairs = [...new Set(Object.values(realmOf))].map(name => pairFor('realm', name)).filter(Boolean);
-    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: pairs.length ? { realmOf, pairs } : { realmOf } }, answer => {
-      const paired = pairs.length ? filledNow(answer.now, 'community') : 0;
+    const pairs = pairsForNames(Object.values(realmOf));
+    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: pairs ? { realmOf, pairs } : { realmOf } }, answer => {
+      const paired = pairs ? filledNow(answer.now, 'community') : 0;
       takeMakers(answer.now);
       return [
         'Realm 아이디 채우기: 채운 봇 ' + answer.changed + '개' + (answer.kept ? ', 이미 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '')
@@ -2542,6 +2611,279 @@
           + (unreachable >= 3 ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : ''),
         'Realm의 by 뒤에 나오는 이름을 Realm 아이디 칸에 적었습니다(칸이 비어 있던 봇만). "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
       ];
+    });
+  }
+
+  // --- 그림·카드로 봇 찾기 ---
+  // 넣은 그림(또는 봇 카드의 그림)과 표지가 비슷한 봇, 봇 카드의 글과 겹치는 봇을 찾아 보여 준다. 읽기만 한다.
+  // 파일은 올리지 않는다: 그림은 여기서 32x32로 줄여 보내고, 카드의 글은 여기서 지문(서버의 것과 같은 계산)으로 만들어 보낸다.
+  const toBase64 = bytes => { let text = ''; for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(at, at + 0x8000)); return btoa(text); };
+  // 글의 지문. 서버(measure.cjs의 signature)와 한 글자도 다르지 않은 계산이어야 한다: 다섯 글자씩 겹쳐 자른 조각을 64칸으로 줄인다.
+  function textPrint(value) {
+    const clean = String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    if (clean.length < 200) return '';
+    const bins = new Uint32Array(64).fill(0xffffffff);
+    for (let at = 0; at + 5 <= clean.length; at++) {
+      let hash = 0x811c9dc5;
+      for (let step = 0; step < 5; step++) { hash ^= clean.charCodeAt(at + step); hash = Math.imul(hash, 0x01000193); }
+      hash ^= hash >>> 16; hash = Math.imul(hash, 0x85ebca6b); hash ^= hash >>> 13; hash = Math.imul(hash, 0xc2b2ae35); hash ^= hash >>> 16;
+      hash >>>= 0;
+      const bin = hash & 63;
+      const rest = hash >>> 6;
+      if (rest < bins[bin]) bins[bin] = rest;
+    }
+    return toBase64(new Uint8Array(bins.buffer));
+  }
+  // 그림 → 32x32 RGB(3072바이트). 한 번에 확 줄이면 브라우저마다 결과가 달라서, 반씩 줄여 간다.
+  async function pictureBytes(blob) {
+    const bitmap = await createImageBitmap(blob);
+    let source = bitmap;
+    let width = bitmap.width;
+    let height = bitmap.height;
+    const paint = (from, w, h) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      context.fillStyle = 'rgb(32,35,49)';
+      context.fillRect(0, 0, w, h);
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(from, 0, 0, w, h);
+      return canvas;
+    };
+    while (width > 64 || height > 64) {
+      width = Math.max(32, Math.ceil(width / 2));
+      height = Math.max(32, Math.ceil(height / 2));
+      source = paint(source, width, height);
+    }
+    const small = paint(source, 32, 32);
+    if (bitmap.close) bitmap.close();
+    const rgba = small.getContext('2d').getImageData(0, 0, 32, 32).data;
+    const rgb = new Uint8Array(32 * 32 * 3);
+    for (let at = 0; at < 32 * 32; at++) { rgb[at * 3] = rgba[at * 4]; rgb[at * 3 + 1] = rgba[at * 4 + 1]; rgb[at * 3 + 2] = rgba[at * 4 + 2]; }
+    return rgb;
+  }
+  // PNG 봇 카드 안의 카드 글(JSON). tEXt 조각의 ccv3(있으면 그것) 또는 chara. 없으면 ''.
+  function pngCardText(bytes) {
+    if (bytes.length < 16 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return '';
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const latin = new TextDecoder('latin1');
+    let at = 8;
+    let v2 = '';
+    let v3 = '';
+    while (at + 12 <= bytes.length) {
+      const length = view.getUint32(at);
+      const type = latin.decode(bytes.subarray(at + 4, at + 8));
+      if (type === 'IEND') break;
+      if (type === 'tEXt') {
+        const body = bytes.subarray(at + 8, at + 8 + length);
+        const zero = body.subarray(0, 80).indexOf(0);
+        const key = zero > 0 ? latin.decode(body.subarray(0, zero)) : '';
+        if (key === 'ccv3') v3 = latin.decode(body.subarray(zero + 1));
+        else if (key === 'chara') v2 = latin.decode(body.subarray(zero + 1));
+      }
+      at += 12 + length;
+    }
+    const packed = (v3 || v2).trim();
+    if (!packed) return '';
+    const binary = atob(packed);
+    const out = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) out[index] = binary.charCodeAt(index);
+    return new TextDecoder('utf-8').decode(out);
+  }
+  // CHARX(zip) 안의 파일 목록. 파일을 통째로 읽지 않고 끝의 목록만 읽는다. 읽을 수 없는 zip이면 null.
+  async function zipEntries(file) {
+    const tail = new Uint8Array(await file.slice(Math.max(0, file.size - 66000)).arrayBuffer());
+    let end = -1;
+    for (let at = tail.length - 22; at >= 0; at--) if (tail[at] === 0x50 && tail[at + 1] === 0x4b && tail[at + 2] === 5 && tail[at + 3] === 6) { end = at; break; }
+    if (end < 0) return null;
+    const view = new DataView(tail.buffer);
+    const count = view.getUint16(end + 10, true);
+    const size = view.getUint32(end + 12, true);
+    const start = view.getUint32(end + 16, true);
+    if (start === 0xffffffff || size > 64 * 1024 * 1024) return null;
+    const directory = new Uint8Array(await file.slice(start, start + size).arrayBuffer());
+    const fields = new DataView(directory.buffer);
+    const names = new TextDecoder('utf-8');
+    const entries = new Map();
+    let at = 0;
+    for (let index = 0; index < count && at + 46 <= directory.length; index++) {
+      if (fields.getUint32(at, true) !== 0x02014b50) break;
+      const nameLength = fields.getUint16(at + 28, true);
+      entries.set(names.decode(directory.subarray(at + 46, at + 46 + nameLength)), { method: fields.getUint16(at + 10, true), packed: fields.getUint32(at + 20, true), offset: fields.getUint32(at + 42, true) });
+      at += 46 + nameLength + fields.getUint16(at + 30, true) + fields.getUint16(at + 32, true);
+    }
+    return entries;
+  }
+  async function zipRead(file, entry) {
+    const head = new DataView(await file.slice(entry.offset, entry.offset + 30).arrayBuffer());
+    if (head.byteLength < 30 || head.getUint32(0, true) !== 0x04034b50) throw new Error('압축 파일을 읽지 못했습니다.');
+    const begin = entry.offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+    const packed = file.slice(begin, begin + entry.packed);
+    if (entry.method === 0) return new Uint8Array(await packed.arrayBuffer());
+    if (entry.method !== 8 || typeof DecompressionStream !== 'function') throw new Error('이 브라우저에서는 이 압축 파일을 풀 수 없습니다.');
+    return new Uint8Array(await new Response(packed.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  }
+  // 봇 카드(V2/V3, 또는 앱이 내보낸 JSON)에서 이름과 글의 지문. 지문은 둘: 본문만, 본문 + 로어북(앱이 로어북을 어디에 두느냐에 따라 달라서).
+  function cardPrints(card) {
+    const data = card && typeof card === 'object' ? (card.data && typeof card.data === 'object' ? card.data : card) : {};
+    const text = value => (typeof value === 'string' ? value : '');
+    const main = [
+      text(data.description ?? data.desc), text(data.personality), text(data.scenario), text(data.first_mes ?? data.firstMessage), text(data.mes_example ?? data.exampleMessage),
+      text(data.system_prompt ?? data.systemPrompt), text(data.post_history_instructions ?? data.postHistoryInstructions), text(data.replaceGlobalNote),
+      text((data.extensions && data.extensions.depth_prompt && data.extensions.depth_prompt.prompt) ?? (data.depth_prompt && data.depth_prompt.prompt)),
+    ].filter(Boolean);
+    const book = (data.character_book && data.character_book.entries) ?? data.globalLore;
+    const lore = (Array.isArray(book) ? book : []).map(entry => text(entry && entry.content)).filter(Boolean);
+    const sigs = [textPrint(main.join('\n'))];
+    if (lore.length) sigs.push(textPrint(main.concat(lore).join('\n')));
+    return { name: text(data.name), sigs: sigs.filter(Boolean) };
+  }
+  let lookRun = 0;
+  function openLook() {
+    if ($('lookDialog').open) return;
+    if (busy || document.querySelector('dialog[open]')) return;
+    noteEdit('');
+    $('lookStatus').textContent = '';
+    $('lookList').textContent = '';
+    $('lookFile').value = '';
+    $('lookDialog').showModal();
+  }
+  async function lookAt(file) {
+    const run = ++lookRun;
+    const say = text => { if (run === lookRun) $('lookStatus').textContent = text; };
+    $('lookList').textContent = '';
+    say('"' + file.name + '"을 읽는 중입니다…');
+    let picture = null;
+    let prints = null;
+    let kind = '그림';
+    try {
+      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      const zip = head[0] === 0x50 && head[1] === 0x4b;
+      const png = head[0] === 0x89 && head[1] === 0x50;
+      if (zip) {
+        const entries = await zipEntries(file);
+        const cardEntry = entries && entries.get('card.json');
+        if (!cardEntry) throw new Error('봇 카드(card.json)가 들어 있지 않은 압축 파일입니다.');
+        const card = JSON.parse(new TextDecoder('utf-8').decode(await zipRead(file, cardEntry)));
+        prints = cardPrints(card);
+        kind = '봇 카드(CHARX)';
+        // 카드의 그림(아이콘)이 압축 안에 있으면 그것도 견준다.
+        const assets = card && card.data && Array.isArray(card.data.assets) ? card.data.assets : [];
+        const inside = asset => asset && asset.type === 'icon' && typeof asset.uri === 'string' && asset.uri.startsWith('embeded://');
+        const icon = assets.find(asset => inside(asset) && asset.name === 'main') || assets.find(inside);
+        const iconEntry = icon ? entries.get(icon.uri.slice('embeded://'.length)) : null;
+        if (iconEntry) { try { picture = await pictureBytes(new Blob([await zipRead(file, iconEntry)])); } catch { picture = null; } }
+      } else if (png || (file.type || '').startsWith('image/')) {
+        picture = await pictureBytes(file);
+        if (png && file.size <= 400 * 1024 * 1024) {
+          try { const text = pngCardText(new Uint8Array(await file.arrayBuffer())); if (text) { prints = cardPrints(JSON.parse(text)); kind = '봇 카드(PNG)'; } } catch { prints = null; }
+        }
+      } else {
+        prints = cardPrints(JSON.parse(await file.text()));
+        kind = '봇 카드(JSON)';
+      }
+    } catch (error) {
+      say('이 파일은 읽지 못했습니다. 그림 파일이나 봇 카드(PNG, CHARX, JSON)인지 확인해 주세요. (' + (error && error.message ? error.message : error) + ')');
+      return;
+    }
+    if (run !== lookRun) return;
+    const body = {};
+    if (picture) body.pixels = toBase64(picture);
+    if (prints && prints.sigs.length) body.sigs = prints.sigs;
+    if (prints && prints.name) body.name = prints.name;
+    if (!body.pixels && !body.sigs && !body.name) { say('이 파일에서 견줄 그림이나 글을 찾지 못했습니다.'); return; }
+    let answer;
+    try {
+      for (;;) {
+        answer = await call('/api/bangju/archive/look', body);
+        if (run !== lookRun || !$('lookDialog').open) return;
+        if (!answer.pending) break;
+        say('표지를 읽어 견줄 준비를 하는 중입니다… ' + answer.pending + '개 남음 (처음 한 번만 걸립니다)');
+        await sleep(300);
+      }
+    } catch (error) { say('찾지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message)); return; }
+    drawLooks(file, kind, body, answer);
+  }
+  // 찾은 것: 그림이 비슷한 봇과 내용이 겹치는 봇을 봇마다 한 줄로 모은다.
+  function drawLooks(file, kind, body, answer) {
+    // 거리: 128비트 가운데 다른 비트 수. 같은 그림은 크기·압축이 달라도 0~3쯤, 관계없는 그림은 50~75쯤 나온다.
+    const SAME = 10;
+    const ALIKE = 22;
+    const near = (answer.images || []).filter(found => found.distance <= ALIKE);
+    // 비슷한 그림이 하나도 없으면, 가장 가까운 것 셋을 "다를 수 있음"으로 보여 준다(잘린 그림이나 다른 판일 수 있다).
+    const shownImages = near.length ? near : (answer.images || []).slice(0, body.pixels ? 3 : 0);
+    const rows = new Map();
+    const rowOf = found => {
+      const key = found.tab + ':' + found.id;
+      if (!rows.has(key)) {
+        const item = (found.tab === 'active' ? data.active : data.archived).find(one => one.id === found.id);
+        if (!item) return null;
+        rows.set(key, { item, tab: found.tab, marks: [], rank: 0 });
+      }
+      return rows.get(key);
+    };
+    for (const found of shownImages) {
+      const row = rowOf(found);
+      if (!row) continue;
+      row.marks.push(found.distance <= SAME ? '그림이 거의 같음' : found.distance <= ALIKE ? '그림이 비슷함' : '그림이 가장 가까움(다른 그림일 수 있음)');
+      row.rank += found.distance <= SAME ? 300 : found.distance <= ALIKE ? 150 : 10;
+    }
+    for (const found of answer.cards || []) {
+      const row = rowOf(found);
+      if (!row) continue;
+      if (found.overlap >= 0.45) row.marks.push((found.overlap >= 0.9 ? '내용이 거의 같음' : '내용이 비슷함') + ' ' + Math.round(found.overlap * 100) + '%');
+      if (found.sameName) row.marks.push('이름이 같음');
+      row.rank += Math.round(found.overlap * 200) + (found.sameName ? 40 : 0);
+    }
+    const list = $('lookList');
+    list.textContent = '';
+    const sorted = [...rows.values()].sort((a, b) => b.rank - a.rank).slice(0, 24);
+    for (const row of sorted) {
+      const line = document.createElement('div');
+      line.className = 'find look';
+      line.dataset.id = row.item.id;
+      const cover = document.createElement('span');
+      cover.className = 'cover';
+      cover.dataset.id = row.item.id;
+      cover.textContent = (row.item.name || '?').trim().slice(0, 1);
+      if (row.item.hasCover && coverWatcher) coverWatcher.observe(cover);
+      const about = document.createElement('div');
+      const name = document.createElement('b');
+      name.textContent = row.item.name || '(이름 없음)';
+      const where = document.createElement('small');
+      const folder = row.item.folderId ? (folderNames.get(row.item.folderId) || '') : '';
+      where.textContent = (row.tab === 'active' ? '쓰는 것' : '보관함') + (folder ? ' · ' + folder : '') + ' — ' + row.marks.join(' · ');
+      about.append(name, where);
+      const buttons = document.createElement('span');
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = 'jump';
+      jump.textContent = '목록에서 보기';
+      jump.addEventListener('click', () => showInList(row.tab, row.item));
+      const zoom = document.createElement('button');
+      zoom.type = 'button';
+      zoom.className = 'jump';
+      zoom.textContent = '크게 보기';
+      zoom.addEventListener('click', () => { $('lookDialog').close(); openViewer(row.item); });
+      buttons.append(jump, zoom);
+      line.append(cover, about, buttons);
+      list.append(line);
+    }
+    const what = '"' + file.name + '" (' + kind + ')';
+    $('lookStatus').textContent = sorted.length
+      ? what + '와 같거나 비슷한 봇 ' + sorted.length + '개' + (body.pixels && !near.length ? ' — 표지가 비슷한 봇은 없어서, 가장 가까운 것을 보여 줍니다' : '') + (answer.reading && (body.sigs || body.name) ? ' (봇을 아직 읽는 중이라 내용 견주기는 덜 됐을 수 있습니다: ' + answer.reading + '개 남음)' : '') + '.'
+      : what + '와 같거나 비슷한 봇을 찾지 못했습니다. 갖고 있지 않은 봇으로 보입니다' + (body.pixels ? '' : ' (이 파일에는 견줄 그림이 없어 글만 견줬습니다)') + '.';
+  }
+  // 찾은 봇을 목록에서 보여 준다: 그 봇의 탭으로 가서, 이름으로 좁힌다.
+  function showInList(where, item) {
+    $('lookDialog').close();
+    visit(() => {
+      if (tab !== where) switchTab(where);
+      $('folder').value = '*';
+      $('search').value = item.name || '';
+      window.scrollTo(0, 0);
+      render();
     });
   }
 
@@ -2722,9 +3064,9 @@
     const ids = Object.keys(realmOf);
     if (!ids.length) return;
     closeNameFind(new Set(ids));
-    const pairs = [...new Set(Object.values(realmOf))].map(name => pairFor('realm', name)).filter(Boolean);
-    await edit('이름으로 찾아 채우기', '/api/bangju/archive/makers/edit', { ids, change: pairs.length ? { realmOf, pairs } : { realmOf } }, answer => {
-      const paired = pairs.length ? filledNow(answer.now, 'community') : 0;
+    const pairs = pairsForNames(Object.values(realmOf));
+    await edit('이름으로 찾아 채우기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { realmOf, pairs } : { realmOf } }, answer => {
+      const paired = pairs ? filledNow(answer.now, 'community') : 0;
       takeMakers(answer.now);
       return [
         '이름으로 찾아 채우기: Realm 아이디를 적은 봇 ' + answer.changed + '개' + (answer.kept ? ', 이미 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '')
@@ -3042,6 +3384,29 @@
   $('spreadDialog').addEventListener('close', () => { if (spread) answerSpread('cancel'); });
   $('sparesChip').addEventListener('click', () => pickSpares(''));
   $('catalogChip').addEventListener('click', openCatalog);
+  $('lookChip').addEventListener('click', openLook);
+  $('lookCancel').addEventListener('click', () => $('lookDialog').close());
+  $('lookDialog').addEventListener('close', () => { lookRun += 1; });
+  $('lookFile').addEventListener('change', () => { const file = $('lookFile').files[0]; if (file) lookAt(file); });
+  // 파일을 이 화면 어디에든 끌어다 놓으면 찾는다(봇을 폴더로 끄는 것과는 다른 종류의 끌기다: 파일일 때만 받는다).
+  const draggingFile = event => Boolean(event.dataTransfer) && [...event.dataTransfer.types].includes('Files');
+  const canLook = () => data && !$('main').classList.contains('hidden') && ($('lookDialog').open || (!busy && !document.querySelector('dialog[open]')));
+  document.addEventListener('dragover', event => {
+    if (!draggingFile(event) || !canLook()) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    $('lookDrop').classList.add('over');
+  });
+  document.addEventListener('dragleave', event => { if (!event.relatedTarget) $('lookDrop').classList.remove('over'); });
+  document.addEventListener('drop', event => {
+    $('lookDrop').classList.remove('over');
+    if (!draggingFile(event) || !canLook()) return;
+    event.preventDefault();
+    const file = event.dataTransfer.files[0];
+    if (!file) return;
+    openLook();
+    if ($('lookDialog').open) lookAt(file);
+  });
   $('catalogCancel').addEventListener('click', () => $('catalogDialog').close());
   $('catalogApply').addEventListener('click', downloadCatalog);
   $('catalogAll').addEventListener('click', () => { catalogScope = 'all'; drawCatalog(); });

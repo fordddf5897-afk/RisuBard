@@ -13,18 +13,20 @@ export const MAX_MAKER_LENGTH = 60
 
 export interface Makers { community: string; realm: string }
 /**
- * 짝: "이 Realm 아이디와 이 커뮤 아이디는 같은 사람". 둘 다 적힌 봇에서 알아낸다(knownPairs).
- * A change may carry pairs: after it, a bot that has one id of a pair and nothing in the other box gets the other id.
+ * 짝: "이 커뮤 아이디가 적힌 봇의 Realm 아이디는 이것"(toRealm), "이 Realm 아이디가 적힌 봇의 커뮤 아이디는 이것"(toCommunity).
+ * 두 아이디가 다 적힌 봇에서 알아낸다(knownPairs). 방향이 따로다: 한 Realm 아이디가 두 커뮤 아이디와 적혀 있어도,
+ * 그 커뮤 아이디가 늘 그 Realm 아이디와만 적혀 있으면 커뮤 아이디에서 Realm 아이디는 알 수 있다.
+ * A change may carry pairs: after it, a bot that has one id and nothing in the other box gets that id's partner.
  */
-export interface MakerPair { realm: string; community: string }
+export interface MakerPairs { toRealm: Record<string, string>; toCommunity: Record<string, string> }
 /**
  * What may be asked for: written values ('' clears one, a kind left out stays), or a tag moved into one value —
- * and beside either, or alone, pairs to fill the empty box of.
+ * and beside either, or alone, pairs to fill the empty box with.
  */
 export type MakersChange =
-    | { set: Partial<Makers>; pairs?: readonly MakerPair[] }
-    | { fromTag: { tag: string; kind: MakerKind; drop: boolean }; overwrite: boolean; pairs?: readonly MakerPair[] }
-    | { pairs: readonly MakerPair[] }
+    | { set: Partial<Makers>; pairs?: Partial<MakerPairs> }
+    | { fromTag: { tag: string; kind: MakerKind; drop: boolean }; overwrite: boolean; pairs?: Partial<MakerPairs> }
+    | { pairs: Partial<MakerPairs> }
 
 interface CardLike { tags?: unknown; extentions?: Record<string, unknown> | null }
 
@@ -48,6 +50,10 @@ export function withMakers(extentions: Record<string, unknown> | null | undefine
     const { [MAKERS_KEY]: _old, ...others } = plain(extentions) ? extentions : {}
     return Object.keys(next).length ? { ...others, [MAKERS_KEY]: next } : others
 }
+
+
+const own = (map: Record<string, string> | undefined, key: string): string =>
+    (map && Object.prototype.hasOwnProperty.call(map, key) && typeof map[key] === 'string' ? cleanMaker(map[key]) : '')
 
 /**
  * What a change does to one bot: the values afterwards, whether the named tag is to be removed, and whether anything changes.
@@ -79,21 +85,18 @@ export function planMakers(card: CardLike, change: MakersChange): { changed: boo
         touched = true
     }
     // The pairs come last: they look at what the bot holds after the change above, and only fill an empty box.
-    for (const pair of touched ? change.pairs ?? [] : []) {
-        const realm = cleanMaker(pair.realm)
-        const community = cleanMaker(pair.community)
-        if (!realm || !community) continue
-        if (next.realm === realm && !next.community) next.community = community
-        else if (next.community === community && !next.realm) next.realm = realm
+    if (touched && change.pairs) {
+        if (next.community && !next.realm) next.realm = own(change.pairs.toRealm, next.community)
+        else if (next.realm && !next.community) next.community = own(change.pairs.toCommunity, next.realm)
     }
     return { changed: next.community !== makers.community || next.realm !== makers.realm || dropTag !== null, kept, makers: next, dropTag }
 }
 
 /**
- * The pairs that are certain among these bots: two ids written together on some bot, each of them never written with any other.
- * An id seen with two different partners belongs to no pair (nothing is filled by a guess).
+ * What is certain among these bots, each way: an id that is written together with exactly one id of the other kind.
+ * An id seen with two different partners gives nothing that way (nothing is filled by a guess).
  */
-export function knownPairs(all: readonly Makers[]): MakerPair[] {
+export function knownPairs(all: readonly Makers[]): MakerPairs {
     const byRealm = new Map<string, Set<string>>()
     const byCommunity = new Map<string, Set<string>>()
     const add = (map: Map<string, Set<string>>, key: string, value: string) => {
@@ -105,29 +108,36 @@ export function knownPairs(all: readonly Makers[]): MakerPair[] {
         add(byRealm, makers.realm, makers.community)
         add(byCommunity, makers.community, makers.realm)
     }
-    const pairs: MakerPair[] = []
-    for (const [realm, others] of byRealm) {
-        if (others.size !== 1) continue
-        const [community] = others
-        if (byCommunity.get(community)!.size === 1) pairs.push({ realm, community })
+    const single = (map: Map<string, Set<string>>) => {
+        const out: Record<string, string> = Object.create(null)
+        for (const key of [...map.keys()].sort()) if (map.get(key)!.size === 1) out[key] = [...map.get(key)!][0]
+        return out
     }
-    return pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'))
+    return { toRealm: single(byCommunity), toCommunity: single(byRealm) }
 }
 
-/** The pair an id stands in, undefined when it stands in none. */
-export function pairOf(pairs: readonly MakerPair[], kind: MakerKind, value: string): MakerPair | undefined {
-    const wanted = cleanMaker(value)
-    return wanted ? pairs.find((pair) => pair[kind] === wanted) : undefined
+/** The id that goes with this one in the other box ('' when it has none, or more than one). */
+export function pairOf(pairs: Partial<MakerPairs>, kind: MakerKind, value: string): string {
+    return own(kind === 'community' ? pairs.toRealm : pairs.toCommunity, cleanMaker(value))
 }
 
-/** The bots a list of pairs would fill: one id of a pair written, the other box empty. */
-export function pairFills<T extends { makers: Makers }>(works: readonly T[], pairs: readonly MakerPair[]): { work: T; pair: MakerPair; kind: MakerKind }[] {
-    const fills: { work: T; pair: MakerPair; kind: MakerKind }[] = []
+/** Just the one pair of this id, in the shape a change carries (undefined when it has none). */
+export function pairFor(pairs: Partial<MakerPairs>, kind: MakerKind, value: string): Partial<MakerPairs> | undefined {
+    const id = cleanMaker(value)
+    const other = pairOf(pairs, kind, id)
+    if (!other) return undefined
+    return kind === 'community' ? { toRealm: { [id]: other } } : { toCommunity: { [id]: other } }
+}
+
+/** The bots these pairs would fill: one id written, the other box empty, and a partner known for that id. */
+export function pairFills<T extends { makers: Makers }>(works: readonly T[], pairs: Partial<MakerPairs>): { work: T; from: MakerKind; id: string; fill: string }[] {
+    const fills: { work: T; from: MakerKind; id: string; fill: string }[] = []
     for (const work of works) {
         const { realm, community } = work.makers
         if (Boolean(realm) === Boolean(community)) continue
-        const pair = realm ? pairOf(pairs, 'realm', realm) : pairOf(pairs, 'community', community)
-        if (pair) fills.push({ work, pair, kind: realm ? 'community' : 'realm' })
+        const from: MakerKind = realm ? 'realm' : 'community'
+        const fill = pairOf(pairs, from, realm || community)
+        if (fill) fills.push({ work, from, id: realm || community, fill })
     }
     return fills
 }

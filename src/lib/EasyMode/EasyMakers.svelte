@@ -6,7 +6,9 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { listWorks, popularTags } from 'src/ts/easyMode/works'
     import { suggestTags } from 'src/ts/easyMode/tagEdit'
-    import { MAKER_KINDS, MAKER_NAMES, knownMakers, knownPairs, makersOf, pairFills, pairOf, planMakers, type MakerKind, type MakerPair, type MakersChange } from 'src/ts/easyMode/makers'
+    import { MAKER_KINDS, MAKER_NAMES, knownMakers, knownPairs, makersOf, pairFills, pairFor, pairOf, planMakers, type MakerKind, type Makers, type MakersChange } from 'src/ts/easyMode/makers'
+    import { loadArchivedMakers } from 'src/ts/easyMode/archivedMakers'
+    import { onMount } from 'svelte'
     import { allWorkIds, applyMakers, undoMakers, type MakersUndo } from 'src/ts/easyMode/makersApply'
     import { realmCandidates } from 'src/ts/easyMode/realmFill'
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
@@ -36,7 +38,10 @@
     })
     // 짝: 둘 다 적힌 다른 작품에서 알아낸 "이 Realm 아이디와 이 커뮤 아이디는 같은 사람". 한 칸에 적은 아이디의 짝이 하나로
     // 정해져 있고 다른 칸이 비어 있으면, 적는 순간 그 칸도 채워 보여 준다(저장 전이라 고칠 수 있다). 짝이 정해지지 않으면 채우지 않는다.
-    const pairs = $derived(knownPairs(works.filter((work) => work.chaId !== only).map((work) => work.makers)))
+    // (보관된 봇에만 적혀 있는 짝도 알 수 있게, 보관함 서버가 읽어 주는 목록을 같이 쓴다.)
+    let archivedMakers = $state<Makers[]>([])
+    onMount(() => { void loadArchivedMakers().then((list) => { archivedMakers = list }) })
+    const pairs = $derived(knownPairs([...works.filter((work) => work.chaId !== only).map((work) => work.makers), ...archivedMakers]))
     let autoFilled: { kind: MakerKind; value: string } | null = null
     let pairedNote = $state('')
     function wrote(kind: MakerKind) {
@@ -45,11 +50,17 @@
         if (autoFilled && autoFilled.kind === other && typed[other] === autoFilled.value) typed[other] = ''
         autoFilled = null
         pairedNote = ''
-        const pair = pairOf(pairs, kind, typed[kind])
-        if (pair && !typed[other].trim()) {
-            typed[other] = pair[other]
-            autoFilled = { kind: other, value: pair[other] }
-            pairedNote = `짝으로 같이 채웠습니다: ${MAKER_NAMES[other]} "${pair[other]}". 다르면 고친 뒤 저장하세요.`
+        const partner = pairOf(pairs, kind, typed[kind])
+        if (partner && !typed[other].trim()) {
+            typed[other] = partner
+            autoFilled = { kind: other, value: partner }
+            pairedNote = `짝으로 같이 채웠습니다: ${MAKER_NAMES[other]} "${partner}". 다르면 고친 뒤 저장하세요.`
+        } else if (!partner && !typed[other].trim() && typed[kind].trim()) {
+            // an id written with two or more partners: nothing is chosen, and the reason is said
+            const id = typed[kind].trim().replace(/\s+/g, ' ')
+            const partners = [...new Set([...works.filter((work) => work.chaId !== only).map((work) => work.makers), ...archivedMakers]
+                .filter((makers) => makers[kind] === id && makers[other]).map((makers) => makers[other]))]
+            if (partners.length > 1) pairedNote = `${MAKER_NAMES[kind]} "${id}"는 ${MAKER_NAMES[other]} ${partners.slice(0, 4).map((name) => `"${name}"`).join(', ')}와 같이 적혀 있어, ${MAKER_NAMES[other]} 칸은 채우지 않았습니다.`
         }
     }
     const picksFor = (kind: MakerKind) => suggestTags(knownMakers(allMakers, kind), typed[kind], 12).filter((item) => item.tag !== typed[kind].trim())
@@ -74,15 +85,16 @@
 
     function move() {
         if (!cleanTag || !kind) return
-        const pair = pairOf(allPairs, kind, cleanTag)
+        const partner = pairOf(allPairs, kind, cleanTag)
+        const pairs = pairFor(allPairs, kind, cleanTag)
         const other: MakerKind = kind === 'realm' ? 'community' : 'realm'
-        const change: MakersChange = pair ? { fromTag: { tag: cleanTag, kind, drop }, overwrite, pairs: [pair] } : { fromTag: { tag: cleanTag, kind, drop }, overwrite }
+        const change: MakersChange = pairs ? { fromTag: { tag: cleanTag, kind, drop }, overwrite, pairs } : { fromTag: { tag: cleanTag, kind, drop }, overwrite }
         // counted before it is written: works whose other box is empty now and holds the pair's id afterwards
-        const paired = pair ? DBState.db.characters.filter((item) => item && !makersOf(item)[other] && planMakers(item, change).makers[other]).length : 0
+        const paired = partner ? DBState.db.characters.filter((item) => item && !makersOf(item)[other] && planMakers(item, change).makers[other]).length : 0
         const result = applyMakers(allWorkIds(), change)
         lastUndo = result.changed ? result.undo : null
         said = `태그 "${cleanTag}" → ${MAKER_NAMES[kind]}: 바뀐 작품 ${result.changed}개`
-            + (paired && pair ? `, 짝인 ${MAKER_NAMES[other]} "${pair[other]}"도 같이 채운 작품 ${paired}개` : '')
+            + (paired ? `, 짝인 ${MAKER_NAMES[other]} "${partner}"도 같이 채운 작품 ${paired}개` : '')
             + (result.kept ? `, 이미 다른 값이 있어 그대로 둔 작품 ${result.kept}개` : '')
             + (result.changed || result.kept ? (drop ? '. 그 태그는 뺐습니다.' : '. 태그는 그대로 두었습니다.') : ' (이 태그가 달린 작품이 없거나 이미 옮겨져 있습니다)')
         tag = ''
@@ -96,16 +108,20 @@
     }
 
     // --- pairs for the works that are there already: shown first, filled only when pressed.
-    const allPairs = $derived(knownPairs(allMakers))
+    const allPairs = $derived(knownPairs([...allMakers, ...archivedMakers]))
     const waitingForPair = $derived(pairFills(works, allPairs))
     const pairLines = $derived.by(() => {
-        const counts = new Map<MakerPair, number>()
-        for (const fill of waitingForPair) counts.set(fill.pair, (counts.get(fill.pair) ?? 0) + 1)
-        return [...counts].map(([pair, count]) => ({ pair, count }))
+        const counts = new Map<string, { text: string; count: number }>()
+        for (const fill of waitingForPair) {
+            const key = `${fill.from}\n${fill.id}`
+            const text = fill.from === 'realm' ? `Realm "${fill.id}" → 커뮤 "${fill.fill}"` : `커뮤 "${fill.id}" → Realm "${fill.fill}"`
+            counts.set(key, { text, count: (counts.get(key)?.count ?? 0) + 1 })
+        }
+        return [...counts.values()]
     })
     function fillPairs() {
         if (!waitingForPair.length) return
-        const result = applyMakers(waitingForPair.map((fill) => fill.work.chaId), { pairs: pairLines.map((line) => line.pair) })
+        const result = applyMakers(waitingForPair.map((fill) => fill.work.chaId), { pairs: allPairs })
         lastUndo = result.changed ? result.undo : null
         said = `짝으로 채우기: 채운 작품 ${result.changed}개`
     }
@@ -190,8 +206,8 @@
             <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-makers-pairs>
                 <p class="text-xs leading-relaxed text-textcolor2">한쪽 아이디만 적힌 작품 {waitingForPair.length}개의 빈 칸을 짝으로 채울 수 있습니다. 짝은 두 아이디가 다 적힌 작품에서 알아낸 것이고, 하나로 정해지지 않는 아이디는 채우지 않습니다. 값이 있는 칸은 건드리지 않습니다.</p>
                 <ul class="list-disc pl-5 text-xs leading-relaxed text-textcolor">
-                    {#each pairLines.slice(0, 30) as line (line.pair.realm)}
-                        <li>Realm "{line.pair.realm}" ↔ 커뮤 "{line.pair.community}" — 채울 작품 {line.count}개</li>
+                    {#each pairLines.slice(0, 30) as line (line.text)}
+                        <li>{line.text} — 채울 작품 {line.count}개</li>
                     {/each}
                     {#if pairLines.length > 30}<li>… 그 밖의 짝 {pairLines.length - 30}개</li>{/if}
                 </ul>

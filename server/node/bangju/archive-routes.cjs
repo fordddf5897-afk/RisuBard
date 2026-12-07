@@ -20,6 +20,7 @@ const { atomicWriteJson } = require('../file-store.cjs');
 const tagEdit = require('./tag-edit.cjs');
 const makersEdit = require('./makers.cjs');
 const catalog = require('./catalog.cjs');
+const looks = require('./looks.cjs');
 const { measureCard } = require('./measure.cjs');
 const appFolders = require('./app-folders.cjs');
 
@@ -356,7 +357,7 @@ function registerBangjuArchiveRoutes(app, {
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs', 'looks.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -596,17 +597,37 @@ function registerBangjuArchiveRoutes(app, {
     // 내용이 똑같은 봇: 쓰는 것과 보관함 양쪽에 카드 내용이 100% 같은 봇이 있으면 알려 준다.
     // 카드 파일을 읽기만 하고, 뒤에서 조금씩 읽는다(한 번 읽은 봇은 파일이 바뀔 때만 다시 읽는다).
     const twins = createTwins({ cacheFile: path.join(archive.archiveRoot, 'content-prints.json'), logger });
+    // 봇들의 파일을 한 번 훑어, 바뀐 것만 다시 읽게 한다(값은 twins가 기억해 둔다). 여러 경로가 같이 쓴다.
+    const lookNow = force => queue(async () => {
+        const stored = archive.listArchived();
+        const cardOf = id => { try { return path.join(dataRoot, repository.characterDirectoryPath(id), 'metadata.json'); } catch { return ''; } };
+        const active = activeEntries(stored).map(entry => ({ id: entry.id, file: cardOf(entry.id) })).filter(item => item.file);
+        const archived = [];
+        for (const entry of stored) { try { archived.push({ id: entry.id, file: archive.archivedCardFile(entry) }); } catch { /* an entry without a folder */ } }
+        twins.look(active, archived, { force });
+    });
+    // 보관된 봇에 적힌 만든 사람(두 칸이 다 적힌 것만, 겹치는 것은 한 번). 간편 모드가 짝을 알아낼 때 쓴다:
+    // 간편 모드는 쓰는 봇만 갖고 있어서, 보관된 봇에서만 알 수 있는 짝은 여기서 받아 간다. 읽기만 한다.
+    app.get('/api/bangju/archive/makers', async (req, res, next) => {
+        if (!await auth(req, res)) return;
+        try {
+            await lookNow(false);
+            const seen = new Set();
+            const makers = [];
+            for (const measure of Object.values(twins.measures().archived)) {
+                if (!measure.mr || !measure.mc) continue;
+                const key = measure.mr + '\n' + measure.mc;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                makers.push({ realm: measure.mr, community: measure.mc });
+            }
+            res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), makers });
+        } catch (error) { next(error); }
+    });
     app.get('/api/bangju/archive/twins', async (req, res, next) => {
         if (!await auth(req, res)) return;
         try {
-            await queue(async () => {
-                const stored = archive.listArchived();
-                const cardOf = id => { try { return path.join(dataRoot, repository.characterDirectoryPath(id), 'metadata.json'); } catch { return ''; } };
-                const active = activeEntries(stored).map(entry => ({ id: entry.id, file: cardOf(entry.id) })).filter(item => item.file);
-                const archived = [];
-                for (const entry of stored) { try { archived.push({ id: entry.id, file: archive.archivedCardFile(entry) }); } catch { /* an entry without a folder */ } }
-                twins.look(active, archived, { force: req.query.fresh === '1' });
-            });
+            await lookNow(req.query.fresh === '1');
             // measures: 봇마다의 대략 토큰 수, 에셋 그림 수, 만든 날짜, 비슷한 봇 묶음. 같은 읽기에서 나온다(아직 못 읽은 봇은 빠져 있다).
             res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), ...twins.twins(), measures: twins.measures() });
         } catch (error) { next(error); }
@@ -672,6 +693,106 @@ function registerBangjuArchiveRoutes(app, {
         const file = path.join(smallDirectory, `a${SMALL_SIDE}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
         try { return await smallCover(file, read); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); return null; }
     }
+    // --- 그림·카드로 봇 찾기 ---
+    // 화면에 끌어다 놓은 그림(32x32로 줄인 것)과 표지가 비슷한 봇, 끌어다 놓은 봇 카드의 글과 겹치는 봇을 찾아 준다. 읽기만 한다.
+    // 표지마다의 그림 지문은 처음 한 번 계산해 작은 표지 옆(bangju/covers/looks.json)에 둔다: 지워도 다시 만들어지는 캐시다.
+    //   { pixels?: base64(32x32 RGB), sigs?: [글의 지문…], name?: 봇 이름 }
+    //   → { pending: 아직 지문을 못 만든 표지 수(다시 물으면 이어서 만든다), images: [{ tab, id, distance }], cards: [{ tab, id, overlap, sameName }] }
+    const lookFile = path.join(smallDirectory, 'looks.json');
+    let lookBook = null;
+    function lookHashes() {
+        if (lookBook) return lookBook;
+        lookBook = new Map();
+        try {
+            const kept = JSON.parse(fs.readFileSync(lookFile, 'utf8'));
+            if (kept && kept.version === looks.VERSION && kept.hashes && typeof kept.hashes === 'object') {
+                for (const [key, hash] of Object.entries(kept.hashes)) if (typeof hash === 'string') lookBook.set(key, hash);
+            }
+        } catch { /* no file yet, or unreadable: made again */ }
+        return lookBook;
+    }
+    function keepLookHashes() {
+        try {
+            fs.mkdirSync(smallDirectory, { recursive: true });
+            const temporary = `${lookFile}.${process.pid}.tmp`;
+            fs.writeFileSync(temporary, JSON.stringify({ version: looks.VERSION, hashes: Object.fromEntries(lookHashes()) }));
+            fs.renameSync(temporary, lookFile);
+        } catch (error) { logger?.warn?.('[Bangju archive] Could not keep the picture prints', error?.message || error); }
+    }
+    // The print of a bot's cover, from its small cover. '' when it has none or the picture cannot be read.
+    async function coverPrint(id) {
+        const small = await smallCoverOf(id);
+        if (!small) return '';
+        const library = await vips();
+        const image = library.Image.thumbnailBuffer(Buffer.from(small), looks.SIDE, { height: looks.SIDE, size: 'force' });
+        const parts = [image];
+        try {
+            let flat = image;
+            if (flat.hasAlpha()) { flat = flat.flatten({ background: [32, 35, 49] }); parts.push(flat); }
+            const colour = flat.colourspace('srgb');
+            parts.push(colour);
+            const bytes = colour.writeToMemory();
+            const bands = colour.bands;
+            if (bands < 3 || bytes.length !== looks.SIDE * looks.SIDE * bands) return '';
+            const rgb = new Uint8Array(looks.BYTES);
+            for (let at = 0; at < looks.SIDE * looks.SIDE; at++) { rgb[at * 3] = bytes[at * bands]; rgb[at * 3 + 1] = bytes[at * bands + 1]; rgb[at * 3 + 2] = bytes[at * bands + 2]; }
+            return looks.hashOf(rgb);
+        } finally { for (const part of new Set(parts)) part.delete(); }
+    }
+    const LOOK_BUDGET = 8000;   // how long one request may spend making prints; the rest is made on the next request
+    app.post('/api/bangju/archive/look', async (req, res) => {
+        if (!await auth(req, res)) return;
+        try {
+            const body = req.body || {};
+            let wanted = '';
+            if (typeof body.pixels === 'string' && body.pixels) {
+                const bytes = Buffer.from(body.pixels, 'base64');
+                if (bytes.length !== looks.BYTES) return res.status(400).json({ error: 'pixels must be a 32x32 RGB picture' });
+                wanted = looks.hashOf(bytes);
+            }
+            const sigs = (Array.isArray(body.sigs) ? body.sigs : []).filter(sig => typeof sig === 'string' && sig.length < 600).slice(0, 4);
+            const name = typeof body.name === 'string' ? body.name.slice(0, 200) : '';
+            if (!wanted && !sigs.length && !name) return res.status(400).json({ error: 'Nothing to look for' });
+            const images = [];
+            let pending = 0;
+            if (wanted && typeof vips === 'function') {
+                const stored = archive.listArchived();
+                const bots = [
+                    ...listActive(stored).filter(item => item.hasCover).map(item => ({ tab: 'active', id: item.id })),
+                    ...stored.filter(entry => entry.image).map(entry => ({ tab: 'archived', id: entry.id })),
+                ];
+                const book = lookHashes();
+                const until = performance.now() + LOOK_BUDGET;
+                let made = 0;
+                for (const bot of bots) {
+                    let source;
+                    try { source = coverSource(bot.id); } catch { continue; }
+                    if (!source.name) continue;
+                    const key = crypto.createHash('sha256').update(source.name).digest('hex').slice(0, 32) + '-' + source.stamp;
+                    let print = book.get(key);
+                    if (print === undefined) {
+                        if (performance.now() > until) { pending += 1; continue; }
+                        try { print = await coverPrint(bot.id); } catch { print = ''; }
+                        book.set(key, print);
+                        made += 1;
+                    }
+                    if (print) images.push({ tab: bot.tab, id: bot.id, distance: looks.distance(wanted, print) });
+                }
+                if (made) keepLookHashes();
+                images.sort((a, b) => a.distance - b.distance);
+            }
+            let cards = [];
+            if (sigs.length || name) {
+                await lookNow(false);
+                cards = twins.similarTo({ sigs, name });
+            }
+            res.set('Cache-Control', 'no-store').json({ pending, reading: twins.pending(), images: images.slice(0, 24), cards: cards.slice(0, 24) });
+        } catch (error) {
+            logger?.warn?.('[Bangju archive] look failed', error);
+            res.status(500).json({ error: String(error?.message || error) });
+        }
+    });
+
     app.get('/api/bangju/archive/cover/:id', async (req, res) => {
         if (!await auth(req, res)) return;
         try {

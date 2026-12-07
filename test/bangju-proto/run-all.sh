@@ -48,6 +48,7 @@ start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 �
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t23 만든 사람(커뮤·Realm) 고치기, 태그에서 옮기기" env BANGJU_ARCHIVE_SETTLE=now node t23.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t24 목록·그림 내려받기" env BANGJU_ARCHIVE_SETTLE=now node t24.cjs "$BASE" "$ROOT"; finish
+start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t25 그림·카드로 봇 찾기" env BANGJU_ARCHIVE_SETTLE=now node t25.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t4 중단 복구와 이어서 하기" env BANGJU_ARCHIVE_SETTLE=now node t4.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t14 폴더 기억, 앱을 안 연 상태의 태그·표지" env BANGJU_ARCHIVE_SETTLE=now node t14.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t14 폴더 기억(기본 방식: 나중에 정리)" env BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t14.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -79,6 +80,7 @@ if [ -n "$CHROME" ]; then
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 표 보기·중복 정리·내려받기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-table.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 짝 채우기·전체 보기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-pairs.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 이름으로 Realm에서 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-namefind.cjs "$BASE" "$ROOT"; finish
+    start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 그림·카드로 봇 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-lookalike.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "내용이 똑같은 봇 알림(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-twins.cjs "$BASE"; finish
     start && seeded && check "무엇이 큰가 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-size.cjs "$BASE"; finish
     start && seeded && check "업데이트 확인 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-update.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish

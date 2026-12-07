@@ -42,26 +42,34 @@ function putState(card, wanted) {
 }
 const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// 짝: "이 Realm 아이디와 이 커뮤 아이디는 같은 사람"이라는 한 쌍. 화면이 봇들에서 알아낸 것을 보낸다(둘 다 적힌 봇이 있고,
-// 서로에게 하나씩만 짝지어진 것만). 서버는 받은 짝을 그대로 적용할 뿐 스스로 짝을 짓지 않는다.
-// 한 아이디가 두 짝에 들어 있는 목록은 통째로 거절한다: 어느 쪽인지 고를 수 없는 것을 임의로 채우지 않는다.
-const MAX_PAIRS = 2000;
-function checkedPairs(list) {
-    if (list === undefined || list === null) return null;
-    if (!Array.isArray(list) || !list.length || list.length > MAX_PAIRS) throw new Error('pairs must be a list of { realm, community }');
-    const byRealm = new Map();
-    const byCommunity = new Map();
-    const pairs = [];
-    for (const item of list) {
-        const realm = clean(item?.realm);
-        const community = clean(item?.community);
-        if (!realm || !community || realm.length > MAX_MAKER_LENGTH || community.length > MAX_MAKER_LENGTH) throw new Error('A pair needs both ids');
-        if (byRealm.get(realm) === community && byCommunity.get(community) === realm) continue;
-        if (byRealm.has(realm) || byCommunity.has(community)) throw new Error('An id stands in more than one pair');
-        byRealm.set(realm, community);
-        byCommunity.set(community, realm);
-        pairs.push({ realm, community });
+// 짝: "이 커뮤 아이디가 적힌 봇의 Realm 아이디는 이것", "이 Realm 아이디가 적힌 봇의 커뮤 아이디는 이것".
+// 화면이 봇들에서 알아낸 것을 보낸다(knownPairs와 같은 규칙: 두 아이디가 다 적힌 봇이 있고, 그 아이디가 늘 한 가지와만
+// 같이 적혀 있을 때). 방향이 따로다: Realm `kim`이 커뮤 `길동`과도 `길똥`과도 적혀 있으면 kim에서 커뮤는 알 수 없지만,
+// `길동`이 늘 kim과만 적혀 있으면 길동에서 Realm은 kim이다. 서버는 받은 것을 그대로 적용할 뿐 스스로 짝을 짓지 않는다.
+//   { toRealm: { "<커뮤 아이디>": "<Realm 아이디>" }, toCommunity: { "<Realm 아이디>": "<커뮤 아이디>" } }
+const MAX_PAIRS = 4000;
+const own = (map, key) => (map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined);
+function checkedPairs(value) {
+    if (value === undefined || value === null) return null;
+    if (!plain(value)) throw new Error('pairs must be { toRealm, toCommunity }');
+    const pairs = {};
+    let count = 0;
+    for (const side of ['toRealm', 'toCommunity']) {
+        if (value[side] === undefined) continue;
+        if (!plain(value[side])) throw new Error('pairs must be { toRealm, toCommunity }');
+        const map = Object.create(null);
+        for (const [from, to] of Object.entries(value[side])) {
+            const key = clean(from);
+            const other = clean(to);
+            if (!key || !other || key.length > MAX_MAKER_LENGTH || other.length > MAX_MAKER_LENGTH) throw new Error('A pair needs both ids');
+            // one id, two partners (after tidying the spelling): nothing is chosen for the user
+            if (map[key] !== undefined && map[key] !== other) throw new Error('An id stands in more than one pair');
+            map[key] = other;
+            count += 1;
+        }
+        if (Object.keys(map).length) pairs[side] = map;
     }
+    if (!count || count > MAX_PAIRS) throw new Error('pairs must hold at least one id');
     return pairs;
 }
 
@@ -70,8 +78,8 @@ function checkedPairs(list) {
 //   { fromTag: { tag, kind, drop? }, overwrite? }        bots that carry the tag get it as that value; drop: the tag is then removed
 //   { realmOf: { "<bot id>": "name", ... } }             each named bot gets that Realm id, only where it has none (never over a value)
 // and beside it, or alone:
-//   { pairs: [{ realm, community }, ...] }               a bot that has one id of a pair and nothing in the other box gets the other
-//                                                        id (never over a value). Beside a change above, only the bots that change
+//   { pairs: { toRealm, toCommunity } }                  a bot that has one id and nothing in the other box gets that id's partner
+//                                                        (never over a value). Beside a change above, only the bots that change
 //                                                        wrote a value into are looked at; alone, every bot named in the request.
 function requested(change) {
     if (!plain(change)) throw new Error('A change is required');
@@ -134,9 +142,9 @@ function editCard(card, change, id) {
         touched = true;
     }
     // The pairs come last: they look at what the bot holds after the change above, and only fill an empty box.
-    for (const pair of touched ? change.pairs || [] : []) {
-        if (makers.realm === pair.realm && !makers.community) makers.community = pair.community;
-        else if (makers.community === pair.community && !makers.realm) makers.realm = pair.realm;
+    if (touched && change.pairs) {
+        if (makers.community && !makers.realm) makers.realm = own(change.pairs.toRealm, makers.community) || '';
+        else if (makers.realm && !makers.community) makers.community = own(change.pairs.toCommunity, makers.realm) || '';
     }
     if (makers.community !== before.makers.community || makers.realm !== before.makers.realm) putMakers(card, makers);
     if (dropTag) tagEdit.editCard(card, 'remove', [dropTag]);
@@ -145,7 +153,8 @@ function editCard(card, change, id) {
     return { changed, ...(kept ? { kept: true } : {}), before, after: changed ? after : before };
 }
 
-// The pairs that are certain among these bots: two ids written together on some bot, each of them never written with any other.
+// What is certain among these bots, each way: an id that is written together with exactly one id of the other kind.
+// An id seen with two different partners gives nothing that way (nothing is filled by a guess).
 function knownPairs(all) {
     const byRealm = new Map();
     const byCommunity = new Map();
@@ -157,13 +166,12 @@ function knownPairs(all) {
         add(byRealm, realm, community);
         add(byCommunity, community, realm);
     }
-    const pairs = [];
-    for (const [realm, others] of byRealm) {
-        if (others.size !== 1) continue;
-        const [community] = others;
-        if (byCommunity.get(community).size === 1) pairs.push({ realm, community });
-    }
-    return pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'));
+    const single = map => {
+        const out = Object.create(null);
+        for (const key of [...map.keys()].sort()) if (map.get(key).size === 1) out[key] = [...map.get(key)][0];
+        return out;
+    };
+    return { toRealm: single(byCommunity), toCommunity: single(byRealm) };
 }
 
 module.exports = { KEY, KINDS, MAX_MAKER_LENGTH, MAX_PAIRS, clean, makersOf, putMakers, state, putState, sameState, requested, editCard, knownPairs };

@@ -15,7 +15,7 @@ const path = require('node:path');
 // Version 2: tags no longer count as content. Version 3: each bot also carries its measures
 // (rough token count, asset pictures, creation date, and the signature "similar bots" are found with).
 const PRINT_VERSION = 5;
-const { measureCard, similarGroups } = require('./measure.cjs');
+const { measureCard, similarGroups, binsOf, overlap, nameKey, OVERLAP } = require('./measure.cjs');
 
 // Not content: state that changes with use, and ids given anew at every import.
 const NOT_CONTENT = new Set([
@@ -199,7 +199,25 @@ function createTwins({ cacheFile, logger = console } = {}) {
         return { active, archived };
     }
 
-    return { look, pending, twins, measures };
+    // Bots whose text overlaps with the given signatures (as much as "비슷한 것끼리" asks for), or whose tidied name is the same:
+    // for a card dropped on the page. Less overlap than that is common between unrelated bots (shared boilerplate) and is not reported.
+    // -> [{ tab, id, overlap (0..1, the best over the signatures), sameName }], the closest first
+    function similarTo({ sigs = [], name = '' } = {}) {
+        const wanted = sigs.map(sig => binsOf(sig)).filter(Boolean);
+        const wantedName = nameKey(name);
+        const found = [];
+        for (const [key, value] of known()) {
+            if (!value) continue;
+            const own = value.sig ? binsOf(value.sig) : null;
+            let best = 0;
+            if (own) for (const bins of wanted) best = Math.max(best, overlap(bins, own));
+            const sameName = Boolean(wantedName) && nameKey(value.name) === wantedName;
+            if (best >= OVERLAP || sameName) found.push({ tab: key[0] === 'a' ? 'active' : 'archived', id: key.slice(2), overlap: Math.round(best * 100) / 100, sameName });
+        }
+        return found.sort((a, b) => b.overlap - a.overlap || Number(b.sameName) - Number(a.sameName));
+    }
+
+    return { look, pending, twins, measures, similarTo };
 }
 
 module.exports = { contentPrint, createTwins };

@@ -92,7 +92,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#pairFillChip');
     await page.waitForFunction(() => document.getElementById('pairDialog').open);
     const plan = await text('pairList');
-    ok('pressing it shows what would be written, and which ids are left out because they have no single pair', plan === 'Realm "lee" ↔ 커뮤 "영희" — 채울 봇 2개' && (await text('pairApply')) === '보관 봇 2개 채우기'
+    ok('pressing it shows what would be written, each way, and which ids are left out because they go with more than one', plan.includes('Realm "lee" → 커뮤 "영희" — 채울 봇 1개') && plan.includes('커뮤 "영희" → Realm "lee" — 채울 봇 1개') && (await text('pairApply')) === '보관 봇 2개 채우기'
         && (await text('pairSkipped')).includes('Realm "kim" (커뮤 길동, 길똥)') && makers('Bot 0002') === 'lee/-' && makers('Bot 0003') === '-/영희', `${plan} / ${await text('pairApply')} / ${await text('pairSkipped')}`);
     await press('#pairCancel');
     await sleep(300);
@@ -143,7 +143,16 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await write('Bot 0012', 'realm', 'kim');
     await done('Bot 0012 — Realm 아이디 "kim": 적었습니다.');
     await sleep(300);
-    ok('an id that goes with two different partners fills nothing beside it', makers('Bot 0012') === 'kim/-' && (await cellValue('Bot 0012', 'community')) === '' && !(await text('editNote')).includes('짝'), `${makers('Bot 0012')} / ${await text('editNote')}`);
+    ok('an id that goes with two different partners fills nothing beside it, and the page says why', makers('Bot 0012') === 'kim/-' && (await cellValue('Bot 0012', 'community')) === '' && !(await text('editNote')).includes('짝')
+        && (await text('editNote')).endsWith('Realm 아이디 "kim"는 커뮤 아이디 "길동", "길똥"와 같이 적혀 있어 커뮤 아이디 칸은 채우지 않았습니다.'), `${makers('Bot 0012')} / ${await text('editNote')}`);
+    // each way is its own: "kim" goes with two community ids, but "길동" only ever goes with "kim"
+    await write('Bot 0010', 'realm', '');
+    await done('Bot 0010 — Realm 아이디 비움: 적었습니다.');
+    await write('Bot 0010', 'community', '길동');
+    await done('Bot 0010 — 커뮤 아이디 "길동": 적었습니다.');
+    await sleep(300);
+    ok('a community id that only ever goes with one Realm id fills it, even when that Realm id goes with several community ids', makers('Bot 0010') === 'kim/길동' && (await cellValue('Bot 0010', 'realm')) === 'kim'
+        && (await text('editNote')).endsWith('짝인 Realm 아이디 "kim"도 같이 채웠습니다.'), `${makers('Bot 0010')} / ${await text('editNote')}`);
 
     // --- the makers window for several picked bots: the pair fills only the boxes that are empty
     for (const name of ['Bot 0011', 'Bot 0012']) await (await cellHandle(name, 'td:nth-child(8)')).click();
@@ -159,12 +168,13 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('one id typed for several bots: the window says its pair comes along, and it fills only the bots whose other box is empty', windowPlan.includes('짝: 커뮤 아이디 "영희"도 그 칸이 비어 있는 봇에 같이 채웁니다.')
         && makers('Bot 0012') === 'lee/영희' && makers('Bot 0011') === 'lee/기존값' && (await text('editNote')).includes('짝인 커뮤 아이디 "영희"도 봇 1개에 같이 채웠습니다'), `${windowPlan} / ${makers('Bot 0012')} ${makers('Bot 0011')} / ${await text('editNote')}`);
     await press('#selectNone');
-    // "lee" now stands with two community ids (영희, 기존값): it is no pair any more, and nothing is offered for it
+    // "lee" now goes with two community ids (영희, 기존값): from "lee" nothing is filled any more (Bot 0002 stays as it is);
+    // "영희" still only goes with "lee", so that way is still offered (Bot 0003)
     await until(async () => (await text('pairFillChip')) === '짝으로 채우기 1개');
     await press('#pairFillChip');
     await page.waitForFunction(() => document.getElementById('pairDialog').open);
-    ok('once an id is written with a second partner it stands in no pair: only what is still certain is offered', (await text('pairList')) === 'Realm "choi" ↔ 커뮤 "민수" — 채울 봇 1개'
-        && (await text('pairSkipped')).includes('Realm "lee" (커뮤 영희, 기존값)'), `${await text('pairList')} / ${await text('pairSkipped')}`);
+    ok('once an id is written with a second partner nothing is filled from it; the other way stays, if it is still certain', (await text('pairList')) === '커뮤 "영희" → Realm "lee" — 채울 봇 1개'
+        && (await text('pairSkipped')).includes('Realm "lee" (커뮤 영희, 기존값)') && makers('Bot 0002') === 'lee/-', `${await text('pairList')} / ${await text('pairSkipped')}`);
     await press('#pairCancel');
 
     // --- the picture size of the table
