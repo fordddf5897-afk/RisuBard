@@ -54,6 +54,8 @@ export interface EasyWork {
     chatCount: number
     /** 방주: made from chatbot-site prompts (K1). False means a plain RisuAI bot. */
     siteBased: boolean
+    /** 방주: the translated name shown under the name (kept apart from the bot; see translatedNames.ts). Absent when there is none. */
+    alias?: string
 }
 
 export type EasyWorkSort = 'recent' | 'new' | 'name' | 'realm' | 'community'
@@ -137,7 +139,7 @@ function normalize(text: string): string {
 export function matchesQuery(work: EasyWork, query: string): boolean {
     const needle = normalize(query)
     if (!needle) return true
-    return [work.name, work.subtitle, work.creator, work.makers.community, work.makers.realm, ...work.tags].some((field) => normalize(field).includes(needle))
+    return [work.name, work.alias ?? '', work.subtitle, work.creator, work.makers.community, work.makers.realm, ...work.tags].some((field) => normalize(field).includes(needle))
 }
 
 export function filterWorks(works: readonly EasyWork[], options: { query?: string; tag?: string | null }): EasyWork[] {

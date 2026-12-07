@@ -87,7 +87,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const rows = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).join(','));
     const done = words => until(async () => (await text('editNote')).includes(words));
     // one cell of the table by the bot's name and the column's place (0 = the checkbox)
-    const cellText = (name, column) => page.$$eval('#list tr.row', (items, wanted, at) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const cell = row && row.children[at]; return cell ? cell.textContent.trim() : null; }, name, column);
+    const cellText = (name, column) => page.$$eval('#list tr.row', (items, wanted, at) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const cell = row && row.children[at >= 3 ? at + 1 : at]; return cell ? cell.textContent.trim() : null; }, name, column);   // (the 번역 이름 column came in after the name: the columns behind it moved one over)
     const cellValue = (name, kind) => page.$$eval('#list tr.row', (items, wanted, which) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const input = row && row.querySelector(`input[data-kind="${which}"]`); return input ? input.value : null; }, name, kind);
     const cellHandle = async (name, selector) => (await page.evaluateHandle((wanted, which) => [...document.querySelectorAll('#list tr.row')].find(item => item.querySelector('.name').textContent === wanted).querySelector(which), name, selector)).asElement();
     const write = async (name, kind, value, key = 'Enter') => {
@@ -112,7 +112,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#viewTable');
     await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 8, { timeout: 15000 });
     const heads = await page.$$eval('#list thead th', items => items.map(item => item.textContent.trim()).filter(Boolean).join(' | '));
-    ok('the table has one line per bot and a column per value; the column it is sorted by is marked', heads === '이름 | Realm 아이디 | 커뮤 아이디 | 폴더 | 태그 | 토큰 | 에셋 | 용량 ⇅ | 채팅 · 마지막 대화 | 추가한 날짜 | 수정 날짜'
+    ok('the table has one line per bot and a column per value; the column it is sorted by is marked', heads === '이름 | 번역 이름 | Realm 아이디 | 커뮤 아이디 | 폴더 | 태그 | 토큰 | 에셋 | 용량 ⇅ | 채팅 · 마지막 대화 | 추가한 날짜 | 수정 날짜'
         && await page.$eval('#viewTable', b => b.getAttribute('aria-pressed')) === 'true', heads);
     ok('it lists the bots of every folder (no folder tiles; the folder is a column) and the folder screen switch steps aside', (await page.$$eval('#list .tile', items => items.length)) === 0
         && (await cellText('Bot 0003', 5)).startsWith('모음') && !(await visible('folderViewToggle')) && await page.evaluate(() => localStorage.getItem('bangju.view')) === 'table', await cellText('Bot 0003', 5));
@@ -142,9 +142,9 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('"방금 고친 것 되돌리기" takes the last cell back', makers('Bot 0005') === '{"realm":"realm_lee"}' && (await cellValue('Bot 0005', 'realm')) === 'realm_lee', `${makers('Bot 0005')} / ${await cellValue('Bot 0005', 'realm')}`);
 
     // --- picking and sorting
-    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0001', 'td:nth-child(9)')).click();
     await page.keyboard.down('Shift');
-    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0002', 'td:nth-child(9)')).click();
     await page.keyboard.up('Shift');
     await sleep(200);
     const pickedBefore = await pickedNames();
@@ -165,9 +165,9 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await sleep(200);
 
     // --- the pencil in a cell works on that one bot, whatever is picked
-    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
-    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
-    await (await cellHandle('Bot 0007', 'td:nth-child(7) .pen')).click();
+    await (await cellHandle('Bot 0001', 'td:nth-child(9)')).click();
+    await (await cellHandle('Bot 0002', 'td:nth-child(9)')).click();
+    await (await cellHandle('Bot 0007', 'td:nth-child(8) .pen')).click();
     await page.waitForFunction(() => document.getElementById('tagsDialog').open);
     ok('the pencil in the tag cell opens the tag window for that one bot', (await text('tagsNote')).startsWith('고른 보관 봇 1개'), await text('tagsNote'));
     await page.type('#tagsInput', '새태그');
@@ -176,7 +176,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await sleep(400);
     ok('only that bot got the tag, and what was picked stays picked', JSON.stringify(card('Bot 0007').tags || []) === '["새태그"]' && !(card('Bot 0001').tags || []).includes('새태그') && !(card('Bot 0002').tags || []).includes('새태그')
         && (await pickedNames()) === 'Bot 0001,Bot 0002' && (await cellText('Bot 0007', 6)).startsWith('새태그'), `${JSON.stringify(card('Bot 0007').tags)} / ${await pickedNames()} / ${await cellText('Bot 0007', 6)}`);
-    await (await cellHandle('Bot 0008', 'td:nth-child(6) .pen')).click();
+    await (await cellHandle('Bot 0008', 'td:nth-child(7) .pen')).click();
     await page.waitForFunction(() => document.getElementById('folderDialog').open);
     await page.select('#folderChoice', 'folder-1');
     await press('#folderApply');
@@ -245,7 +245,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('and it can be taken back', makers('Bot 0001') === '{}', makers('Bot 0001'));
 
     // --- "태그 → 만든 사람" from the makers window
-    await (await cellHandle('Bot 0001', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0001', 'td:nth-child(9)')).click();
     await press('#makersButton');
     await page.waitForFunction(() => document.getElementById('makersDialog').open);
     await press('#makersMoveTag');
@@ -255,7 +255,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#selectNone');
 
     // --- one cell written for every picked bot: asked first when the row is one of several picked
-    for (const name of ['Bot 0001', 'Bot 0002', 'Bot 0003']) await (await cellHandle(name, 'td:nth-child(8)')).click();
+    for (const name of ['Bot 0001', 'Bot 0002', 'Bot 0003']) await (await cellHandle(name, 'td:nth-child(9)')).click();
     await write('Bot 0002', 'community', '모두에게');
     await page.waitForFunction(() => document.getElementById('spreadDialog').open);
     ok('writing in a cell of a picked line, with several picked, asks how far it should go', (await text('spreadTitle')) === '커뮤 아이디 "모두에게"' && (await text('spreadAll')) === '고른 3개 모두'
@@ -279,7 +279,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await done('Bot 0004 — 커뮤 아이디 "안고른줄": 적었습니다.');
     ok('a line that is not picked is written alone, without a question, whatever is picked', !(await open('spreadDialog')) && makers('Bot 0004') === '{"community":"안고른줄","realm":"이미있음"}' && makers('Bot 0003') === '{"community":"모두에게"}',
         `${makers('Bot 0004')} ${makers('Bot 0003')}`);
-    await (await cellHandle('Bot 0001', 'td:nth-child(7) .pen')).click();
+    await (await cellHandle('Bot 0001', 'td:nth-child(8) .pen')).click();
     await page.waitForFunction(() => document.getElementById('tagsDialog').open);
     ok('the pencil on a picked line, with several picked, opens the window for all of them', (await text('tagsNote')).startsWith('고른 보관 봇 3개'), await text('tagsNote'));
     await press('#tagsCancel');
@@ -289,8 +289,8 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#tabActive');
     await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 4, { timeout: 15000 });
     await until(async () => (await cellText('Bot 0010', 4)) === '쓰는봇커뮤');
-    ok('bots in use show in the same table; their makers and tags are read only here, the folder can be changed', (await cellText('Bot 0010', 4)) === '쓰는봇커뮤' && (await page.$$eval('#list tr.row input[data-kind]', items => items.length)) === 0
-        && (await page.$$eval('#list tr.row td:nth-child(7) .pen', items => items.length)) === 0 && (await page.$$eval('#list tr.row td:nth-child(6) .pen', items => items.length)) === 4 && (await cellText('Bot 0009', 5)).startsWith('모음')
+    ok('bots in use show in the same table; their makers and tags are read only here, the folder can be changed', (await cellText('Bot 0010', 4)) === '쓰는봇커뮤' && (await page.$$eval('#list tr.row input[data-kind]:not([data-kind="alias"])', items => items.length)) === 0
+        && (await page.$$eval('#list tr.row td:nth-child(8) .pen', items => items.length)) === 0 && (await page.$$eval('#list tr.row td:nth-child(7) .pen', items => items.length)) === 4 && (await cellText('Bot 0009', 5)).startsWith('모음')
         && (await text('sortNote')).includes('쓰는 봇의 만든 사람과 태그는 앱(간편 홈)에서 고칩니다'), `${await cellText('Bot 0010', 4)} / ${await text('sortNote')}`);
     await press('#catalogChip');
     await page.waitForFunction(() => document.getElementById('catalogDialog').open);
@@ -300,7 +300,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     // --- the trash has no table: it shows as lines
     await press('#tabArchived');
     await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 8, { timeout: 15000 });
-    await (await cellHandle('Bot 0002', 'td:nth-child(8)')).click();
+    await (await cellHandle('Bot 0002', 'td:nth-child(9)')).click();
     await press('#trashButton');
     await done('휴지통으로 옮기기');
     await press('#tabTrash');

@@ -647,6 +647,84 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('saving writes both', liveSaved?.community === 'gil' && liveSaved?.realm === '단독', JSON.stringify(liveSaved));
     ok('the app opens on the home once more (after the pairs)', await open());
 
+    // --- translated names: kept apart from the bots, shown under the name on the home, found by the search.
+    // And the open app translates names for the archive page with its sub model (보조 모델). The "Echo" model stands in for a
+    // real one here: it answers with a fixed text, so the whole way through the app's own request code is walked.
+    const apiT = await client(base).login();
+    const readT = await apiT.readDb();
+    const named = readT.db.characters.find(c => c.type !== 'group' && !c.trashTime && /^Bot \d+$/.test(c.name));
+    const cardBefore = JSON.stringify(readT.db.characters.find(c => c.chaId === named.chaId));
+    const wroteName = await apiT.post('/api/bangju/names', { set: { [named.chaId]: '번역된 이름 하나' } });
+    await apiT.patchDb([{ op: 'add', path: '/subModel', value: 'echo_model' }, { op: 'add', path: '/echoMessage', value: '["에코 하나","에코 둘"]' }, { op: 'add', path: '/echoDelay', value: 0 }], serverHash(readT.db));
+    const openedNames = await open();
+    const aliasOn = () => page.evaluate(id => document.querySelector(`[data-easy-work-card="${id}"] [data-easy-card-alias]`)?.textContent.trim() || '', named.chaId);
+    await typeInto('input[type=search]', named.name);
+    const aliasShown = await until(aliasOn, 15000);
+    const nameAbove = await page.evaluate(id => document.querySelector(`[data-easy-work-card="${id}"] p.font-semibold`)?.textContent.trim() || '', named.chaId);
+    ok('a translated name shows under the name on the home; the name itself is as it was', openedNames && wroteName.status === 200 && aliasShown === '번역된 이름 하나' && nameAbove === named.name, `${wroteName.status} ${aliasShown} / ${nameAbove}`);
+    await typeInto('input[type=search]', '번역된 이름 하');
+    await sleep(500);
+    ok('the home finds a work by its translated name', (await cardNames()) === named.name, await cardNames());
+    // names written while the app is open: the archive page says so on the channel, and the home asks again
+    const apiT2 = await client(base).login();
+    await apiT2.post('/api/bangju/names', { set: { [named.chaId]: '바뀐 번역 이름' } });
+    await page.evaluate(() => new BroadcastChannel('bangju-translate').postMessage({ type: 'saved' }));
+    await typeInto('input[type=search]', named.name);
+    const aliasChanged = await until(async () => ((await aliasOn()) === '바뀐 번역 이름' ? true : null), 15000);
+    ok('when names are written elsewhere, the open home shows the new one without a reload', aliasChanged === true, await aliasOn());
+    const cardAfter = JSON.stringify((await apiT2.readDb()).db.characters.find(c => c.chaId === named.chaId));
+    ok('the bot itself is not changed by a translated name', cardAfter === cardBefore);
+    // the archive page's side of the conversation, from another tab of the same site (the app stays behind, as in real use)
+    const asker = await browser.newPage();
+    await asker.goto(`${base}/bangju/update`, { waitUntil: 'domcontentloaded' });
+    await asker.bringToFront();
+    const bridged = await asker.evaluate(() => new Promise(resolve => {
+        const channel = new BroadcastChannel('bangju-translate');
+        const id = 'test-' + Date.now();
+        const got = { here: 0, parts: [], done: null, failed: null };
+        const timer = setTimeout(() => resolve(got), 30000);
+        channel.onmessage = event => {
+            const message = event.data;
+            if (!message || message.id !== id) return;
+            if (message.type === 'here') { got.here += 1; channel.postMessage({ type: 'go', id, tab: message.tab, names: ['Echo One', 'Echo Two'] }); }
+            else if (message.type === 'part') got.parts.push({ at: message.at, names: message.names, done: message.done, total: message.total });
+            else if (message.type === 'done') { got.done = message.unread; clearTimeout(timer); resolve(got); }
+            else if (message.type === 'failed') { got.failed = message.error; clearTimeout(timer); resolve(got); }
+        };
+        channel.postMessage({ type: 'ask', id });
+    }));
+    ok('the open app (in a tab behind) answers the archive page: the names go to its sub model and come back in order', bridged.here === 1 && bridged.failed === null && bridged.done === 0
+        && JSON.stringify(bridged.parts) === '[{"at":0,"names":["에코 하나","에코 둘"],"done":2,"total":2}]', JSON.stringify(bridged));
+    // an answer that is not the list asked for (three names for two) is not trusted: nothing is made up
+    const apiT3 = await client(base).login();
+    const readT3 = await apiT3.readDb();
+    await apiT3.patchDb([{ op: 'replace', path: '/echoMessage', value: '죄송하지만 번역할 수 없습니다.' }], serverHash(readT3.db));
+    await asker.close();
+    await page.bringToFront();
+    ok('the app opens on the home once more (after the translated names)', await open());
+    const asker2 = await browser.newPage();
+    await asker2.goto(`${base}/bangju/update`, { waitUntil: 'domcontentloaded' });
+    const unread = await asker2.evaluate(() => new Promise(resolve => {
+        const channel = new BroadcastChannel('bangju-translate');
+        const id = 'test2-' + Date.now();
+        const got = { parts: [], done: null, failed: null };
+        const timer = setTimeout(() => resolve(got), 30000);
+        channel.onmessage = event => {
+            const message = event.data;
+            if (!message || message.id !== id) return;
+            if (message.type === 'here') channel.postMessage({ type: 'go', id, tab: message.tab, names: ['Echo One', 'Echo Two'] });
+            else if (message.type === 'part') got.parts.push(message.names);
+            else if (message.type === 'done') { got.done = message.unread; clearTimeout(timer); resolve(got); }
+            else if (message.type === 'failed') { got.failed = message.error; clearTimeout(timer); resolve(got); }
+        };
+        channel.postMessage({ type: 'ask', id });
+    }));
+    ok('an answer of the model that is no list of names is left empty, not guessed', unread.done === 2 && JSON.stringify(unread.parts) === '[["",""]]' && unread.failed === null, JSON.stringify(unread));
+    await asker2.close();
+    await page.bringToFront();
+    await typeInto('input[type=search]', '');
+    await sleep(300);
+
     // E3 and the archive link in easy-mode settings
     await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());
     await page.waitForSelector('[data-easy-open-modules]', { timeout: 10000 });

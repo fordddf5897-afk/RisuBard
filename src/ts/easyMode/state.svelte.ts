@@ -163,4 +163,6 @@ export function registerArchiveEntry(available: boolean = archiveAvailable): voi
 if (typeof window !== 'undefined') {
     registerClassicEntry()
     registerArchiveEntry()
+    // 방주: 보관함 화면이 부탁하는 이름 번역을 이 앱이 보조 모델로 해 준다(앱이 열려 있는 동안, 어느 화면에서든).
+    if (archiveAvailable) void import('./nameTranslateBridge').then((bridge) => bridge.startNameTranslateBridge()).catch(() => {})
 }

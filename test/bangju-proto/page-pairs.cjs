@@ -155,7 +155,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
         && (await text('editNote')).endsWith('짝인 Realm 아이디 "kim"도 같이 채웠습니다.'), `${makers('Bot 0010')} / ${await text('editNote')}`);
 
     // --- the makers window for several picked bots: the pair fills only the boxes that are empty
-    for (const name of ['Bot 0011', 'Bot 0012']) await (await cellHandle(name, 'td:nth-child(8)')).click();
+    for (const name of ['Bot 0011', 'Bot 0012']) await (await cellHandle(name, 'td:nth-child(9)')).click();
     await press('#makersButton');
     await page.waitForFunction(() => document.getElementById('makersDialog').open);
     await page.$eval('#makerCommunity', box => { box.value = ''; box.dispatchEvent(new Event('input')); });

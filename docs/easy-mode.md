@@ -143,6 +143,20 @@
 - 짝은 두 화면 모두 쓰는 봇과 보관된 봇 전부에서 알아냅니다. 간편 모드는 보관된 봇의 값을 갖고 있지 않아서, 보관함 서버가 읽어 주는 목록(`GET /api/bangju/archive/makers`, 두 칸이 다 적힌 것만)을 받아 같이 씁니다(`src/ts/easyMode/archivedMakers.ts`).
 - 서버는 짝을 스스로 짓지 않습니다. 화면이 보낸 짝(`change.pairs: { toRealm: { 커뮤 아이디: Realm 아이디 }, toCommunity: { Realm 아이디: 커뮤 아이디 } }`)을 그대로 적용합니다. 규칙은 `server/node/bangju/makers.cjs`와 `src/ts/easyMode/makers.ts`가 같고, `makers.test.ts`가 둘을 견줍니다.
 
+### 번역 이름 (보관함 화면의 표, 간편 홈, 방주)
+
+봇의 이름은 그대로 두고, 화면에서 원래 이름과 같이 보여 줄 **번역 이름**을 따로 적습니다. 봇의 이름 자체를 바꾸지 않는 까닭: 봇 이름은 대화할 때 모델에 들어가는 글의 `{{char}}` 자리에 들어가고(별명이 있으면 별명), Realm 이름 검색과 "이름이 같음" 판정에도 쓰입니다.
+
+- **적히는 곳**: 자료 폴더의 `bangju/names.json` 한 곳(`server/node/bangju/names.cjs`). 봇 파일(카드, 로어북, 에셋)과 앱의 자료에는 손대지 않습니다. 이 파일을 지우면 번역 이름만 사라집니다. 쓰는 봇과 보관된 봇에 똑같이 씁니다(봇 아이디로 적습니다).
+- **보관함 화면의 표 보기**: `번역 이름` 칸에 바로 적습니다(비우면 지웁니다). 검색에서 번역 이름으로도 찾습니다. 한 번 적은 것은 `번역 이름 되돌리기`로 한 걸음 되돌립니다.
+- **이름 번역**: 표 보기에서 봇을 고르고 아래쪽의 `이름 번역`을 누릅니다(한 번에 300개까지). "원래 이름 → 번역 이름"을 먼저 보여 주고, 칸을 고친 뒤 `적용`을 눌러야 적힙니다. 이미 한국어인 이름(한글·숫자·기호뿐)은 보내지 않고, 번역 이름이 이미 있는 봇은 건너뜁니다(체크를 풀면 다시 번역). 걸린 시간이 나옵니다.
+  - **AI 번역**: 보관함 화면은 앱을 불러오지 않아 모델을 부를 수 없습니다. 같은 브라우저의 **다른 탭에 열려 있는 앱**이 앱의 **보조 모델**로 대신 번역합니다(`BroadcastChannel` `bangju-translate`, `src/ts/easyMode/nameTranslateBridge.ts`). 앱에 설정된 모델과 키가 그대로 쓰이므로 앱이 지원하는 모델이면 됩니다. 앱이 열려 있지 않으면 화면이 그렇게 알려 줍니다. 보관함 화면이 앱을 따로 띄우지는 않습니다(앱은 두 군데서 열리면 한쪽의 저장이 멈춥니다).
+  - **구글 번역**: 서버가 구글 번역(앱이 쓰는 것과 같은 주소)에 묻습니다. 앱이 열려 있지 않아도 됩니다.
+  - 번역할 때 나가는 것은 **봇의 이름뿐**입니다.
+- **모델에 보내는 글**(사용자 승인, 2026-12-07): `src/ts/easyMode/nameTranslate.ts`의 `NAME_TRANSLATE_PROMPT`와 이름 목록(JSON 배열)뿐입니다. 한 번에 40개씩 보냅니다. 답이 "같은 순서·같은 개수의 이름 목록"이 아니면 한 번 더 묻고, 그래도 아니면 그 묶음은 비워 둡니다(지어내지 않습니다). 이 글을 바꾸려면 먼저 사용자의 승인을 받습니다(`nameTranslate.test.ts`가 글을 그대로 붙들고 있습니다).
+- **간편 홈**: 작품 카드에서 원래 이름 밑에 번역 이름이 작은 글씨로 보이고, 검색에서 번역 이름으로도 찾습니다(`src/ts/easyMode/translatedNames.ts`). 보관함 화면에서 적으면 열려 있는 간편 홈이 다시 받아 옵니다.
+- 서버: `GET /api/bangju/names`, `POST /api/bangju/names` `{ set: { 봇 아이디: 이름 } }`, `POST /api/bangju/names/undo`, `POST /api/bangju/names/google` `{ names: [ … ] }`(번역만 하고 적지 않습니다).
+
 ### 그림·카드로 봇 찾기 (보관함 화면, 방주)
 
 이미 갖고 있는 봇인지 볼 때 씁니다. 그림 파일이나 봇 카드를 넣거나, 갖고 있는 봇을 고르면, 같은(비슷한) 봇을 쓰는 것·보관함 전부에서 찾아 보여 줍니다. 아무것도 바꾸지 않습니다.
@@ -302,7 +316,7 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 | `src/lib/ChatScreens/DefaultChatScreen.svelte` | import 1줄, 메모리 위키 이벤트를 듣는 `$effect` 한 블록 |
 | `src/lib/UI/GUI/SideBarArrow.svelte` | 버튼 두 개에 `data-sidebar-arrow` 속성 |
 
-나머지는 전부 새 파일이고, 기존 함수(`changeChar`, `changeChatTo`, `newChatModelDefaults`, `getPainterSession`, 앱 스킨 API)를 불러 쓰기만 합니다. 원본이 이 함수들의 이름이나 인자를 바꾸면 `pnpm check`가 알려 줍니다.
+나머지는 전부 새 파일이고, 기존 함수(`changeChar`, `changeChatTo`, `newChatModelDefaults`, `getPainterSession`, 앱 스킨 API, 이름 번역의 `requestChatData`)를 불러 쓰기만 합니다. 원본이 이 함수들의 이름이나 인자를 바꾸면 `pnpm check`가 알려 줍니다.
 
 ### 업데이트 받는 법
 

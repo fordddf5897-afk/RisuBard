@@ -15,6 +15,7 @@
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
+    import { loadTranslatedNames, translatedNames, withTranslatedNames } from 'src/ts/easyMode/translatedNames'
     import { toast } from 'svelte-sonner'
 
     interface Props {
@@ -29,7 +30,12 @@
     let query = $state('')
     let activeTag = $state<string | null>(null)
 
-    const works = $derived(listWorks(DBState.db.characters))
+    // 방주: translated names (kept apart from the bots) are shown under the names and found by the search.
+    const works = $derived(withTranslatedNames(listWorks(DBState.db.characters), $translatedNames))
+    $effect(() => {
+        void DBState.db.characters.length
+        untrack(() => { void loadTranslatedNames(DBState.db.characters.map((character) => character?.chaId).filter((id) => typeof id === 'string')) })
+    })
     const tags = $derived(popularTags(works, 24))
     const recent = $derived(recentlyPlayed(works, 12))
 

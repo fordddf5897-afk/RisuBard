@@ -21,6 +21,7 @@ const tagEdit = require('./tag-edit.cjs');
 const makersEdit = require('./makers.cjs');
 const catalog = require('./catalog.cjs');
 const looks = require('./looks.cjs');
+const { createNames } = require('./names.cjs');
 const { measureCard } = require('./measure.cjs');
 const appFolders = require('./app-folders.cjs');
 
@@ -357,7 +358,7 @@ function registerBangjuArchiveRoutes(app, {
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs', 'looks.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs', 'looks.cjs', 'names.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -895,6 +896,59 @@ function registerBangjuArchiveRoutes(app, {
             logger?.warn?.('[Bangju archive] look failed', error);
             res.status(500).json({ error: String(error?.message || error) });
         }
+    });
+
+    // --- 번역 이름 ---
+    // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 bangju/names.json)에 따로 적는다.
+    // 쓰는 봇과 보관된 봇에 똑같이 쓴다(봇 아이디로 적는다). 봇 파일과 앱의 자료는 읽지도 쓰지도 않는다.
+    const names = createNames({ file: path.join(dataRoot, 'bangju', 'names.json'), logger });
+    app.get('/api/bangju/names', async (req, res) => {
+        if (!await auth(req, res)) return;
+        try { res.set('Cache-Control', 'no-store').json({ names: names.all(), undo: names.lastChange() }); }
+        catch (error) { res.status(500).json({ error: String(error?.message || error) }); }
+    });
+    app.post('/api/bangju/names', async (req, res) => {
+        if (!await auth(req, res)) return;
+        let answer;
+        try { answer = names.set((req.body || {}).set); }
+        catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+        res.set('Cache-Control', 'no-store').json({ ...answer, undo: names.lastChange() });
+    });
+    app.post('/api/bangju/names/undo', async (req, res) => {
+        if (!await auth(req, res)) return;
+        try { res.set('Cache-Control', 'no-store').json({ ...names.undoLast(), undo: names.lastChange() }); }
+        catch (error) { res.status(500).json({ error: String(error?.message || error) }); }
+    });
+    // 구글 번역으로 이름을 한국어로 옮긴다(앱이 쓰는 것과 같은 주소). 봇의 이름만 보낸다. 적지는 않는다: 화면이 받아서 보여 주고,
+    // 사용자가 "적용"을 눌러야 위의 주소로 적는다.  { names: [이름…(100개까지)] } → { names: [번역, 못 옮겼으면 ''], failed }
+    const GOOGLE_HOST = String(process.env.BANGJU_GOOGLE_TRANSLATE_URL || 'https://translate.googleapis.com').replace(/\/+$/, '');
+    async function googleName(text) {
+        const response = await fetch(`${GOOGLE_HOST}/translate_a/single?client=gtx&dt=t&sl=auto&tl=ko&q=${encodeURIComponent(text)}`, { signal: AbortSignal.timeout(12000) });
+        if (!response.ok) throw new Error(`Google answered ${response.status}`);
+        const body = await response.json();
+        const parts = Array.isArray(body) && Array.isArray(body[0]) ? body[0] : [];
+        return parts.map(part => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : '')).join('').replace(/\s+/g, ' ').trim().slice(0, 120);
+    }
+    app.post('/api/bangju/names/google', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const asked = (req.body || {}).names;
+        if (!Array.isArray(asked) || !asked.length || asked.length > 100 || asked.some(name => typeof name !== 'string' || !name.trim() || name.length > 200)) {
+            return res.status(400).json({ error: 'names must be 1 to 100 names' });
+        }
+        const out = new Array(asked.length).fill('');
+        let failed = 0;
+        let reason = '';
+        let next = 0;
+        // a few at a time: one after another is slow, all at once is rude
+        await Promise.all(Array.from({ length: Math.min(4, asked.length) }, async () => {
+            while (next < asked.length) {
+                const at = next++;
+                try { out[at] = await googleName(asked[at].trim()); if (!out[at]) failed += 1; }
+                catch (error) { failed += 1; reason = String(error?.message || error); }
+            }
+        }));
+        if (failed === asked.length) return res.status(502).json({ error: 'BANGJU_GOOGLE_UNREACHABLE', detail: reason });
+        res.set('Cache-Control', 'no-store').json({ names: out, failed });
     });
 
     app.get('/api/bangju/archive/cover/:id', async (req, res) => {
