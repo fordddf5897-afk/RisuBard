@@ -13,7 +13,7 @@
   }
   * { box-sizing: border-box; }
   html { background: var(--bg); }
-  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0; padding: 0 0 170px; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0; padding: 0 0 170px; min-height: 100vh; box-sizing: border-box; background: var(--bg); color: var(--text); }
   .page { max-width: 1152px; margin: 0 auto; padding: 0 16px; }
   /* 위에 붙어 있는 머리: 제목과 검색창 */
   header.top { position: sticky; top: 0; z-index: 5; background: rgba(41, 45, 62, .95); backdrop-filter: blur(6px); }
@@ -909,13 +909,14 @@
     if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
     if (choice === 'all') {
       const { kind, value, ids } = asked;
-      const pair = pairFor(kind, value);
-      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } }, answer => {
-        const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
+      const pairs = pairFor(kind, value);
+      const partner = partnerOf(kind, value);
+      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } }, answer => {
+        const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
         takeMakers(answer.now);
         return [
           MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
+            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
           '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
         ];
       });
@@ -934,23 +935,27 @@
       for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
       let failure = '';
       let paired = '';
+      let doubt = '';
       if (busy) failure = '다른 작업이 끝나지 않았습니다. 잠시 뒤에 다시 적어 주세요.';
       else {
         busy = true; count();
         try {
           // 적은 아이디의 짝이 정해져 있으면 같이 보낸다: 다른 칸이 비어 있을 때만 서버가 그 짝을 채운다.
-          const pair = pairFor(kind, value);
-          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: pair ? { set: { [kind]: value }, pairs: [pair] } : { set: { [kind]: value } } });
+          const pairs = pairFor(kind, value);
+          const partner = partnerOf(kind, value);
+          // 짝을 못 채우는 까닭(그 아이디가 둘 이상과 같이 적혀 있고, 옆 칸이 비어 있을 때)은 적은 뒤에 알려 준다.
+          doubt = !pairs && !cellValueNow(id, otherKind(kind)) ? pairDoubt(kind, value) : '';
+          const answer = await call('/api/bangju/archive/makers/edit', { ids: [id], change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } });
           if ((answer.failed || []).length) failure = FAIL_REASONS[answer.failed[0].error] || answer.failed[0].error;
           else {
-            paired = pair && filledNow(answer.now, otherKind(kind)) ? pair[otherKind(kind)] : '';
+            paired = pairs && filledNow(answer.now, otherKind(kind)) ? partner : '';
             takeMakers(answer.now);
             // 봇 파일이 방금 바뀌었다: 서버가 다시 읽어 주기 전에도 "수정 날짜"가 맞게.
             if (answer.changed && measures.archived[id]) measures.archived[id].m = Date.now();
             if ('undo' in answer) showUndo(answer.undo || null);
             fillKnownMakers();
             $('editNote').textContent = nameOfBot(id) + ' — ' + MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다.'
-              + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : '');
+              + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : doubt ? ' ' + doubt : '');
           }
         } catch (error) { failure = EDIT_ERRORS[error.message] || error.message; }
         finally { busy = false; count(); }
@@ -1728,8 +1733,22 @@
   let dragged = null;      // 끌고 있는 봇들 { tab, ids }
   let marquee = null;      // 끌어서 고르는 중의 네모
   const NOT_GROUND = '.row, thead, .tile, .crumbs, button, input, select, textarea, a, label, summary, details, dialog, .dock, header, .chips-row, .tabs, .box, .group, .more, .sortbar';
+  // 스크롤 막대를 누른 것은 빈 곳을 누른 것이 아니다. 파이어폭스는 스크롤 막대를 끄는 동안에도 마우스 움직임을 페이지에 알려 줘서,
+  // 막대를 끌어 내리면 끌어서 고르기가 시작됐다. 자리를 차지하는 막대는 위치로, 겹쳐 뜨는 막대는 누른 곳이 <html> 자체인 것으로 안다
+  // (body가 화면을 다 덮고 있어서 빈 곳을 누르면 body나 그 안이 눌린다).
+  function onScrollBar(event) {
+    const root = document.documentElement;
+    if (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight) return true;
+    if (event.target === root) return true;
+    try {
+      const original = event.originalTarget;   // 파이어폭스만: 막대의 속 부품
+      if (original && original !== event.target && /scrollbar|slider|thumb/i.test(String(original.localName || ''))) return true;
+    } catch { return true; }
+    return false;
+  }
   document.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'mouse' || event.button !== 0 || !data || busy || $('main').classList.contains('hidden')) return;
+    if (onScrollBar(event)) return;
     if (!(event.target instanceof Element) || event.target.closest(NOT_GROUND) || document.querySelector('dialog[open]')) return;
     const adding = event.ctrlKey || event.metaKey;
     marquee = { x: event.pageX, y: event.pageY, base: adding ? new Set(picked) : new Set(), box: null, moved: false, adding };
@@ -1737,6 +1756,8 @@
   });
   document.addEventListener('pointermove', event => {
     if (!marquee) return;
+    // 단추를 뗀 것을 놓쳤으면(창 밖이나 스크롤 막대 위에서 뗌) 여기서 끝낸다. 단추를 누르지 않은 채 움직이는 것으로는 고르지 않는다.
+    if (!(event.buttons & 1)) { endMarquee(); return; }
     const dx = event.pageX - marquee.x;
     const dy = event.pageY - marquee.y;
     if (!marquee.moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
@@ -1786,6 +1807,7 @@
   }
   document.addEventListener('pointerup', endMarquee);
   document.addEventListener('pointercancel', endMarquee);
+  window.addEventListener('blur', endMarquee);
   // 단축키: Ctrl+A 전부 고르기, Esc 풀기, Ctrl+X 잘라 두기 → 다른 폴더에서 Ctrl+V 붙이기, Delete 휴지통으로.
   document.addEventListener('keydown', event => {
     if (!data || busy || $('main').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
@@ -2283,7 +2305,7 @@
     const pair = pairForSet(set);
     $('makersPlan').textContent = words.length
       ? '적용하면: ' + words.join(', ') + '. 적지 않은 칸은 그대로 둡니다.'
-        + (pair ? ' 짝: ' + MAKER_KINDS[otherKind(Object.keys(set)[0])].name + ' "' + pair[otherKind(Object.keys(set)[0])] + '"도 그 칸이 비어 있는 봇에 같이 채웁니다.' : '')
+        + (pair ? ' 짝: ' + MAKER_KINDS[pair.other].name + ' "' + pair.partner + '"도 그 칸이 비어 있는 봇에 같이 채웁니다.' : pairDoubtForSet(set) ? ' ' + pairDoubtForSet(set) : '')
       : '바꿀 칸에 적거나 "이 칸 비우기"를 고르세요. 적지 않은 칸은 그대로 둡니다.';
     $('makersApply').disabled = !words.length;
   }
@@ -2298,7 +2320,12 @@
   // 한 칸에만 값을 적었을 때(다른 칸은 건드리지 않을 때) 그 아이디의 짝.
   function pairForSet(set) {
     const kinds = Object.keys(set);
-    return kinds.length === 1 && set[kinds[0]] ? pairFor(kinds[0], set[kinds[0]]) : null;
+    const pairs = kinds.length === 1 && set[kinds[0]] ? pairFor(kinds[0], set[kinds[0]]) : null;
+    return pairs ? { pairs, partner: partnerOf(kinds[0], set[kinds[0]]), other: otherKind(kinds[0]) } : null;
+  }
+  function pairDoubtForSet(set) {
+    const kinds = Object.keys(set);
+    return kinds.length === 1 && set[kinds[0]] ? pairDoubt(kinds[0], set[kinds[0]]) : '';
   }
   function openMakers() {
     const items = pickedArchived();
@@ -2321,13 +2348,13 @@
     const ids = pickedArchived().map(item => item.id);
     $('makersDialog').close();
     const pair = pairForSet(set);
-    const other = pair ? otherKind(Object.keys(set)[0]) : '';
-    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set, pairs: [pair] } : { set } }, answer => {
+    const other = pair ? pair.other : '';
+    edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pair ? { set, pairs: pair.pairs } : { set } }, answer => {
       const paired = pair ? filledNow(answer.now, other) : 0;
       takeMakers(answer.now);
       return [
         '만든 사람 고치기: 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-          + (paired ? '. 짝인 ' + MAKER_KINDS[other].name + ' "' + pair[other] + '"도 봇 ' + paired + '개에 같이 채웠습니다' : ''),
+          + (paired ? '. 짝인 ' + MAKER_KINDS[other].name + ' "' + pair.partner + '"도 봇 ' + paired + '개에 같이 채웠습니다' : ''),
         '보관된 봇의 파일에 적었습니다. 불러오면 이 값 그대로 돌아옵니다.',
       ];
     });
@@ -2360,17 +2387,19 @@
     if (!tag || !moveTagKind) return;
     const kind = moveTagKind;
     const change = { fromTag: { tag, kind, drop: $('moveTagDrop').checked }, overwrite: $('moveTagOver').checked };
-    const pair = pairFor(kind, tag.replace(/\s+/g, ' ').trim());
-    if (pair) change.pairs = [pair];
+    const moved = tag.replace(/\s+/g, ' ').trim();
+    const pairs = pairFor(kind, moved);
+    const partner = partnerOf(kind, moved);
+    if (pairs) change.pairs = pairs;
     const ids = data.archived.slice(0, 5000).map(item => item.id);
     $('moveTagDialog').close();
     await edit('태그에서 옮기기', '/api/bangju/archive/makers/edit', { ids, change }, answer => {
-      const paired = pair ? filledNow(answer.now, otherKind(kind)) : 0;
+      const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
       takeMakers(answer.now);
       return [
         '태그 "' + tag + '" → ' + MAKER_KINDS[kind].name + ': 바뀐 봇 ' + answer.changed + '개'
           + (answer.kept ? ', 이미 다른 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-          + (paired ? ', 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + pair[otherKind(kind)] + '"도 같이 채운 봇 ' + paired + '개' : '')
+          + (paired ? ', 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 같이 채운 봇 ' + paired + '개' : '')
           + (answer.changed || answer.kept ? '' : ' (이 태그가 달린 보관 봇이 없거나 이미 옮겨져 있습니다)'),
         change.fromTag.drop ? '그 태그는 봇에서 뺐습니다.' : '태그는 그대로 두었습니다.',
       ];
@@ -2380,8 +2409,9 @@
   }
 
   // --- 짝: Realm 아이디와 커뮤 아이디가 같은 사람의 것일 때 ---
-  // 둘 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 한 아이디가 서로 다른 둘과 같이 적혀 있으면 그 아이디는 짝이 없는 것으로
-  // 친다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
+  // 두 아이디가 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 방향이 따로다: 어떤 커뮤 아이디가 늘 한 가지 Realm 아이디와만
+  // 같이 적혀 있으면 "그 커뮤 아이디 → 그 Realm 아이디"를 알고, 반대 방향도 같은 식으로 따로 본다. 한 아이디가 서로 다른 둘과
+  // 같이 적혀 있으면 그 아이디에서는 채우지 않는다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
   let pairCache = null;
   function pairBook() {
     if (pairCache && pairCache.tick === measuresTick) return pairCache;
@@ -2393,35 +2423,51 @@
       add(byRealm, measure.mr, measure.mc);
       add(byCommunity, measure.mc, measure.mr);
     }
-    const pairs = [];
+    const single = map => { const out = new Map(); for (const [key, others] of map) if (others.size === 1) out.set(key, [...others][0]); return out; };
     const unsure = [];
-    for (const [realm, others] of byRealm) {
-      const [community] = others;
-      if (others.size === 1 && byCommunity.get(community).size === 1) pairs.push({ realm, community });
-      else if (others.size > 1) unsure.push('Realm "' + realm + '" (커뮤 ' + [...others].join(', ') + ')');
-    }
+    for (const [realm, others] of byRealm) if (others.size > 1) unsure.push('Realm "' + realm + '" (커뮤 ' + [...others].join(', ') + ')');
     for (const [community, others] of byCommunity) if (others.size > 1) unsure.push('커뮤 "' + community + '" (Realm ' + [...others].join(', ') + ')');
-    pairs.sort((a, b) => a.realm.localeCompare(b.realm, 'ko'));
-    pairCache = { tick: measuresTick, pairs, unsure, byRealm: new Map(pairs.map(pair => [pair.realm, pair])), byCommunity: new Map(pairs.map(pair => [pair.community, pair])) };
+    pairCache = { tick: measuresTick, toRealm: single(byCommunity), toCommunity: single(byRealm), partners: { realm: byRealm, community: byCommunity }, unsure };
     return pairCache;
   }
-  // 그 아이디의 짝(하나로 정해져 있을 때만).
-  const pairFor = (kind, value) => (value ? (kind === 'realm' ? pairBook().byRealm : pairBook().byCommunity).get(value) : undefined) || null;
   const otherKind = kind => (kind === 'realm' ? 'community' : 'realm');
+  // 그 아이디와 같이 적히는 다른 칸의 아이디(늘 한 가지와만 같이 적혀 있을 때만). 없으면 ''.
+  const partnerOf = (kind, value) => (value ? (kind === 'community' ? pairBook().toRealm : pairBook().toCommunity).get(value) : '') || '';
+  // 그 짝 하나를 요청에 싣는 모양(없으면 null).
+  function pairFor(kind, value) {
+    const other = partnerOf(kind, value);
+    if (!other) return null;
+    return kind === 'community' ? { toRealm: { [value]: other } } : { toCommunity: { [value]: other } };
+  }
+  // 왜 채우지 않았는지: 그 아이디가 둘 이상과 같이 적혀 있을 때의 설명(아니면 '').
+  function pairDoubt(kind, value) {
+    const others = value ? pairBook().partners[kind].get(value) : null;
+    if (!others || others.size < 2) return '';
+    const other = MAKER_KINDS[otherKind(kind)].name;
+    return MAKER_KINDS[kind].name + ' "' + value + '"는 ' + other + ' ' + [...others].slice(0, 4).map(name => '"' + name + '"').join(', ') + '와 같이 적혀 있어 ' + other + ' 칸은 채우지 않았습니다.';
+  }
   // 방금 고친 것의 답(now)에서, 그 칸이 비어 있다가 채워진 보관 봇의 수. takeMakers보다 먼저 센다.
   const filledNow = (now, kind) => Object.entries(now || {}).filter(([id, makers]) => !(measures.archived[id] || {})[MAKER_KINDS[kind].key] && makers[kind]).length;
-  // 한쪽만 적혀 있고 그 아이디의 짝이 정해져 있는 보관 봇.
+  // 한쪽만 적혀 있고, 그 아이디에서 다른 칸을 알 수 있는 보관 봇.
   function pairWaiting() {
     const book = pairBook();
-    if (!book.pairs.length) return [];
+    if (!book.toRealm.size && !book.toCommunity.size) return [];
     const list = [];
     for (const item of data.archived) {
       const measure = measures.archived[item.id];
       if (!measure || Boolean(measure.mr) === Boolean(measure.mc)) continue;
-      const pair = measure.mr ? book.byRealm.get(measure.mr) : book.byCommunity.get(measure.mc);
-      if (pair) list.push({ item, pair, kind: measure.mr ? 'community' : 'realm' });
+      const from = measure.mr ? 'realm' : 'community';
+      const id = measure.mr || measure.mc;
+      const fill = partnerOf(from, id);
+      if (fill) list.push({ item, from, id, fill });
     }
     return list;
+  }
+  // Realm 아이디 여러 개에 대해, 커뮤 아이디를 알 수 있는 것만 요청에 싣는 모양으로(없으면 null).
+  function pairsForNames(names) {
+    const toCommunity = {};
+    for (const name of new Set(names)) { const other = partnerOf('realm', name); if (other) toCommunity[name] = other; }
+    return Object.keys(toCommunity).length ? { toCommunity } : null;
   }
   let pairPlan = null;
   function openPairs() {
@@ -2430,18 +2476,24 @@
     if (!waiting.length) return;
     noteEdit('');
     const counts = new Map();
-    for (const { pair } of waiting) counts.set(pair, (counts.get(pair) || 0) + 1);
+    const pairs = { toRealm: {}, toCommunity: {} };
+    for (const { from, id, fill } of waiting) {
+      const text = from === 'realm' ? 'Realm "' + id + '" → 커뮤 "' + fill + '"' : '커뮤 "' + id + '" → Realm "' + fill + '"';
+      counts.set(text, (counts.get(text) || 0) + 1);
+      (from === 'realm' ? pairs.toCommunity : pairs.toRealm)[id] = fill;
+    }
     const list = $('pairList');
     list.textContent = '';
-    for (const [pair, number] of [...counts].slice(0, 200)) {
+    for (const [text, number] of [...counts].slice(0, 200)) {
       const line = document.createElement('li');
-      line.textContent = 'Realm "' + pair.realm + '" ↔ 커뮤 "' + pair.community + '" — 채울 봇 ' + number + '개';
+      line.textContent = text + ' — 채울 봇 ' + number + '개';
       list.append(line);
     }
-    if (counts.size > 200) { const more = document.createElement('li'); more.textContent = '… 그 밖의 짝 ' + (counts.size - 200) + '개'; list.append(more); }
+    if (counts.size > 200) { const more = document.createElement('li'); more.textContent = '… 그 밖에 ' + (counts.size - 200) + '가지'; list.append(more); }
     const unsure = pairBook().unsure;
-    $('pairSkipped').textContent = unsure.length ? '짝이 하나로 정해지지 않아 채우지 않는 아이디: ' + unsure.slice(0, 12).join(' · ') + (unsure.length > 12 ? ' … 외 ' + (unsure.length - 12) + '개' : '') + '. 잘못 적힌 봇을 고치면 짝으로 잡힙니다.' : '';
-    pairPlan = { ids: waiting.map(entry => entry.item.id), pairs: [...counts.keys()] };
+    $('pairSkipped').textContent = unsure.length ? '둘 이상과 같이 적혀 있어 그 아이디에서는 채우지 않는 것: ' + unsure.slice(0, 12).join(' · ') + (unsure.length > 12 ? ' … 외 ' + (unsure.length - 12) + '개' : '') + '. 잘못 적힌 봇을 고치면 다시 채울 수 있습니다.' : '';
+    for (const side of ['toRealm', 'toCommunity']) if (!Object.keys(pairs[side]).length) delete pairs[side];
+    pairPlan = { ids: waiting.map(entry => entry.item.id), pairs };
     $('pairApply').textContent = '보관 봇 ' + waiting.length + '개 채우기';
     $('pairDialog').showModal();
   }
@@ -2501,9 +2553,9 @@
       return;
     }
     // 받아 온 이름마다 짝이 정해져 있으면 같이 보낸다(커뮤 칸이 비어 있는 봇에만 채워진다).
-    const pairs = [...new Set(Object.values(realmOf))].map(name => pairFor('realm', name)).filter(Boolean);
-    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: pairs.length ? { realmOf, pairs } : { realmOf } }, answer => {
-      const paired = pairs.length ? filledNow(answer.now, 'community') : 0;
+    const pairs = pairsForNames(Object.values(realmOf));
+    await edit('Realm 아이디 채우기', '/api/bangju/archive/makers/edit', { ids: found, change: pairs ? { realmOf, pairs } : { realmOf } }, answer => {
+      const paired = pairs ? filledNow(answer.now, 'community') : 0;
       takeMakers(answer.now);
       return [
         'Realm 아이디 채우기: 채운 봇 ' + answer.changed + '개' + (answer.kept ? ', 이미 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '')

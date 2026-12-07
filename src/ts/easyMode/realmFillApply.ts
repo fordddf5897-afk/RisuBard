@@ -4,7 +4,8 @@
 import { DBState } from 'src/ts/stores.svelte'
 import { hubURL } from 'src/ts/characterCards'
 import { applyMakers } from './makersApply'
-import { knownPairs, makersOf, pairOf } from './makers'
+import { knownPairs, makersOf, pairFor } from './makers'
+import { loadArchivedMakers } from './archivedMakers'
 import { REALM_FILL_LIMIT, REALM_TRIED_KEY, readTried, realmCandidates, realmNameOf } from './realmFill'
 
 const TOS_KEY = 'tos2'
@@ -53,6 +54,8 @@ async function run(options: RealmFillOptions): Promise<RealmFillResult> {
     }
     const candidates = realmCandidates(DBState.db.characters, options.again ? {} : tried, Date.now()).slice(0, options.limit ?? REALM_FILL_LIMIT)
     if (!candidates.length) return result
+    // (pairs are learned from the kept bots too)
+    const archived = await loadArchivedMakers()
     for (const { chaId, realmId } of candidates) {
         let name = ''
         try {
@@ -70,8 +73,9 @@ async function run(options: RealmFillOptions): Promise<RealmFillResult> {
         if (name && target && !makersOf(target).realm) {
             // The name's pair comes with it: where that Realm id goes with one community id on other bots,
             // and this bot's community box is empty, that box is filled too.
-            const pair = pairOf(knownPairs(DBState.db.characters.filter(Boolean).map((item) => makersOf(item))), 'realm', name)
-            result.filled += applyMakers([chaId], pair ? { set: { realm: name }, pairs: [pair] } : { set: { realm: name } }).changed
+            const known = knownPairs([...DBState.db.characters.filter(Boolean).map((item) => makersOf(item)), ...archived])
+            const pairs = pairFor(known, 'realm', name)
+            result.filled += applyMakers([chaId], pairs ? { set: { realm: name }, pairs } : { set: { realm: name } }).changed
             delete tried[chaId]
         } else if (!name) {
             result.missed += 1

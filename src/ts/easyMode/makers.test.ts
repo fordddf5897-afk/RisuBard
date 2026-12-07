@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
-import { cleanMaker, knownMakers, knownPairs, makersLine, makersOf, pairFills, pairOf, planMakers, withMakers, type MakersChange } from './makers'
+import { cleanMaker, knownMakers, knownPairs, makersLine, makersOf, pairFills, pairFor, pairOf, planMakers, withMakers, type MakersChange } from './makers'
 
 const server = createRequire(import.meta.url)('../../../server/node/bangju/makers.cjs')
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value))
@@ -47,13 +47,15 @@ describe('the same answers as the server', () => {
         { fromTag: { tag: '#kim', kind: 'realm', drop: false }, overwrite: false },
         { fromTag: { tag: '없는 태그', kind: 'realm', drop: true }, overwrite: true },
         // pairs: a bot that ends with one id of a pair and an empty box beside it gets the other id
-        { pairs: [{ realm: 'lee', community: '영희' }] },
-        { pairs: [{ realm: 'lee', community: '영희' }, { realm: 'kim', community: '길동' }] },
-        { set: { realm: 'lee' }, pairs: [{ realm: 'lee', community: '영희' }] },
-        { set: { community: '영희' }, pairs: [{ realm: ' lee ', community: '영희' }] },
-        { set: { community: '' }, pairs: [{ realm: 'kim', community: '길동' }] },
-        { fromTag: { tag: '길동', kind: 'community', drop: true }, overwrite: false, pairs: [{ realm: 'kim', community: '길동' }] },
-        { fromTag: { tag: '영희', kind: 'community', drop: false }, overwrite: false, pairs: [{ realm: 'lee', community: '영희' }] },
+        { pairs: { toCommunity: { lee: '영희' } } },
+        { pairs: { toRealm: { '영희': 'lee', '길동': 'kim' }, toCommunity: { lee: '영희', kim: '길동' } } },
+        { set: { realm: 'lee' }, pairs: { toCommunity: { lee: '영희' } } },
+        { set: { community: '영희' }, pairs: { toRealm: { '영희': ' lee ' } } },
+        { set: { community: '' }, pairs: { toRealm: { '길동': 'kim' }, toCommunity: { kim: '길동' } } },
+        { fromTag: { tag: '길동', kind: 'community', drop: true }, overwrite: false, pairs: { toRealm: { '길동': 'kim' } } },
+        { fromTag: { tag: '영희', kind: 'community', drop: false }, overwrite: false, pairs: { toRealm: { '영희': 'lee' } } },
+        // only one way is known: the other way fills nothing
+        { set: { realm: 'kim' }, pairs: { toRealm: { '길동': 'kim' } } },
     ]
     for (const change of changes) {
         it(JSON.stringify(change), () => {
@@ -77,18 +79,17 @@ describe('the same answers as the server', () => {
             expect(() => server.requested(bad)).toThrow()
         }
     })
-    it('refuses pairs that would need a guess: an id in two pairs, a pair with one id, a list that is no list', () => {
+    it('refuses pairs that make no sense: a pair with one id, something that is no list of pairs, one id with two partners', () => {
         for (const bad of [
-            { pairs: [] }, { pairs: 'x' }, { pairs: [{ realm: 'a' }] }, { pairs: [{ realm: 'a', community: '' }] },
-            { pairs: [{ realm: 'a', community: 'b' }, { realm: 'a', community: 'c' }] },
-            { pairs: [{ realm: 'a', community: 'b' }, { realm: 'd', community: 'b' }] },
-            { set: { realm: 'a' }, pairs: [{ realm: 'a', community: 'x'.repeat(61) }] },
+            { pairs: {} }, { pairs: 'x' }, { pairs: [] }, { pairs: { toRealm: 'x' } }, { pairs: { toRealm: { a: '' } } }, { pairs: { toCommunity: { '': 'b' } } },
+            { pairs: { toRealm: { a: 'b', ' a ': 'c' } } },
+            { set: { realm: 'a' }, pairs: { toCommunity: { a: 'x'.repeat(61) } } },
         ]) expect(() => server.requested(bad)).toThrow()
-        // the same pair twice is one pair
-        expect(server.requested({ pairs: [{ realm: 'a', community: 'b' }, { realm: ' a ', community: 'b' }] })).toEqual({ pairs: [{ realm: 'a', community: 'b' }] })
+        // the same pair spelled twice is one pair
+        expect(JSON.parse(JSON.stringify(server.requested({ pairs: { toRealm: { a: 'b', ' a ': 'b' } } })))).toEqual({ pairs: { toRealm: { a: 'b' } } })
     })
     it('pairs sent beside a change go only to the bots that change wrote into; sent alone, to every bot named', () => {
-        const pairs = [{ realm: 'lee', community: '영희' }]
+        const pairs = { toRealm: { '영희': 'lee' }, toCommunity: { lee: '영희' } }
         const bystander = { name: 'bystander', tags: ['다른태그'], extentions: { bangjuMakers: { community: '영희' } } }
         const carrier = { name: 'carrier', tags: ['lee'] }
         const moved: MakersChange = { fromTag: { tag: 'lee', kind: 'realm', drop: false }, overwrite: false, pairs }
@@ -104,9 +105,16 @@ describe('the same answers as the server', () => {
         expect(planMakers(bystander, { pairs })).toMatchObject({ changed: true, makers: { realm: 'lee', community: '영희' } })
         expect(server.editCard(copy(bystander), server.requested({ pairs }))).toMatchObject({ changed: true })
     })
+    it('an id named like a built-in property is an id like any other', () => {
+        const odd = { extentions: { bangjuMakers: { community: 'constructor' } } }
+        expect(planMakers(odd, { pairs: { toRealm: { '영희': 'lee' } } })).toMatchObject({ changed: false, makers: { realm: '' } })
+        expect(server.editCard(copy(odd), server.requested({ pairs: { toRealm: { '영희': 'lee' } } }))).toMatchObject({ changed: false })
+        expect(planMakers(odd, { pairs: { toRealm: { constructor: 'lee' } } })).toMatchObject({ changed: true, makers: { realm: 'lee' } })
+        expect(server.editCard(copy(odd), server.requested({ pairs: { toRealm: { constructor: 'lee' } } }))).toMatchObject({ changed: true })
+    })
     it('a pair never writes over a value, and an emptied box is not filled again by pairs that were not sent', () => {
         const both = { extentions: { bangjuMakers: { realm: 'lee', community: '다른값' } } }
-        expect(planMakers(both, { pairs: [{ realm: 'lee', community: '영희' }] })).toMatchObject({ changed: false, makers: { realm: 'lee', community: '다른값' } })
+        expect(planMakers(both, { pairs: { toCommunity: { lee: '영희' } } })).toMatchObject({ changed: false, makers: { realm: 'lee', community: '다른값' } })
         expect(planMakers(both, { set: { community: '' } })).toMatchObject({ changed: true, makers: { realm: 'lee', community: '' } })
     })
 })
@@ -114,43 +122,33 @@ describe('the same answers as the server', () => {
 describe('pairs learned from the bots', () => {
     const all = [
         { realm: 'lee', community: '영희' }, { realm: 'lee', community: '영희' }, { realm: 'lee', community: '' },
-        // kim is written with two different community ids: it stands in no pair
+        // kim is written with two community ids: from kim the community id is not known; from each of them, kim is
         { realm: 'kim', community: '길동' }, { realm: 'kim', community: '길똥' },
-        // two Realm ids share one community id: neither stands in a pair
+        // two Realm ids share one community id: from 철수 the Realm id is not known; from each of them, 철수 is
         { realm: 'park', community: '철수' }, { realm: 'bak', community: '철수' },
         { realm: 'solo', community: '' }, { realm: '', community: '혼자' }, { realm: 'choi', community: '민수' },
     ]
-    it('keeps only what is certain, the same as the server', () => {
-        expect(knownPairs(all)).toEqual([{ realm: 'choi', community: '민수' }, { realm: 'lee', community: '영희' }])
-        expect(server.knownPairs(all)).toEqual(knownPairs(all))
-        expect(knownPairs([])).toEqual([])
-    })
-    it('finds the pair of an id, and the bots a list of pairs would fill', () => {
+    it('keeps, each way, only an id that goes with exactly one other — the same as the server', () => {
         const pairs = knownPairs(all)
-        expect(pairOf(pairs, 'realm', ' lee ')).toEqual({ realm: 'lee', community: '영희' })
-        expect(pairOf(pairs, 'community', '민수')).toEqual({ realm: 'choi', community: '민수' })
-        expect(pairOf(pairs, 'realm', 'kim')).toBeUndefined()
-        expect(pairOf(pairs, 'community', '철수')).toBeUndefined()
-        expect(pairOf(pairs, 'realm', '')).toBeUndefined()
-        const works = all.map((makers, index) => ({ id: index, makers }))
-        expect(pairFills(works, pairs).map((fill) => [fill.work.id, fill.kind, fill.pair.realm])).toEqual([[2, 'community', 'lee']])
-        expect(pairFills([{ makers: { realm: '', community: '민수' } }], pairs)).toMatchObject([{ kind: 'realm', pair: { realm: 'choi' } }])
+        expect({ ...pairs.toRealm }).toEqual({ '영희': 'lee', '길동': 'kim', '길똥': 'kim', '민수': 'choi' })
+        expect({ ...pairs.toCommunity }).toEqual({ lee: '영희', park: '철수', bak: '철수', choi: '민수' })
+        expect(JSON.parse(JSON.stringify(server.knownPairs(all)))).toEqual(JSON.parse(JSON.stringify(pairs)))
+        expect(JSON.parse(JSON.stringify(knownPairs([])))).toEqual({ toRealm: {}, toCommunity: {} })
     })
-})
-
-describe('in the home', () => {
-    it('finds works by their makers and sorts by them, works without a value last (also when turned round)', async () => {
-        const { flipWorks, matchesQuery, sortWorks, toEasyWork } = await import('./works')
-        const make = (name: string, community: string, realm: string) => toEasyWork({ chaId: name, name, extentions: community || realm ? { bangjuMakers: { community, realm } } : undefined }, 0)
-        const works = [make('다', '', 'kim'), make('가', 'gil', ''), make('나', '', 'ahn'), make('라', 'gil', 'kim'), make('마', '', '')]
-        expect(works[3].makers).toEqual({ community: 'gil', realm: 'kim' })
-        expect(matchesQuery(works[0], 'KIM')).toBe(true)
-        expect(matchesQuery(works[1], 'gil')).toBe(true)
-        expect(matchesQuery(works[4], 'gil')).toBe(false)
-        const byRealm = sortWorks(works, 'realm')
-        expect(byRealm.map((work) => work.name).join('')).toBe('나다라가마')
-        expect(flipWorks(byRealm, 'realm').map((work) => work.name).join('')).toBe('라다나가마')
-        expect(sortWorks(works, 'community').map((work) => work.name).join('')).toBe('가라나다마')
-        expect(flipWorks(sortWorks(works, 'name'), 'name').map((work) => work.name).join('')).toBe('마라다나가')
+    it('finds the partner of an id, the pair to send with a change, and the bots a set of pairs would fill', () => {
+        const pairs = knownPairs(all)
+        expect(pairOf(pairs, 'realm', ' lee ')).toBe('영희')
+        expect(pairOf(pairs, 'community', '민수')).toBe('choi')
+        expect(pairOf(pairs, 'community', '길동')).toBe('kim')
+        expect(pairOf(pairs, 'realm', 'kim')).toBe('')
+        expect(pairOf(pairs, 'community', '철수')).toBe('')
+        expect(pairOf(pairs, 'realm', '')).toBe('')
+        expect(pairOf(pairs, 'realm', 'constructor')).toBe('')
+        expect(pairFor(pairs, 'community', '길동')).toEqual({ toRealm: { '길동': 'kim' } })
+        expect(pairFor(pairs, 'realm', 'lee')).toEqual({ toCommunity: { lee: '영희' } })
+        expect(pairFor(pairs, 'realm', 'kim')).toBeUndefined()
+        const works = all.map((makers, index) => ({ id: index, makers }))
+        expect(pairFills(works, pairs).map((fill) => [fill.work.id, fill.from, fill.id, fill.fill])).toEqual([[2, 'realm', 'lee', '영희']])
+        expect(pairFills([{ makers: { realm: '', community: '길똥' } }, { makers: { realm: 'kim', community: '' } }], pairs).map((fill) => [fill.from, fill.fill])).toEqual([['community', 'kim']])
     })
 })

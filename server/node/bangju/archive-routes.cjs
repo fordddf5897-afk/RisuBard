@@ -596,17 +596,37 @@ function registerBangjuArchiveRoutes(app, {
     // 내용이 똑같은 봇: 쓰는 것과 보관함 양쪽에 카드 내용이 100% 같은 봇이 있으면 알려 준다.
     // 카드 파일을 읽기만 하고, 뒤에서 조금씩 읽는다(한 번 읽은 봇은 파일이 바뀔 때만 다시 읽는다).
     const twins = createTwins({ cacheFile: path.join(archive.archiveRoot, 'content-prints.json'), logger });
+    // 봇들의 파일을 한 번 훑어, 바뀐 것만 다시 읽게 한다(값은 twins가 기억해 둔다). 여러 경로가 같이 쓴다.
+    const lookNow = force => queue(async () => {
+        const stored = archive.listArchived();
+        const cardOf = id => { try { return path.join(dataRoot, repository.characterDirectoryPath(id), 'metadata.json'); } catch { return ''; } };
+        const active = activeEntries(stored).map(entry => ({ id: entry.id, file: cardOf(entry.id) })).filter(item => item.file);
+        const archived = [];
+        for (const entry of stored) { try { archived.push({ id: entry.id, file: archive.archivedCardFile(entry) }); } catch { /* an entry without a folder */ } }
+        twins.look(active, archived, { force });
+    });
+    // 보관된 봇에 적힌 만든 사람(두 칸이 다 적힌 것만, 겹치는 것은 한 번). 간편 모드가 짝을 알아낼 때 쓴다:
+    // 간편 모드는 쓰는 봇만 갖고 있어서, 보관된 봇에서만 알 수 있는 짝은 여기서 받아 간다. 읽기만 한다.
+    app.get('/api/bangju/archive/makers', async (req, res, next) => {
+        if (!await auth(req, res)) return;
+        try {
+            await lookNow(false);
+            const seen = new Set();
+            const makers = [];
+            for (const measure of Object.values(twins.measures().archived)) {
+                if (!measure.mr || !measure.mc) continue;
+                const key = measure.mr + '\n' + measure.mc;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                makers.push({ realm: measure.mr, community: measure.mc });
+            }
+            res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), makers });
+        } catch (error) { next(error); }
+    });
     app.get('/api/bangju/archive/twins', async (req, res, next) => {
         if (!await auth(req, res)) return;
         try {
-            await queue(async () => {
-                const stored = archive.listArchived();
-                const cardOf = id => { try { return path.join(dataRoot, repository.characterDirectoryPath(id), 'metadata.json'); } catch { return ''; } };
-                const active = activeEntries(stored).map(entry => ({ id: entry.id, file: cardOf(entry.id) })).filter(item => item.file);
-                const archived = [];
-                for (const entry of stored) { try { archived.push({ id: entry.id, file: archive.archivedCardFile(entry) }); } catch { /* an entry without a folder */ } }
-                twins.look(active, archived, { force: req.query.fresh === '1' });
-            });
+            await lookNow(req.query.fresh === '1');
             // measures: 봇마다의 대략 토큰 수, 에셋 그림 수, 만든 날짜, 비슷한 봇 묶음. 같은 읽기에서 나온다(아직 못 읽은 봇은 빠져 있다).
             res.set('Cache-Control', 'no-store').json({ pending: twins.pending(), ...twins.twins(), measures: twins.measures() });
         } catch (error) { next(error); }

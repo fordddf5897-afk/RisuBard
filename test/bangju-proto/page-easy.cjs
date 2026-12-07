@@ -595,8 +595,14 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     // (Bot 0011 carries Realm 단독 and community gil since the makers section above).
     const apiP = await client(base).login();
     const readP = await apiP.readDb();
-    const free = readP.db.characters.filter(c => c.type !== 'group' && !c.trashTime && !c.extentions?.bangjuMakers && !c.extentions?.bangju && !c.realmId && !c.extentions?.risuRealmImportId).slice(0, 2);
-    await apiP.patchDb([{ op: 'add', path: `/characters/${readP.db.characters.indexOf(free[0])}/extentions`, value: { ...(free[0].extentions || {}), bangjuMakers: { realm: '단독' } } }], serverHash(readP.db));
+    const free = readP.db.characters.filter(c => c.type !== 'group' && !c.trashTime && !c.extentions?.bangjuMakers && !c.extentions?.bangju && !c.realmId && !c.extentions?.risuRealmImportId).slice(0, 3);
+    await apiP.patchDb([
+        { op: 'add', path: `/characters/${readP.db.characters.indexOf(free[0])}/extentions`, value: { ...(free[0].extentions || {}), bangjuMakers: { realm: '단독' } } },
+        // a pair that only a kept bot carries: this bot goes to the archive below
+        { op: 'add', path: `/characters/${readP.db.characters.indexOf(free[2])}/extentions`, value: { ...(free[2].extentions || {}), bangjuMakers: { realm: '보관R', community: '보관C' } } },
+    ], serverHash(readP.db));
+    await apiP.post('/api/bangju/archive/move', { ids: [free[2].chaId], direction: 'archive' });
+    await until(async () => { const got = (await (await client(base).login()).get('/api/bangju/archive/makers')).json; return got.pending === 0 && got.makers.some(item => item.realm === '보관R') ? true : null; }, 30000);
     const openedPairs = await open();
     await page.$eval('[data-easy-makers-manage]', button => button.click());
     await page.waitForSelector('[data-easy-makers-pairs-fill]', { timeout: 10000 });
@@ -605,7 +611,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await page.$eval('[data-easy-makers-pairs-fill]', button => button.click());
     const pairSaid = await until(() => page.$eval('[data-easy-makers-said]', item => item.textContent.trim()).catch(() => ''), 8000);
     const pairSaved = await until(async () => (savedMakers()[free[0].name]?.community === 'gil' ? savedMakers()[free[0].name] : null));
-    ok('"만든 사람" on the home shows which works a pair would fill, and fills them only when pressed', openedPairs && pairBox.includes('Realm "단독" ↔ 커뮤 "gil" — 채울 작품 1개') && beforeFill === '단독/-'
+    ok('"만든 사람" on the home shows which works a pair would fill, and fills them only when pressed', openedPairs && pairBox.includes('Realm "단독" → 커뮤 "gil" — 채울 작품 1개') && beforeFill === '단독/-'
         && pairSaid === '짝으로 채우기: 채운 작품 1개' && pairSaved?.realm === '단독', `${pairBox.slice(-70)} / ${beforeFill} / ${pairSaid} / ${JSON.stringify(pairSaved)}`);
     await page.$eval('[data-easy-makers-undo]', button => button.click());
     const pairUndone = await until(async () => (savedMakers()[free[0].name] && !savedMakers()[free[0].name].community ? true : null));
@@ -628,6 +634,14 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const filledAgain = await boxes();
     ok('typing an id fills the other box with its pair as it is typed; a different id takes that back', filledLive === 'community=gil,realm=단독' && liveNote.startsWith('짝으로 같이 채웠습니다: Realm 아이디 "단독"')
         && takenBack === 'community=gilx,realm=' && filledAgain === 'community=gil,realm=단독', `${filledLive} / ${liveNote} / ${takenBack} / ${filledAgain}`);
+    // a pair written only on a kept bot is known here too (the archive tells the easy mode what is written there)
+    for (let n = 0; n < 3; n++) await page.keyboard.press('Backspace');
+    const cleared = await boxes();
+    await page.type('[data-easy-maker-input="community"]', '보관C');
+    const fromArchive = await boxes();
+    ok('a pair that only a kept bot carries fills the other box too', cleared === 'community=,realm=' && fromArchive === 'community=보관C,realm=보관R', `${cleared} / ${fromArchive}`);
+    for (let n = 0; n < 3; n++) await page.keyboard.press('Backspace');
+    await page.type('[data-easy-maker-input="community"]', 'gil');
     await page.$eval('[data-easy-makers-save]', button => button.click());
     const liveSaved = await until(async () => (savedMakers()[free[1].name]?.realm === '단독' ? savedMakers()[free[1].name] : null));
     ok('saving writes both', liveSaved?.community === 'gil' && liveSaved?.realm === '단독', JSON.stringify(liveSaved));

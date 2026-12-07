@@ -232,6 +232,38 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await page.mouse.click(free.right + 300, free.y); await sleep(200);
     ok('pressing an empty place lets everything go', (await pickedNames()) === '' && (await heads()) === '', await pickedNames());
 
+    // --- pressing a scroll bar is not pressing empty ground (Firefox reports the mouse to the page while a scroll bar is dragged),
+    // and moving the mouse with no button held never picks (a release the page did not hear of)
+    const barred = await page.evaluate(() => {
+        const root = document.documentElement;
+        const fire = (type, x, y, target, buttons = 1) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons, clientX: x, clientY: y }));
+        const result = {};
+        fire('pointerdown', root.clientWidth + 6, 200, root);          // a scroll bar that takes room: beyond the page's width
+        fire('pointermove', 300, 600, document.body);
+        result.beside = Boolean(document.querySelector('.marquee'));
+        fire('pointerup', 300, 600, document.body);
+        fire('pointerdown', root.clientWidth - 4, 220, root);          // a scroll bar laid over the page: the page is told its root was pressed
+        fire('pointermove', 280, 640, document.body);
+        result.over = Boolean(document.querySelector('.marquee'));
+        fire('pointerup', 280, 640, document.body);
+        result.picked = document.querySelectorAll('#list .row.picked').length;
+        const ground = document.querySelector('main') || document.body;  // real ground still starts the rectangle
+        fire('pointerdown', 6, 300, ground);
+        fire('pointermove', 80, 420, document.body);
+        result.ground = Boolean(document.querySelector('.marquee'));
+        fire('pointerup', 80, 420, document.body);
+        document.getElementById('selectNone').click();
+        fire('pointerdown', 6, 300, ground);                             // pressed, and the release is never heard of
+        fire('pointermove', 400, 700, document.body, 0);
+        fire('pointermove', 500, 900, document.body, 0);
+        result.loose = Boolean(document.querySelector('.marquee'));
+        result.loosePicked = document.querySelectorAll('#list .row.picked').length;
+        return result;
+    });
+    ok('dragging a scroll bar does not start picking by rectangle; dragging on empty ground still does', barred.beside === false && barred.over === false && barred.picked === 0 && barred.ground === true, JSON.stringify(barred));
+    ok('moving the mouse with no button held never picks (a release the page missed)', barred.loose === false && barred.loosePicked === 0, JSON.stringify(barred));
+    await sleep(200);
+
     // --- Ctrl+X, then Ctrl+V inside a folder
     await click('Bot 0007'); await click('Bot 0008');
     await chord('x');
