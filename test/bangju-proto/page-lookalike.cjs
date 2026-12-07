@@ -124,6 +124,78 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await press('#lookCancel');
     await sleep(300);
 
+    // --- several files at once: each gets its own heading, in the order given; one that cannot be read does not stop the rest
+    const heads = () => page.$$eval('#lookList .look-head', items => items.map(item => item.textContent.replace(/\s+/g, ' ').trim()));
+    await press('#lookChip');
+    await page.waitForFunction(() => document.getElementById('lookDialog').open);
+    await (await page.$('#lookFile')).uploadFile(paths.same, paths.cardPng, paths.other, paths.note);
+    await until(async () => (await text('lookStatus')).startsWith('넣은 것 4개'));
+    await until(async () => (await text('lookWait')) === '');
+    const manyHeads = await heads();
+    ok('several files at once: each is looked for and listed under its own heading, and the count of each kind is said', (await text('lookStatus')) === '넣은 것 4개: 같거나 비슷한 봇이 있는 것 2개, 없는 것 1개, 읽지 못한 것 1개.'
+        && manyHeads.length === 4 && manyHeads[0] === '"same.jpg" (그림) — 같거나 비슷한 봇 1개' && manyHeads[1] === '"card.png" (봇 카드(PNG)) — 같거나 비슷한 봇 2개'
+        && manyHeads[2] === '"other.png" (그림) — 비슷한 봇 없음 (갖고 있지 않은 봇으로 보입니다)' && manyHeads[3].startsWith('"note.txt" — 이 파일은 읽지 못했습니다.')
+        && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음 | Bot 0006 @ 쓰는 것 — 그림이 거의 같음 | Bot 0002 @ 보관함 — 내용이 거의 같음 100%',
+        `${await text('lookStatus')} / ${manyHeads.join(' | ')} / ${(await found()).join(' | ')}`);
+    await press('#lookCancel');
+    await sleep(300);
+    // several files dropped on the page at once
+    await page.evaluate(async (first, second) => {
+        const bytes = encoded => Uint8Array.from(atob(encoded), letter => letter.charCodeAt(0));
+        const carried = new DataTransfer();
+        carried.items.add(new File([bytes(first)], 'one.jpg', { type: 'image/jpeg' }));
+        carried.items.add(new File([bytes(second)], 'two.png', { type: 'image/png' }));
+        document.body.dispatchEvent(new DragEvent('dragover', { dataTransfer: carried, bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried, bubbles: true, cancelable: true }));
+    }, sameJpg.toString('base64'), (await pattern(2, 200, 200)).toString('base64'));
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('넣은 것 2개'));
+    ok('several files dropped at once are all looked for', (await heads()).join(' | ') === '"one.jpg" (그림) — 같거나 비슷한 봇 1개 | "two.png" (그림) — 같거나 비슷한 봇 1개'
+        && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음 | Bot 0006 @ 쓰는 것 — 그림이 거의 같음', `${await text('lookStatus')} / ${(await heads()).join(' | ')} / ${(await found()).join(' | ')}`);
+    await press('#lookCancel');
+    await sleep(300);
+
+    // --- from bots one already has (no file): pick bots, "비슷한 봇 찾기". A bot in use gets the text of a kept bot first,
+    // another one a text nobody else has (the other seeded bots share most of their text).
+    const fresh = await client(base).login();
+    const now = await fresh.readDb();
+    const spot = name => now.db.characters.findIndex(c => c.name === name);
+    const patched = await fresh.patchDb([
+        { op: 'replace', path: `/characters/${spot('Bot 0007')}/desc`, value: texts['Bot 0002'] },
+        { op: 'replace', path: `/characters/${spot('Bot 0008')}/desc`, value: textOf('여덟째', 640, 86028121) },
+    ], serverHash(now.db));
+    ok('(the two bots in use were given their new texts)', patched.status === 200 && spot('Bot 0007') >= 0 && spot('Bot 0008') >= 0, `${patched.status} ${spot('Bot 0007')} ${spot('Bot 0008')}`);
+    const seen = (await fresh.get('/api/bangju/archive')).json;
+    const idOf = (where, name) => seen[where].find(c => c.name === name).id;
+    // (the server reads the changed bots again before their texts can be compared)
+    await until(async () => {
+        const got = (await fresh.post('/api/bangju/archive/look', { items: [{ bot: { tab: 'active', id: idOf('active', 'Bot 0007') } }, { bot: { tab: 'active', id: idOf('active', 'Bot 0008') } }] })).json;
+        return !got.reading && got.answers[0].cards.length === 1 && got.answers[0].cards[0].id === idOf('archived', 'Bot 0002') && got.answers[1].cards.length === 0;
+    });
+    await press('#tabActive');
+    await sleep(400);
+    ok('with nothing picked, the button waits', await page.$eval('#lookPickedButton', button => button.disabled && !button.classList.contains('hidden')));
+    const pick = name => page.evaluate(wanted => { const row = [...document.querySelectorAll('#list .row')].find(one => one.querySelector('.name').textContent === wanted); row.querySelector('input[type=checkbox]').click(); }, name);
+    await pick('Bot 0007');
+    await press('#lookPickedButton');
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"Bot 0007" (쓰는 봇)과 같거나') && (await text('lookWait')) === '');
+    ok('a picked bot in use is looked for without any file: the kept bot with the same text is found, the bot itself is not listed', (await text('lookStatus')) === '"Bot 0007" (쓰는 봇)과 같거나 비슷한 다른 봇 1개.'
+        && /^Bot 0002 @ 보관함 — 내용이 거의 같음 \d+%$/.test((await found()).join(' | ')), `${await text('lookStatus')} / ${(await found()).join(' | ')}`);
+    await press('#lookCancel');
+    await sleep(300);
+    await pick('Bot 0008');
+    await press('#lookPickedButton');
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('넣은 것 2개') && (await text('lookWait')) === '');
+    ok('two picked bots: each under its own heading; one that has no look-alike says so', (await text('lookStatus')) === '넣은 것 2개: 같거나 비슷한 봇이 있는 것 1개, 없는 것 1개.'
+        && (await heads()).slice().sort().join(' | ') === '"Bot 0007" (쓰는 봇) — 같거나 비슷한 다른 봇 1개 | "Bot 0008" (쓰는 봇) — 비슷한 다른 봇 없음 (표지가 없어 글만 견줌)', `${await text('lookStatus')} / ${(await heads()).join(' | ')}`);
+    await press('#lookCancel');
+    await sleep(300);
+    await press('#selectNone');
+    await press('#tabArchived');
+    await sleep(400);
+
     // --- pressing a scroll bar is not pressing empty ground (Firefox reports the mouse to the page while a scroll bar is dragged)
     const dragged = await page.evaluate(() => {
         const root = document.documentElement;

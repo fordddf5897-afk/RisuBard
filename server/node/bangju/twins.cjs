@@ -217,7 +217,13 @@ function createTwins({ cacheFile, logger = console } = {}) {
         return found.sort((a, b) => b.overlap - a.overlap || Number(b.sameName) - Number(a.sameName));
     }
 
-    return { look, pending, twins, measures, similarTo };
+    // What is known of one bot's text, for looking for bots like it: { sig, name }, or null when it has not been read yet.
+    function printOf(tab, id) {
+        const value = known().get((tab === 'active' ? 'a:' : 'r:') + id);
+        return value ? { sig: value.sig || '', name: value.name || '' } : null;
+    }
+
+    return { look, pending, twins, measures, similarTo, printOf };
 }
 
 module.exports = { contentPrint, createTwins };

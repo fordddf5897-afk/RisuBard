@@ -699,8 +699,9 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         return path.join(inside(archivedCharacters, path.join(archivedCharacters, String(entry?.directory || ''))), 'metadata.json');
     }
 
-    function archivedCoverPath(id) {
-        const entry = loadIndex().characters.find(item => item.id === id);
+    // `known`: the bot's line in the archive's list, when the caller has it (going over every bot, the list is read once, not once per bot).
+    function archivedCoverPath(id, known = null) {
+        const entry = known || loadIndex().characters.find(item => item.id === id);
         if (!entry?.image) return null;
         const file = path.join(assetLinks(id), entry.image);
         return fs.existsSync(file) ? file : null;

@@ -672,21 +672,24 @@ function registerBangjuArchiveRoutes(app, {
         return job;
     }
     // Where the cover of a bot is: its name, a stamp that changes with it, and a way to read it. name '' = the bot has no cover.
-    function coverSource(id) {
-        const kept = archive.archivedCoverPath(id);
+    // `hint`: what the caller already knows, so nothing is looked up again: { entry } for a kept bot (its line in the archive's
+    // list), { facts } for a bot in use. One bot at a time needs none; going over every bot, the lists must be read once, not
+    // once per bot (with thousands of bots that was minutes).
+    function coverSource(id, hint = null) {
+        const stored = hint ? (hint.entry || null) : archive.listArchived().find(entry => entry.id === id);
+        const kept = stored ? archive.archivedCoverPath(id, stored) : null;
         if (kept) {
             const stat = fs.statSync(kept);
             return { name: kept, stamp: `${stat.size}-${Math.round(stat.mtimeMs)}`, read: () => fs.readFileSync(kept) };
         }
-        const stored = archive.listArchived().find(entry => entry.id === id);
-        const name = stored ? (stored.image || '') : (factsOf(id)?.image || '');
+        const name = stored ? (stored.image || '') : ((hint ? hint.facts : factsOf(id))?.image || '');
         if (name && kv?.get) return { name, stamp: String(kv.updatedAt ? (kv.updatedAt(`assets/${name}`) ?? '') : ''), read: () => kv.get(`assets/${name}`) };
         return { name: '', stamp: '', read: () => null };
     }
     // The small cover of a bot (WebP, made once and kept), or null when there is none or it cannot be made.
-    async function smallCoverOf(id) {
+    async function smallCoverOf(id, source = coverSource(id)) {
         if (typeof vips !== 'function') return null;
-        const { name, stamp, read } = coverSource(id);
+        const { name, stamp, read } = source;
         if (!name) return null;
         // One small file per picture (not per bot): bots that share a cover share it.
         const key = crypto.createHash('sha256').update(name).digest('hex').slice(0, 32);
@@ -695,9 +698,12 @@ function registerBangjuArchiveRoutes(app, {
     }
     // --- 그림·카드로 봇 찾기 ---
     // 화면에 끌어다 놓은 그림(32x32로 줄인 것)과 표지가 비슷한 봇, 끌어다 놓은 봇 카드의 글과 겹치는 봇을 찾아 준다. 읽기만 한다.
+    // 이미 갖고 있는 봇 하나(bot)를 내면 그 봇의 표지·글과 비슷한 다른 봇을 찾아 준다.
     // 표지마다의 그림 지문은 처음 한 번 계산해 작은 표지 옆(bangju/covers/looks.json)에 둔다: 지워도 다시 만들어지는 캐시다.
-    //   { pixels?: base64(32x32 RGB), sigs?: [글의 지문…], name?: 봇 이름 }
-    //   → { pending: 아직 지문을 못 만든 표지 수(다시 물으면 이어서 만든다), images: [{ tab, id, distance }], cards: [{ tab, id, overlap, sameName }] }
+    //   한 가지:  { pixels?: base64(32x32 RGB), sigs?: [글의 지문…], name?: 봇 이름 }  또는  { bot: { tab, id } }
+    //   여러 가지: { items: [위의 것…] }  → answers: [{ images, cards }] (같은 순서)
+    //   → { pending: 아직 지문을 못 만든 표지 수, reading: 아직 글을 못 읽은 봇 수, images: [{ tab, id, distance }], cards: [{ tab, id, overlap, sameName }] }
+    // 지문은 요청과 따로 뒤에서 만든다(요청은 잠깐만 기다렸다가 그때까지 아는 것으로 답한다). 화면은 pending이 0이 될 때까지 가끔 다시 묻는다.
     const lookFile = path.join(smallDirectory, 'looks.json');
     let lookBook = null;
     function lookHashes() {
@@ -720,8 +726,8 @@ function registerBangjuArchiveRoutes(app, {
         } catch (error) { logger?.warn?.('[Bangju archive] Could not keep the picture prints', error?.message || error); }
     }
     // The print of a bot's cover, from its small cover. '' when it has none or the picture cannot be read.
-    async function coverPrint(id) {
-        const small = await smallCoverOf(id);
+    async function coverPrint(id, source = coverSource(id)) {
+        const small = await smallCoverOf(id, source);
         if (!small) return '';
         const library = await vips();
         const image = library.Image.thumbnailBuffer(Buffer.from(small), looks.SIDE, { height: looks.SIDE, size: 'force' });
@@ -739,54 +745,152 @@ function registerBangjuArchiveRoutes(app, {
             return looks.hashOf(rgb);
         } finally { for (const part of new Set(parts)) part.delete(); }
     }
-    const LOOK_BUDGET = 8000;   // how long one request may spend making prints; the rest is made on the next request
+    // Every bot that has a cover: { list: [{ tab, id, key, source }], unknown: bots in use not read yet }.
+    // The two lists are read once. Where a bot's cover is (a look at the disk) is worked out once and remembered while the
+    // cover keeps its name, and looked at again after a minute at the earliest: the page asks every second while prints are made.
+    const LOOK_FRESH = 60000;
+    const lookKeys = new Map();   // 'a:<id>' | 'r:<id>' -> { name, key, source, at }
+    const lookAsked = new Set();  // bots in use whose facts were asked for here
+    function lookCovers() {
+        const stored = archive.listArchived();
+        const memory = memoryFacts();
+        const cache = cachedFacts();
+        const now = Date.now();
+        const list = [];
+        let unknown = 0;
+        const visit = (tab, id, name, hint) => {
+            if (!name) return;
+            const slot = (tab === 'active' ? 'a:' : 'r:') + id;
+            let known = lookKeys.get(slot);
+            if (!known || known.name !== name || now - known.at > LOOK_FRESH) {
+                let source;
+                try { source = coverSource(id, hint); } catch { return; }
+                if (!source.name) return;
+                known = { name, key: crypto.createHash('sha256').update(source.name).digest('hex').slice(0, 32) + '-' + source.stamp, source, at: now };
+                lookKeys.set(slot, known);
+            }
+            list.push({ tab, id, key: known.key, source: known.source });
+        };
+        for (const entry of activeEntries(stored)) {
+            const facts = memory?.get(entry.id) || cache.get(entry.id);
+            if (!facts) {
+                // Not read yet: read behind the scenes like the list does; counted as still to come.
+                // Asked before and that reading is over: its file cannot be read, so it is left out (or this would never end).
+                if (lookAsked.has(entry.id) && !factsPending()) continue;
+                lookAsked.add(entry.id);
+                queueFacts(entry.id);
+                unknown += 1;
+                continue;
+            }
+            visit('active', entry.id, facts.image || '', { facts });
+        }
+        for (const entry of stored) visit('archived', entry.id, entry.image || '', { entry });
+        if (lookKeys.size > list.length * 2 + 200) {
+            const live = new Set(list.map(cover => (cover.tab === 'active' ? 'a:' : 'r:') + cover.id));
+            for (const slot of [...lookKeys.keys()]) if (!live.has(slot)) lookKeys.delete(slot);
+        }
+        return { list, unknown };
+    }
+    // Prints are made behind the scenes, one picture at a time with room for other requests in between, and kept as they come
+    // (so a restart or a closed window loses little). A picture that cannot be read gets '' and is not tried again.
+    const lookQueue = [];
+    const lookQueued = new Set();
+    let lookBusy = false;
+    function queuePrints(covers) {
+        for (const cover of covers) {
+            if (lookQueued.has(cover.key)) continue;
+            lookQueued.add(cover.key);
+            lookQueue.push(cover);
+        }
+        if (lookBusy || !lookQueue.length) return;
+        lookBusy = true;
+        (async () => {
+            let made = 0;
+            let keptAt = performance.now();
+            while (lookQueue.length) {
+                const next = lookQueue.shift();
+                let print = '';
+                try { print = await coverPrint(next.id, next.source); } catch { print = ''; }
+                lookHashes().set(next.key, print);
+                lookQueued.delete(next.key);
+                made += 1;
+                if (!lookQueue.length || made % 50 === 0 || performance.now() - keptAt > 5000) { keepLookHashes(); keptAt = performance.now(); }
+                await new Promise(resolve => setImmediate(resolve));
+            }
+        })().catch(error => logger?.warn?.('[Bangju archive] making picture prints stopped', error?.message || error))
+            .finally(() => { lookBusy = false; if (!lookQueue.length) lookQueued.clear(); });
+    }
+    const LOOK_WAIT = Math.max(0, Number(process.env.BANGJU_LOOK_WAIT_MS ?? 1500) || 0);   // how long one request waits for prints still being made
+    const LOOK_ITEMS = 60;
+    function lookItem(value) {
+        const body = value && typeof value === 'object' ? value : {};
+        if (body.bot && typeof body.bot === 'object') {
+            const tab = body.bot.tab === 'active' ? 'active' : body.bot.tab === 'archived' ? 'archived' : '';
+            const id = typeof body.bot.id === 'string' ? body.bot.id : '';
+            if (!tab || !id || id.length > 200) throw new Error('bot must be { tab: active | archived, id }');
+            return { bot: { tab, id } };
+        }
+        let wanted = '';
+        if (typeof body.pixels === 'string' && body.pixels) {
+            const bytes = Buffer.from(body.pixels, 'base64');
+            if (bytes.length !== looks.BYTES) throw new Error('pixels must be a 32x32 RGB picture');
+            wanted = looks.hashOf(bytes);
+        }
+        const sigs = (Array.isArray(body.sigs) ? body.sigs : []).filter(sig => typeof sig === 'string' && sig.length < 600).slice(0, 4);
+        const name = typeof body.name === 'string' ? body.name.slice(0, 200) : '';
+        if (!wanted && !sigs.length && !name) throw new Error('Nothing to look for');
+        return { wanted, sigs, name };
+    }
     app.post('/api/bangju/archive/look', async (req, res) => {
         if (!await auth(req, res)) return;
         try {
             const body = req.body || {};
-            let wanted = '';
-            if (typeof body.pixels === 'string' && body.pixels) {
-                const bytes = Buffer.from(body.pixels, 'base64');
-                if (bytes.length !== looks.BYTES) return res.status(400).json({ error: 'pixels must be a 32x32 RGB picture' });
-                wanted = looks.hashOf(bytes);
-            }
-            const sigs = (Array.isArray(body.sigs) ? body.sigs : []).filter(sig => typeof sig === 'string' && sig.length < 600).slice(0, 4);
-            const name = typeof body.name === 'string' ? body.name.slice(0, 200) : '';
-            if (!wanted && !sigs.length && !name) return res.status(400).json({ error: 'Nothing to look for' });
-            const images = [];
+            const many = Array.isArray(body.items);
+            let items;
+            try {
+                if (many && (!body.items.length || body.items.length > LOOK_ITEMS)) throw new Error(`items must hold 1 to ${LOOK_ITEMS} things to look for`);
+                items = (many ? body.items : [body]).map(lookItem);
+            } catch (error) { return res.status(400).json({ error: String(error?.message || error) }); }
+            const pictures = typeof vips === 'function' && items.some(item => item.wanted || item.bot);
+            const texts = items.some(item => item.bot || item.sigs?.length || item.name);
+            let covers = { list: [], unknown: 0 };
             let pending = 0;
-            if (wanted && typeof vips === 'function') {
-                const stored = archive.listArchived();
-                const bots = [
-                    ...listActive(stored).filter(item => item.hasCover).map(item => ({ tab: 'active', id: item.id })),
-                    ...stored.filter(entry => entry.image).map(entry => ({ tab: 'archived', id: entry.id })),
-                ];
-                const book = lookHashes();
-                const until = performance.now() + LOOK_BUDGET;
-                let made = 0;
-                for (const bot of bots) {
-                    let source;
-                    try { source = coverSource(bot.id); } catch { continue; }
-                    if (!source.name) continue;
-                    const key = crypto.createHash('sha256').update(source.name).digest('hex').slice(0, 32) + '-' + source.stamp;
-                    let print = book.get(key);
-                    if (print === undefined) {
-                        if (performance.now() > until) { pending += 1; continue; }
-                        try { print = await coverPrint(bot.id); } catch { print = ''; }
-                        book.set(key, print);
-                        made += 1;
-                    }
-                    if (print) images.push({ tab: bot.tab, id: bot.id, distance: looks.distance(wanted, print) });
+            const book = lookHashes();
+            if (pictures) {
+                covers = lookCovers();
+                const missing = covers.list.filter(cover => book.get(cover.key) === undefined);
+                queuePrints(missing);
+                // A small collection is answered whole at once; a big one is answered with what is known so far.
+                const until = performance.now() + LOOK_WAIT;
+                while (missing.some(cover => book.get(cover.key) === undefined) && performance.now() < until) await new Promise(resolve => setTimeout(resolve, 40));
+                pending = missing.filter(cover => book.get(cover.key) === undefined).length + covers.unknown;
+            }
+            if (texts) await lookNow(false);
+            const answers = items.map(item => {
+                let wanted = item.wanted || '';
+                let sigs = item.sigs || [];
+                let name = item.name || '';
+                const self = item.bot ? item.bot.tab + ':' + item.bot.id : '';
+                if (item.bot) {
+                    const cover = covers.list.find(one => one.tab === item.bot.tab && one.id === item.bot.id);
+                    wanted = cover ? (book.get(cover.key) || '') : '';
+                    const print = twins.printOf(item.bot.tab, item.bot.id);
+                    sigs = print && print.sig ? [print.sig] : [];
+                    name = print ? print.name : '';
                 }
-                if (made) keepLookHashes();
-                images.sort((a, b) => a.distance - b.distance);
-            }
-            let cards = [];
-            if (sigs.length || name) {
-                await lookNow(false);
-                cards = twins.similarTo({ sigs, name });
-            }
-            res.set('Cache-Control', 'no-store').json({ pending, reading: twins.pending(), images: images.slice(0, 24), cards: cards.slice(0, 24) });
+                const images = [];
+                if (wanted) {
+                    for (const cover of covers.list) {
+                        const print = book.get(cover.key);
+                        if (print && cover.tab + ':' + cover.id !== self) images.push({ tab: cover.tab, id: cover.id, distance: looks.distance(wanted, print) });
+                    }
+                    images.sort((a, b) => a.distance - b.distance);
+                }
+                const cards = sigs.length || name ? twins.similarTo({ sigs, name }).filter(found => found.tab + ':' + found.id !== self) : [];
+                return { images: images.slice(0, 24), cards: cards.slice(0, 24), ...(item.bot ? { picture: Boolean(wanted), text: Boolean(sigs.length) } : {}) };
+            });
+            const shared = { pending, reading: texts ? twins.pending() : 0 };
+            res.set('Cache-Control', 'no-store').json(many ? { ...shared, answers } : { ...shared, ...answers[0] });
         } catch (error) {
             logger?.warn?.('[Bangju archive] look failed', error);
             res.status(500).json({ error: String(error?.message || error) });

@@ -178,6 +178,10 @@
   .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
   .find.look { grid-template-columns: 48px minmax(0, 1fr) auto; }
   .find.look .jump { font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-left: 4px; }
+  .look-head { margin: 12px 0 2px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+  .look-head:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+  .look-head b { font-weight: 600; } .look-head.none { color: var(--muted); }
+  #lookWait:empty { display: none; }
   /* 이름으로 Realm에서 찾기: 찾은 것을 한 줄씩 견주어 보여 준다 */
   #nameFindDialog { width: min(760px, 94vw); }
   .finds { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; margin: 8px 0; }
@@ -368,6 +372,7 @@
       <button id="tagsButton" type="button">태그 고치기</button>
       <button id="makersButton" type="button">만든 사람</button>
       <button id="folderButton" type="button">폴더 바꾸기</button>
+      <button id="lookPickedButton" type="button" title="고른 봇마다, 표지나 내용이 비슷한 다른 봇을 쓰는 것·보관함 전부에서 찾아 보여 줍니다. 파일이 없어도 됩니다. 아무것도 바꾸지 않습니다.">비슷한 봇 찾기</button>
       <button id="trashButton" type="button" class="danger" title="고른 보관 봇을 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있습니다.">휴지통으로</button>
       <button id="purgeButton" type="button" class="danger">완전히 지우기</button>
       <button id="moveButton" class="primary"></button>
@@ -467,7 +472,8 @@
   <h2>그림·카드로 봇 찾기</h2>
   <p class="note">그림 파일이나 봇 카드(PNG, CHARX, JSON)를 넣으면, <b>표지가 비슷한 봇</b>과 (카드라면) <b>내용이 겹치는 봇</b>을 쓰는 것·보관함 전부에서 찾습니다. 이미 갖고 있는 봇인지 볼 때 씁니다. 파일을 이 화면 어디에든 끌어다 놓아도 됩니다.</p>
   <p class="note">파일은 올라가지 않습니다. 이 브라우저에서 작게 줄인 그림(32×32)과 글의 지문만 서버에 보내 견줍니다. 아무것도 바뀌지 않습니다.</p>
-  <label class="drop" id="lookDrop"><input type="file" id="lookFile" accept="image/*,.charx,.json"><span>여기에 끌어다 놓거나, 눌러서 파일 고르기</span></label>
+  <label class="drop" id="lookDrop"><input type="file" id="lookFile" accept="image/*,.charx,.json" multiple><span>여기에 끌어다 놓거나, 눌러서 파일 고르기 (여러 개를 한꺼번에 넣어도 됩니다)</span></label>
+  <p class="note" id="lookWait"></p>
   <p class="note" id="lookStatus"></p>
   <div class="finds" id="lookList"></div>
   <div class="actions"><button type="button" id="lookCancel">닫기</button></div>
@@ -1612,6 +1618,8 @@
       $(id).classList.toggle('hidden', !visible);
       $(id).disabled = busy || !picked.size;
     }
+    $('lookPickedButton').classList.toggle('hidden', tab === 'trash');
+    $('lookPickedButton').disabled = busy || !picked.size;
     $('emptyTrash').classList.toggle('hidden', tab !== 'trash' || !(data.trash || []).length);
     $('moveTagChip').classList.toggle('hidden', tab !== 'archived' || !data.archived.length);
     $('moveTagChip').disabled = busy;
@@ -2742,21 +2750,20 @@
     if (lore.length) sigs.push(textPrint(main.concat(lore).join('\n')));
     return { name: text(data.name), sigs: sigs.filter(Boolean) };
   }
+  const LOOK_MOST = 50;   // 한 번에 보는 파일(또는 봇) 수
   let lookRun = 0;
   function openLook() {
     if ($('lookDialog').open) return;
     if (busy || document.querySelector('dialog[open]')) return;
     noteEdit('');
     $('lookStatus').textContent = '';
+    $('lookWait').textContent = '';
     $('lookList').textContent = '';
     $('lookFile').value = '';
     $('lookDialog').showModal();
   }
-  async function lookAt(file) {
-    const run = ++lookRun;
-    const say = text => { if (run === lookRun) $('lookStatus').textContent = text; };
-    $('lookList').textContent = '';
-    say('"' + file.name + '"을 읽는 중입니다…');
+  // 파일 하나에서 견줄 것을 꺼낸다: { label, kind, body } 또는 읽지 못했으면 { label, error }.
+  async function lookThing(file) {
     let picture = null;
     let prints = null;
     let kind = '그림';
@@ -2787,96 +2794,177 @@
         kind = '봇 카드(JSON)';
       }
     } catch (error) {
-      say('이 파일은 읽지 못했습니다. 그림 파일이나 봇 카드(PNG, CHARX, JSON)인지 확인해 주세요. (' + (error && error.message ? error.message : error) + ')');
-      return;
+      return { label: file.name, error: '이 파일은 읽지 못했습니다. 그림 파일이나 봇 카드(PNG, CHARX, JSON)인지 확인해 주세요. (' + (error && error.message ? error.message : error) + ')' };
     }
-    if (run !== lookRun) return;
     const body = {};
     if (picture) body.pixels = toBase64(picture);
     if (prints && prints.sigs.length) body.sigs = prints.sigs;
     if (prints && prints.name) body.name = prints.name;
-    if (!body.pixels && !body.sigs && !body.name) { say('이 파일에서 견줄 그림이나 글을 찾지 못했습니다.'); return; }
-    let answer;
-    try {
-      for (;;) {
-        answer = await call('/api/bangju/archive/look', body);
-        if (run !== lookRun || !$('lookDialog').open) return;
-        if (!answer.pending) break;
-        say('표지를 읽어 견줄 준비를 하는 중입니다… ' + answer.pending + '개 남음 (처음 한 번만 걸립니다)');
-        await sleep(300);
-      }
-    } catch (error) { say('찾지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message)); return; }
-    drawLooks(file, kind, body, answer);
+    if (!body.pixels && !body.sigs && !body.name) return { label: file.name, error: '이 파일에서 견줄 그림이나 글을 찾지 못했습니다.' };
+    return { label: file.name, kind, body };
   }
-  // 찾은 것: 그림이 비슷한 봇과 내용이 겹치는 봇을 봇마다 한 줄로 모은다.
-  function drawLooks(file, kind, body, answer) {
+  // 넣은 파일들(여러 개도 된다)과 같은 봇을 찾는다.
+  async function lookAt(files) {
+    const run = ++lookRun;
+    const alive = () => run === lookRun && $('lookDialog').open;
+    const all = [...files];
+    const list = all.slice(0, LOOK_MOST);
+    $('lookList').textContent = '';
+    $('lookWait').textContent = '';
+    const things = [];
+    for (const [index, file] of list.entries()) {
+      $('lookStatus').textContent = list.length > 1 ? '파일을 읽는 중입니다… ' + (index + 1) + ' / ' + list.length : '"' + file.name + '"을 읽는 중입니다…';
+      things.push(await lookThing(file));
+      if (!alive()) return;
+    }
+    await lookFor(things, run, all.length > list.length ? ' 한 번에 ' + LOOK_MOST + '개까지 봅니다. 나머지 ' + (all.length - list.length) + '개는 보지 않았으니 따로 넣어 주세요.' : '');
+  }
+  // 고른 봇마다, 그 봇과 표지·내용이 비슷한 다른 봇을 찾는다(파일이 없어도 된다: 서버가 그 봇의 표지와 글을 안다).
+  function lookPicked() {
+    if (busy || tab === 'trash' || !picked.size) return;
+    const chosen = here().filter(item => picked.has(item.id));
+    if (!chosen.length) return;
+    const where = tab;
+    openLook();
+    if (!$('lookDialog').open) return;
+    const run = ++lookRun;
+    const things = chosen.slice(0, LOOK_MOST).map(item => ({ label: item.name || '(이름 없음)', kind: where === 'active' ? '쓰는 봇' : '보관된 봇', body: { bot: { tab: where, id: item.id } }, own: true }));
+    $('lookStatus').textContent = '고른 봇 ' + things.length + '개와 비슷한 봇을 찾는 중입니다…';
+    lookFor(things, run, chosen.length > things.length ? ' 한 번에 ' + LOOK_MOST + '개까지 봅니다. 나머지 ' + (chosen.length - things.length) + '개는 보지 않았습니다.' : '');
+  }
+  // 서버에 묻고 그린다. 표지나 글을 아직 다 읽지 못했으면, 지금까지 읽은 것으로 먼저 보여 주고 가끔 다시 물어 채운다.
+  async function lookFor(things, run, extra) {
+    const alive = () => run === lookRun && $('lookDialog').open;
+    const asked = things.filter(thing => thing.body);
+    const texts = asked.some(thing => thing.body.bot || thing.body.sigs || thing.body.name);
+    let answer = { pending: 0, reading: 0, answers: [] };
+    let drawn = null;
+    for (;;) {
+      if (asked.length) {
+        try { answer = await call('/api/bangju/archive/look', { items: asked.map(thing => thing.body) }); }
+        catch (error) { if (alive()) { $('lookWait').textContent = ''; $('lookStatus').textContent = '찾지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message); } return; }
+      }
+      if (!alive()) return;
+      const waiting = [];
+      if (answer.pending) waiting.push('표지 ' + answer.pending + '개를 아직 읽는 중입니다');
+      if (answer.reading && texts) waiting.push('봇 ' + answer.reading + '개의 글을 아직 읽는 중입니다');
+      $('lookWait').textContent = waiting.length
+        ? waiting.join(', ') + '. 지금까지 읽은 것에서 찾은 결과를 먼저 보여 줍니다(다 읽으면 저절로 더해집니다). 처음 한 번만 걸리고, 이 창을 닫아도 서버는 계속 읽습니다.' : '';
+      const key = JSON.stringify(answer.answers) + (waiting.length ? '…' : '');
+      if (key !== drawn) { drawn = key; drawLooks(things, asked, answer, extra, !waiting.length); }
+      if (!waiting.length) return;
+      await sleep(900);
+      if (!alive()) return;
+    }
+  }
+  // 찾은 것: 넣은 것마다, 그림이 비슷한 봇과 내용이 겹치는 봇을 봇마다 한 줄로 모은다. done: 표지와 글을 다 읽은 뒤의 결과인가.
+  function drawLooks(things, asked, answer, extra, done) {
     // 거리: 128비트 가운데 다른 비트 수. 같은 그림은 크기·압축이 달라도 0~3쯤, 관계없는 그림은 50~75쯤 나온다.
     const SAME = 10;
     const ALIKE = 22;
-    const near = (answer.images || []).filter(found => found.distance <= ALIKE);
-    // 비슷한 그림이 하나도 없으면, 가장 가까운 것 셋을 "다를 수 있음"으로 보여 준다(잘린 그림이나 다른 판일 수 있다).
-    const shownImages = near.length ? near : (answer.images || []).slice(0, body.pixels ? 3 : 0);
-    const rows = new Map();
-    const rowOf = found => {
-      const key = found.tab + ':' + found.id;
-      if (!rows.has(key)) {
-        const item = (found.tab === 'active' ? data.active : data.archived).find(one => one.id === found.id);
-        if (!item) return null;
-        rows.set(key, { item, tab: found.tab, marks: [], rank: 0 });
-      }
-      return rows.get(key);
-    };
-    for (const found of shownImages) {
-      const row = rowOf(found);
-      if (!row) continue;
-      row.marks.push(found.distance <= SAME ? '그림이 거의 같음' : found.distance <= ALIKE ? '그림이 비슷함' : '그림이 가장 가까움(다른 그림일 수 있음)');
-      row.rank += found.distance <= SAME ? 300 : found.distance <= ALIKE ? 150 : 10;
-    }
-    for (const found of answer.cards || []) {
-      const row = rowOf(found);
-      if (!row) continue;
-      if (found.overlap >= 0.45) row.marks.push((found.overlap >= 0.9 ? '내용이 거의 같음' : '내용이 비슷함') + ' ' + Math.round(found.overlap * 100) + '%');
-      if (found.sameName) row.marks.push('이름이 같음');
-      row.rank += Math.round(found.overlap * 200) + (found.sameName ? 40 : 0);
-    }
+    const single = things.length === 1;
     const list = $('lookList');
     list.textContent = '';
-    const sorted = [...rows.values()].sort((a, b) => b.rank - a.rank).slice(0, 24);
-    for (const row of sorted) {
-      const line = document.createElement('div');
-      line.className = 'find look';
-      line.dataset.id = row.item.id;
-      const cover = document.createElement('span');
-      cover.className = 'cover';
-      cover.dataset.id = row.item.id;
-      cover.textContent = (row.item.name || '?').trim().slice(0, 1);
-      if (row.item.hasCover && coverWatcher) coverWatcher.observe(cover);
-      const about = document.createElement('div');
-      const name = document.createElement('b');
-      name.textContent = row.item.name || '(이름 없음)';
-      const where = document.createElement('small');
-      const folder = row.item.folderId ? (folderNames.get(row.item.folderId) || '') : '';
-      where.textContent = (row.tab === 'active' ? '쓰는 것' : '보관함') + (folder ? ' · ' + folder : '') + ' — ' + row.marks.join(' · ');
-      about.append(name, where);
-      const buttons = document.createElement('span');
-      const jump = document.createElement('button');
-      jump.type = 'button';
-      jump.className = 'jump';
-      jump.textContent = '목록에서 보기';
-      jump.addEventListener('click', () => showInList(row.tab, row.item));
-      const zoom = document.createElement('button');
-      zoom.type = 'button';
-      zoom.className = 'jump';
-      zoom.textContent = '크게 보기';
-      zoom.addEventListener('click', () => { $('lookDialog').close(); openViewer(row.item); });
-      buttons.append(jump, zoom);
-      line.append(cover, about, buttons);
-      list.append(line);
+    let withFinds = 0;
+    let without = 0;
+    let unread = 0;
+    let sentence = '';
+    for (const thing of things) {
+      const what = '"' + thing.label + '"' + (thing.kind ? ' (' + thing.kind + ')' : '');
+      let sorted = [];
+      let line = '';
+      let short = '';
+      if (thing.error) {
+        unread += 1;
+        line = single ? thing.error : what + ' — ' + thing.error;
+        short = thing.error;
+      } else {
+        const found = (answer.answers || [])[asked.indexOf(thing)] || { images: [], cards: [] };
+        const pictured = thing.own ? found.picture !== false : Boolean(thing.body.pixels);
+        const near = (found.images || []).filter(one => one.distance <= ALIKE);
+        // 비슷한 그림이 하나도 없으면, 가장 가까운 것 셋을 "다를 수 있음"으로 보여 준다(잘린 그림이나 다른 판일 수 있다).
+        // 파일 하나를 넣었을 때만, 그리고 표지를 다 읽은 뒤에만 그렇게 한다(여럿일 때는 줄이 너무 많아진다).
+        const farShown = single && !thing.own && done && !near.length && pictured;
+        const shownImages = near.length ? near : (farShown ? (found.images || []).slice(0, 3) : []);
+        const rows = new Map();
+        const rowOf = one => {
+          const key = one.tab + ':' + one.id;
+          if (!rows.has(key)) {
+            const item = (one.tab === 'active' ? data.active : data.archived).find(bot => bot.id === one.id);
+            if (!item) return null;
+            rows.set(key, { item, tab: one.tab, marks: [], rank: 0 });
+          }
+          return rows.get(key);
+        };
+        for (const one of shownImages) {
+          const row = rowOf(one);
+          if (!row) continue;
+          row.marks.push(one.distance <= SAME ? '그림이 거의 같음' : one.distance <= ALIKE ? '그림이 비슷함' : '그림이 가장 가까움(다른 그림일 수 있음)');
+          row.rank += one.distance <= SAME ? 300 : one.distance <= ALIKE ? 150 : 10;
+        }
+        for (const one of found.cards || []) {
+          const row = rowOf(one);
+          if (!row) continue;
+          if (one.overlap >= 0.45) row.marks.push((one.overlap >= 0.9 ? '내용이 거의 같음' : '내용이 비슷함') + ' ' + Math.round(one.overlap * 100) + '%');
+          if (one.sameName) row.marks.push('이름이 같음');
+          row.rank += Math.round(one.overlap * 200) + (one.sameName ? 40 : 0);
+        }
+        sorted = [...rows.values()].sort((a, b) => b.rank - a.rank).slice(0, single ? 24 : 8);
+        const real = sorted.length && !(farShown && !near.length && !(found.cards || []).length);
+        if (real) withFinds += 1; else without += 1;
+        if (thing.own) {
+          line = sorted.length ? what + '과 같거나 비슷한 다른 봇 ' + sorted.length + '개.' : what + '과 비슷한 다른 봇을 찾지 못했습니다' + (pictured ? '' : ' (이 봇은 표지가 없어 글만 견줬습니다)') + '.';
+          short = sorted.length ? '같거나 비슷한 다른 봇 ' + sorted.length + '개' : '비슷한 다른 봇 없음' + (pictured ? '' : ' (표지가 없어 글만 견줌)');
+        } else {
+          line = sorted.length
+            ? what + '와 같거나 비슷한 봇 ' + sorted.length + '개' + (farShown ? ' — 표지가 비슷한 봇은 없어서, 가장 가까운 것을 보여 줍니다' : '') + '.'
+            : what + '와 같거나 비슷한 봇을 ' + (done ? '찾지 못했습니다. 갖고 있지 않은 봇으로 보입니다' : '아직 찾지 못했습니다') + (pictured ? '' : ' (이 파일에는 견줄 그림이 없어 글만 견줬습니다)') + '.';
+          short = sorted.length ? '같거나 비슷한 봇 ' + sorted.length + '개' : (done ? '비슷한 봇 없음 (갖고 있지 않은 봇으로 보입니다)' : '아직 찾지 못함') + (pictured ? '' : ' (그림이 없어 글만 견줌)');
+        }
+      }
+      if (single) sentence = line;
+      else {
+        const head = document.createElement('div');
+        head.className = 'look-head' + (sorted.length ? '' : ' none');
+        const name = document.createElement('b');
+        name.textContent = what;
+        head.append(name, ' — ' + short);
+        list.append(head);
+      }
+      for (const row of sorted) {
+        const line = document.createElement('div');
+        line.className = 'find look';
+        line.dataset.id = row.item.id;
+        const cover = document.createElement('span');
+        cover.className = 'cover';
+        cover.dataset.id = row.item.id;
+        cover.textContent = (row.item.name || '?').trim().slice(0, 1);
+        if (row.item.hasCover && coverWatcher) coverWatcher.observe(cover);
+        const about = document.createElement('div');
+        const name = document.createElement('b');
+        name.textContent = row.item.name || '(이름 없음)';
+        const where = document.createElement('small');
+        const folder = row.item.folderId ? (folderNames.get(row.item.folderId) || '') : '';
+        where.textContent = (row.tab === 'active' ? '쓰는 것' : '보관함') + (folder ? ' · ' + folder : '') + ' — ' + row.marks.join(' · ');
+        about.append(name, where);
+        const buttons = document.createElement('span');
+        const jump = document.createElement('button');
+        jump.type = 'button';
+        jump.className = 'jump';
+        jump.textContent = '목록에서 보기';
+        jump.addEventListener('click', () => showInList(row.tab, row.item));
+        const zoom = document.createElement('button');
+        zoom.type = 'button';
+        zoom.className = 'jump';
+        zoom.textContent = '크게 보기';
+        zoom.addEventListener('click', () => { $('lookDialog').close(); openViewer(row.item); });
+        buttons.append(jump, zoom);
+        line.append(cover, about, buttons);
+        list.append(line);
+      }
     }
-    const what = '"' + file.name + '" (' + kind + ')';
-    $('lookStatus').textContent = sorted.length
-      ? what + '와 같거나 비슷한 봇 ' + sorted.length + '개' + (body.pixels && !near.length ? ' — 표지가 비슷한 봇은 없어서, 가장 가까운 것을 보여 줍니다' : '') + (answer.reading && (body.sigs || body.name) ? ' (봇을 아직 읽는 중이라 내용 견주기는 덜 됐을 수 있습니다: ' + answer.reading + '개 남음)' : '') + '.'
-      : what + '와 같거나 비슷한 봇을 찾지 못했습니다. 갖고 있지 않은 봇으로 보입니다' + (body.pixels ? '' : ' (이 파일에는 견줄 그림이 없어 글만 견줬습니다)') + '.';
+    $('lookStatus').textContent = single ? sentence + extra
+      : '넣은 것 ' + things.length + '개: 같거나 비슷한 봇이 있는 것 ' + withFinds + '개, 없는 것 ' + without + '개' + (unread ? ', 읽지 못한 것 ' + unread + '개' : '') + '.' + extra;
   }
   // 찾은 봇을 목록에서 보여 준다: 그 봇의 탭으로 가서, 이름으로 좁힌다.
   function showInList(where, item) {
@@ -3390,7 +3478,8 @@
   $('lookChip').addEventListener('click', openLook);
   $('lookCancel').addEventListener('click', () => $('lookDialog').close());
   $('lookDialog').addEventListener('close', () => { lookRun += 1; });
-  $('lookFile').addEventListener('change', () => { const file = $('lookFile').files[0]; if (file) lookAt(file); });
+  $('lookFile').addEventListener('change', () => { const files = [...$('lookFile').files]; if (files.length) lookAt(files); });
+  $('lookPickedButton').addEventListener('click', lookPicked);
   // 파일을 이 화면 어디에든 끌어다 놓으면 찾는다(봇을 폴더로 끄는 것과는 다른 종류의 끌기다: 파일일 때만 받는다).
   const draggingFile = event => Boolean(event.dataTransfer) && [...event.dataTransfer.types].includes('Files');
   const canLook = () => data && !$('main').classList.contains('hidden') && ($('lookDialog').open || (!busy && !document.querySelector('dialog[open]')));
@@ -3405,10 +3494,10 @@
     $('lookDrop').classList.remove('over');
     if (!draggingFile(event) || !canLook()) return;
     event.preventDefault();
-    const file = event.dataTransfer.files[0];
-    if (!file) return;
+    const files = [...event.dataTransfer.files];
+    if (!files.length) return;
     openLook();
-    if ($('lookDialog').open) lookAt(file);
+    if ($('lookDialog').open) lookAt(files);
   });
   $('catalogCancel').addEventListener('click', () => $('catalogDialog').close());
   $('catalogApply').addEventListener('click', downloadCatalog);
