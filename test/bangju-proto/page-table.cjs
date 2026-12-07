@@ -55,7 +55,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
     await page.evaluateOnNewDocument(() => {
-        try { if (!localStorage.getItem('bangju.pickedTop')) localStorage.setItem('bangju.pickedTop', '0'); } catch {}
+        try { if (!localStorage.getItem('bangju.pickedTop')) localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); } catch {}
         // the name the page gives the file it hands to the browser (headless Chrome here saves it under a name of its own)
         window.savedAs = [];
         const click = HTMLAnchorElement.prototype.click;

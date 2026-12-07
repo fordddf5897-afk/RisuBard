@@ -44,7 +44,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('tos2', 'true'); } } catch {} });
+    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('tos2', 'true'); } } catch {} });
     await page.setRequestInterception(true);
     page.on('request', request => {
         const hit = request.url().match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);

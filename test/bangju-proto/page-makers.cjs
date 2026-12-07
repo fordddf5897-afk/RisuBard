@@ -32,7 +32,7 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); } catch {} });
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); } catch {} });
     await page.setViewport({ width: 1280, height: 1500, deviceScaleFactor: 1 });
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
     await page.type('#password', 'test1234');

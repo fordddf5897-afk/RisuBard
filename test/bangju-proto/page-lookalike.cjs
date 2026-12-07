@@ -58,7 +58,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
+    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
     await page.setViewport({ width: 1300, height: 1000, deviceScaleFactor: 1 });
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
     await page.type('#password', 'test1234');

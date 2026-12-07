@@ -404,10 +404,15 @@ function png(red, green, blue) {
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length > 0, { timeout: 15000 });
     const siteRows = await until(() => page.$$eval('#list .row', rows => rows.filter(row => row.querySelector('.tags .site')).map(row => row.querySelector('.name').textContent).join()), 15000);
     const button = await page.$eval('#siteOnly', item => (item.classList.contains('hidden') ? '(hidden)' : item.textContent));
+    // (the button is among the options: 옵션 is unfolded first, the way a person does)
+    await page.click('#menuTools');
     await page.click('#siteOnly');
     await sleep(300);
     const filtered = await page.$$eval('#list .row .name', rows => rows.map(row => row.textContent).join());
-    ok('the archive page marks it and can show only site-based bots', siteRows === '에덴하임의 사서' && button === '사이트 기반만 보기 (1개)' && filtered === '에덴하임의 사서', `${siteRows} / ${button} / ${filtered}`);
+    await page.click('#menuTools');
+    const folded = await page.$eval('#menuTools', item => item.textContent.replace(/\s+/g, ' ').trim());
+    ok('the archive page marks it and can show only site-based bots; folded away, 옵션 still says that only those are shown', siteRows === '에덴하임의 사서' && button === '사이트 기반만 보기 (1개)' && filtered === '에덴하임의 사서'
+        && folded === '옵션사이트 기반만 보는 중', `${siteRows} / ${button} / ${filtered} / ${folded}`);
 
     ok('the app ran without script errors', errors.length === 0, errors.slice(0, 3).join(' ; '));
     await browser.close();

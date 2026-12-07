@@ -50,7 +50,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
+    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
     const asked = [];
     let refuse = false;   // the stand-in for Realm answers every search with an error
     await page.setRequestInterception(true);
