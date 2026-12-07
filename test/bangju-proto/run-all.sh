@@ -78,6 +78,7 @@ if [ -n "$CHROME" ]; then
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 만든 사람(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-makers.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 표 보기·중복 정리·내려받기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-table.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 짝 채우기·전체 보기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-pairs.cjs "$BASE" "$ROOT"; finish
+    start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 이름으로 Realm에서 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-namefind.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "내용이 똑같은 봇 알림(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-twins.cjs "$BASE"; finish
     start && seeded && check "무엇이 큰가 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-size.cjs "$BASE"; finish
     start && seeded && check "업데이트 확인 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-update.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish

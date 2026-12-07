@@ -694,6 +694,31 @@ function registerBangjuArchiveRoutes(app, {
         }
     });
 
+    // 보관된 봇의 "제작자 노트" 앞부분(견주기 좋게 다듬은 것). 화면이 Realm에서 이름으로 찾은 작품이 같은 작품인지
+    // 가늠할 때 쓴다: Realm에 보이는 작품 설명과 이 글이 같으면 같은 작품일 가능성이 높다. 읽기만 한다.
+    // { ids: [...] } (한 번에 100개까지) → { notes: { 봇: 글 } }
+    const notesKey = text => String(text ?? '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 300);
+    app.post('/api/bangju/archive/notes', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter(id => typeof id === 'string') : [];
+        if (!ids.length || ids.length > 100) return res.status(400).json({ error: 'ids must hold 1 to 100 bots' });
+        try {
+            const wanted = new Set(ids);
+            const notes = {};
+            for (const entry of archive.listArchived()) {
+                if (!wanted.has(entry.id)) continue;
+                try {
+                    const card = JSON.parse(fs.readFileSync(archive.archivedCardFile(entry), 'utf8'));
+                    notes[entry.id] = notesKey(card.creatorNotes);
+                } catch { notes[entry.id] = ''; }
+            }
+            res.set('Cache-Control', 'no-store').json({ notes });
+        } catch (error) {
+            logger?.warn?.('[Bangju archive] notes failed', error);
+            res.status(500).json({ error: String(error?.message || error) });
+        }
+    });
+
     // 목록·섬네일 내려받기: 압축 파일 하나(봇마다 작은 표지, 엑셀·CSV 목록, NAS 없이 여는 표). 읽기만 한다.
     // { tab: 'archived' | 'active', ids?: [...] }: ids가 없으면 그 탭의 봇 전부.
     const asTime = value => (typeof value === 'number' ? value : (Date.parse(value) || 0));

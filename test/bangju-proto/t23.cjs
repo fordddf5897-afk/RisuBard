@@ -192,4 +192,21 @@ const without = (value, keys) => Object.fromEntries(Object.entries(value).filter
     ];
     ok('a list in which an id stands in two pairs is refused whole (nothing is filled by a guess), and so is a pair with one id', guess.every(answer => answer.status === 400)
         && JSON.stringify(makersOf(card(four[0]))) === '{"community":"","realm":"pair_kim"}', guess.map(answer => answer.status).join());
+
+    // --- the first lines of a kept bot's creator notes, tidied for comparing (read only; the page compares them
+    // with the description of a Realm entry that has the same name)
+    read = await tab.readDb();
+    const noted = read.db.characters.find(c => c.type !== 'group' && !c.trashTime);
+    await tab.patchDb([{ op: 'add', path: `/characters/${read.db.characters.indexOf(noted)}/creatorNotes`, value: '  이 봇은   Realm에 올린 작품입니다.\n둘째 줄 ABC ' + 'x'.repeat(400) }], serverHash(read.db));
+    await tab.post('/api/bangju/archive/move', { ids: [noted.chaId], direction: 'archive' });
+    tab = await client(base).login();
+    list = (await tab.get('/api/bangju/archive')).json;
+    const notedId = list.archived.find(c => c.name === noted.name).id;
+    const otherId = list.archived.find(c => c.name !== noted.name).id;
+    const notes = await tab.post('/api/bangju/archive/notes', { ids: [notedId, otherId, 'no-such-bot'] });
+    ok('the notes of kept bots come back tidied (case, spaces) and cut short, only for the bots asked about', notes.status === 200 && notes.json.notes[notedId].startsWith('이 봇은 realm에 올린 작품입니다. 둘째 줄 abc xxx')
+        && notes.json.notes[notedId].length === 300 && notes.json.notes[otherId] === '' && Object.keys(notes.json.notes).length === 2, JSON.stringify(notes.json).slice(0, 160));
+    const badNotes = [await tab.post('/api/bangju/archive/notes', {}), await tab.post('/api/bangju/archive/notes', { ids: Array.from({ length: 101 }, (_, n) => `bot-${n}`) })];
+    const noLogin = await fetch(`${base}/api/bangju/archive/notes`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [notedId] }) });
+    ok('a request without bots, with too many, or without a login is refused', badNotes.every(answer => answer.status === 400) && noLogin.status >= 400 && noLogin.status < 500, `${badNotes.map(answer => answer.status).join()} ${noLogin.status}`);
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
