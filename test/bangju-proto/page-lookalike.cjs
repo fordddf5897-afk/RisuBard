@@ -143,9 +143,18 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
         fire('pointermove', 80, 420, document.body);
         result.ground = Boolean(document.querySelector('.marquee'));
         fire('pointerup', 80, 420, document.body);
+        // a release the page never heard of (let go outside the window): moving afterwards, with no button held, picks nothing
+        const loose = (type, x, y, target) => target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0, clientX: x, clientY: y }));
+        document.getElementById('selectNone').click();
+        loose('pointerdown', 6, 300, ground);
+        loose('pointermove', 400, 700, document.body);
+        loose('pointermove', 500, 900, document.body);
+        result.loose = Boolean(document.querySelector('.marquee'));
+        result.loosePicked = document.querySelectorAll('#list .row.picked').length;
         return result;
     });
     ok('dragging a scroll bar does not start picking by rectangle; dragging on empty ground still does', dragged.beside === false && dragged.over === false && dragged.picked === 0 && dragged.ground === true, JSON.stringify(dragged));
+    ok('moving the mouse with no button held never picks (a release the page missed)', dragged.loose === false && dragged.loosePicked === 0, JSON.stringify(dragged));
     await press('#selectNone');
     ok('no script errors', errors.length === 0, errors.join(' | '));
     await browser.close();

@@ -1805,6 +1805,8 @@
   });
   document.addEventListener('pointermove', event => {
     if (!marquee) return;
+    // 단추를 뗀 것을 놓쳤으면(창 밖이나 스크롤 막대 위에서 뗌) 여기서 끝낸다. 단추를 누르지 않은 채 움직이는 것으로는 고르지 않는다.
+    if (!(event.buttons & 1)) { endMarquee(); return; }
     const dx = event.pageX - marquee.x;
     const dy = event.pageY - marquee.y;
     if (!marquee.moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
@@ -1854,6 +1856,7 @@
   }
   document.addEventListener('pointerup', endMarquee);
   document.addEventListener('pointercancel', endMarquee);
+  window.addEventListener('blur', endMarquee);
   // 단축키: Ctrl+A 전부 고르기, Esc 풀기, Ctrl+X 잘라 두기 → 다른 폴더에서 Ctrl+V 붙이기, Delete 휴지통으로.
   document.addEventListener('keydown', event => {
     if (!data || busy || $('main').classList.contains('hidden') || document.querySelector('dialog[open]')) return;
