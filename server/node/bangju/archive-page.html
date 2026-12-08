@@ -230,11 +230,17 @@
   .list.table.pic-m .sheet .cover { width: 56px; height: 56px; border-radius: 10px; font-size: 20px; }
   .list.table.pic-l .sheet .cover { width: 120px; height: 120px; border-radius: 12px; font-size: 34px; }
   /* 그림·카드로 봇 찾기 */
-  #lookDialog { width: min(720px, 94vw); }
+  #lookDialog { width: min(880px, 94vw); }
   .drop { display: block; border: 2px dashed var(--line-strong); border-radius: 14px; padding: 22px 14px; text-align: center; color: var(--muted); cursor: pointer; margin: 8px 0; }
   .drop.over { border-color: var(--accent); color: var(--text); background: var(--selected); }
   .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-  .find.look { grid-template-columns: 48px minmax(0, 1fr) auto; }
+  .find.look { grid-template-columns: 64px minmax(0, 1fr) auto; align-items: start; }
+  .find.look .cover { width: 64px; height: 64px; border-radius: 10px; }
+  /* 찾은 봇의 정보(아이디, 날짜 등): 줄이 길면 줄을 바꾼다(잘리지 않게). 아이디가 있는 것은 또렷하게, 없는 것은 흐리게. */
+  .find.look small.facts { white-space: normal; overflow: visible; margin-top: 2px; line-height: 1.35; }
+  .find.look small.facts.ids { font-size: 13px; }
+  .find.look small.facts .has { color: var(--text); font-weight: 600; }
+  .find.look small.facts .none { opacity: .75; }
   .find.look .jump { font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-left: 4px; }
   .look-head { margin: 12px 0 2px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
   .look-head:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
@@ -628,6 +634,7 @@
   <label class="drop" id="lookDrop"><input type="file" id="lookFile" accept="image/*,.charx,.json" multiple><span>여기에 끌어다 놓거나, 눌러서 파일 고르기 (여러 개를 한꺼번에 넣어도 됩니다)</span></label>
   <p class="note">이 창을 열지 않아도, 화면 아무 데나 파일을 끌어다 놓으면 됩니다. <b>다른 탭의 웹 페이지에 있는 그림을 바로 끌어다 놓아도</b> 됩니다(내려받지 않아도 됩니다. 그때는 그림을 이 브라우저와 서버가 그 주소에서 받아 와서 견줍니다. 에셋이 든 큰 봇 카드는 그림과 카드 글만 받고 에셋은 받지 않아서 금방 끝납니다).</p>
   <label class="note" style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="lookAuto" checked> 같거나 비슷한 봇을 찾으면 목록에서 자동으로 고르기</label>
+  <label class="note" style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="lookAdd" checked> 앞에서 고른 것은 풀지 않고 계속 더하기 (같은 제작자의 봇을 하나씩 찾아 모아서, 나중에 한꺼번에 아이디를 적을 때)</label>
   <p class="note" id="lookPickNote"></p>
   <p class="note" id="lookWait"></p>
   <p class="note" id="lookStatus"></p>
@@ -3772,7 +3779,28 @@
         const where = document.createElement('small');
         const folder = row.item.folderId ? (folderNames.get(row.item.folderId) || '') : '';
         where.textContent = (row.tab === 'active' ? '쓰는 것' : '보관함') + (folder ? ' · ' + folder : '') + ' — ' + row.marks.join(' · ');
-        about.append(name, where);
+        // 그 봇에 대해 아는 것: 만든 사람 두 칸(없으면 "없음": 무엇을 적어야 하는지 보이게), 번역 이름, 날짜, 채팅, 용량, 토큰, 태그.
+        const measure = (measures[row.tab] || {})[row.item.id] || null;
+        const ids = document.createElement('small');
+        ids.className = 'facts ids';
+        const idPart = (label, value) => { const part = document.createElement('span'); part.className = value ? 'has' : 'none'; part.textContent = label + ' ' + (value || '없음'); return part; };
+        // (서버가 그 봇을 아직 읽는 중이면 아이디가 있는지 없는지 모른다: "없음"이라고 하지 않는다)
+        if (measure) ids.append(idPart('Realm 아이디', measure.mr), ' · ', idPart('커뮤 아이디', measure.mc));
+        else ids.append('Realm 아이디 · 커뮤 아이디: 서버가 이 봇을 읽는 중이라 아직 모릅니다(잠시 뒤 다시 찾으면 나옵니다)');
+        if (measure && measure.cr) ids.append(' · 카드에 적힌 제작자 ' + measure.cr);
+        const facts = document.createElement('small');
+        facts.className = 'facts';
+        const parts = [];
+        if (aliasOf(row.item)) parts.push('번역 이름 ' + aliasOf(row.item));
+        if (measure && measure.c) parts.push('추가 ' + day(measure.c));
+        if (measure && measure.m) parts.push('수정 ' + day(measure.m));
+        parts.push('채팅 ' + (row.item.chats || 0) + '개' + (row.item.lastChatAt ? '(마지막 ' + day(row.item.lastChatAt) + ')' : ''));
+        parts.push(mb(row.item.cardBytes || 0));
+        if (measure) parts.push(tokenText(measure.t) + ' 토큰', '에셋 ' + (measure.a || 0) + '장');
+        const tags = row.item.tags || [];
+        if (tags.length) parts.push('태그 ' + tags.slice(0, 6).join(', ') + (tags.length > 6 ? ' …' : ''));
+        facts.textContent = parts.join(' · ');
+        about.append(name, where, ids, facts);
         const buttons = document.createElement('span');
         const jump = document.createElement('button');
         jump.type = 'button';
@@ -3796,36 +3824,56 @@
     else $('lookPickNote').textContent = '';
   }
   // 찾은 봇을 목록에서 고른다. 고르기는 탭마다 따로라서: 지금 탭에 있으면 그것을 고르고, 없고 다른 탭에만 있으면 그 탭으로 가서 고른다.
-  // 다른 탭에도 더 있으면 그것을 고르는 단추를 보여 준다. keep: 고른 봇에서 찾은 경우에는 고른 것을 그대로 두고 더한다.
+  // 다른 탭에도 더 있으면 그것을 고르는 단추를 보여 준다.
+  // 앞에서 고른 것: "계속 더하기"가 켜져 있으면(또는 keep: 고른 봇에서 찾은 경우) 풀지 않고 더한다. 그림을 하나씩 넣어 같은 제작자의 봇을
+  // 모은 뒤 한꺼번에 고치려는 것이다. 탭을 옮기면 고른 것이 풀리므로, 그때는 풀릴 것이 있으면 스스로 옮기지 않고 단추만 보여 준다.
   function pickFinds(found, keep, auto) {
     const note = $('lookPickNote');
     note.textContent = '';
-    if (!found.length) return;
     const names = { active: '쓰는 것', archived: '보관함' };
+    const adding = keep || $('lookAdd').checked;
     const inTab = name => found.filter(one => one.tab === name).map(one => one.id);
-    let chosen = tab;
-    if (auto && !$('lookAuto').checked) chosen = '';
-    else if (!inTab(tab).length) {
-      // 지금 탭에는 없다: 파일로 찾은 것이면 있는 탭으로 간다(고른 봇에서 찾은 것이면 탭을 옮기지 않는다: 고른 것이 풀리므로).
+    let chosen = found.length ? tab : '';
+    if (chosen && auto && !$('lookAuto').checked) chosen = '';
+    else if (chosen && !inTab(tab).length) {
       const other = ['active', 'archived'].find(name => name !== tab && inTab(name).length);
-      if (other && !keep) { switchTab(other); chosen = other; } else chosen = '';
+      if (other && !keep && !(adding && picked.size)) { switchTab(other); chosen = other; } else chosen = '';
     }
     if (chosen) {
-      picked = keep ? new Set([...picked, ...inTab(chosen)]) : new Set(inTab(chosen));
+      const before = picked.size;
+      const fresh = inTab(chosen).filter(id => !picked.has(id)).length;
+      picked = adding ? new Set([...picked, ...inTab(chosen)]) : new Set(inTab(chosen));
       anchorId = null;
       render();
-      note.append(names[chosen] + ' 탭에서 ' + inTab(chosen).length + '개를 골랐습니다' + (keep ? '(고른 것에 더했습니다)' : '') + '. 창을 닫으면 목록에 골라져 있습니다.');
+      if (keep) note.append(names[chosen] + ' 탭에서 ' + inTab(chosen).length + '개를 골랐습니다(고른 것에 더했습니다). 창을 닫으면 목록에 골라져 있습니다.');
+      else if (adding && before) note.append(names[chosen] + ' 탭에서 ' + (fresh ? fresh + '개를 더 골랐습니다' : '찾은 ' + inTab(chosen).length + '개는 이미 골라져 있습니다') + '(지금 고른 것 ' + picked.size + '개). 창을 닫으면 목록에 골라져 있습니다.');
+      else note.append(names[chosen] + ' 탭에서 ' + inTab(chosen).length + '개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다.');
     }
-    for (const name of ['active', 'archived']) {
-      if (name === chosen || !inTab(name).length) continue;
+    const linked = (text, title, press) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'link';
-      button.dataset.pickTab = name;
-      button.textContent = names[name] + ' 탭의 ' + inTab(name).length + '개 고르기';
-      button.title = '그 탭으로 가서 찾은 봇을 고릅니다(지금 탭에서 고른 것은 풀립니다)';
-      button.addEventListener('click', () => { switchTab(name); picked = new Set(inTab(name)); anchorId = null; render(); pickFinds(found, false, false); });
+      button.textContent = text;
+      if (title) button.title = title;
+      button.addEventListener('click', press);
       note.append(note.textContent ? ' ' : '', button);
+      return button;
+    };
+    for (const name of ['active', 'archived']) {
+      if (name === chosen || !inTab(name).length) continue;
+      // (자동으로 고르기를 꺼 두었으면 지금 탭의 것도 단추로 고른다. 다른 탭의 것은 그 탭으로 가야 해서 지금 고른 것이 풀린다.)
+      const away = name !== tab;
+      linked(names[name] + ' 탭의 ' + inTab(name).length + '개 고르기' + (away && picked.size ? ' (지금 탭에서 고른 ' + picked.size + '개는 풀립니다)' : ''), away ? '그 탭으로 가서 찾은 봇을 고릅니다(지금 탭에서 고른 것은 풀립니다)' : '찾은 봇을 목록에서 고릅니다',
+        () => { if (away) switchTab(name); render(); pickFinds(found, false, false); }).dataset.pickTab = name;
+    }
+    // 모아 둔 것을 풀고 다음 제작자로 넘어갈 때: 창을 닫지 않고 여기서 푼다.
+    if (picked.size && !keep) {
+      linked('지금 고른 ' + picked.size + '개 모두 풀기', '목록에서 고른 것을 모두 풉니다(봇은 그대로입니다)', () => {
+        picked = new Set();
+        anchorId = null;
+        render();
+        note.textContent = '고른 것을 모두 풀었습니다.';
+      }).id = 'lookUnpick';
     }
   }
   // 찾은 봇을 목록에서 보여 준다: 그 봇의 탭으로 가서, 이름으로 좁힌다.
@@ -4442,6 +4490,8 @@
   }
   try { $('lookAuto').checked = localStorage.getItem('bangju.lookAuto') !== '0'; } catch {}
   $('lookAuto').addEventListener('change', () => { try { localStorage.setItem('bangju.lookAuto', $('lookAuto').checked ? '1' : '0'); } catch {} });
+  try { $('lookAdd').checked = localStorage.getItem('bangju.lookAdd') !== '0'; } catch {}
+  $('lookAdd').addEventListener('change', () => { try { localStorage.setItem('bangju.lookAdd', $('lookAdd').checked ? '1' : '0'); } catch {} });
   $('catalogCancel').addEventListener('click', () => $('catalogDialog').close());
   $('catalogApply').addEventListener('click', downloadCatalog);
   $('catalogAll').addEventListener('click', () => { catalogScope = 'all'; drawCatalog(); });

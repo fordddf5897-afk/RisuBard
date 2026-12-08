@@ -178,11 +178,11 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')], ['two.png', 'image/png', twoPng]]);
     await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
     await until(async () => (await pickNote()).startsWith('보관함 탭에서'));
-    ok('found bots of the tab in view are picked in the list; the other tab\'s get a button', (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 쓰는 것 탭의 1개 고르기'
+    ok('found bots of the tab in view are picked in the list; the other tab\'s get a button', (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 쓰는 것 탭의 1개 고르기 (지금 탭에서 고른 1개는 풀립니다) 지금 고른 1개 모두 풀기'
         && (await pickedNow()) === 'Bot 0003' && await page.$eval('#lookAuto', box => box.checked), `${await pickNote()} / ${await pickedNow()}`);
     await press('#lookPickNote button[data-pick-tab="active"]');
     await sleep(400);
-    ok('the button goes to the other tab and picks its found bots', (await pickedNow()) === 'Bot 0006' && (await pickNote()) === '쓰는 것 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 보관함 탭의 1개 고르기'
+    ok('the button goes to the other tab and picks its found bots', (await pickedNow()) === 'Bot 0006' && (await pickNote()) === '쓰는 것 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 보관함 탭의 1개 고르기 (지금 탭에서 고른 1개는 풀립니다) 지금 고른 1개 모두 풀기'
         && await page.$eval('#tabActive', item => item.getAttribute('aria-selected') === 'true' || item.classList.contains('on') || item.getAttribute('aria-pressed') === 'true'), `${await pickedNow()} / ${await pickNote()}`);
     await press('#lookCancel');
     await sleep(300);
@@ -191,7 +191,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
     await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
     await until(async () => (await pickNote()).startsWith('보관함 탭에서'));
-    ok('when the found bots are all in the other tab, the page goes there and picks them', (await pickedNow()) === 'Bot 0003' && (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다.', `${await pickedNow()} / ${await pickNote()}`);
+    ok('when the found bots are all in the other tab, the page goes there and picks them', (await pickedNow()) === 'Bot 0003' && (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 지금 고른 1개 모두 풀기', `${await pickedNow()} / ${await pickNote()}`);
     await press('#lookCancel');
     await sleep(300);
     // with the box unticked nothing is picked; the buttons are still offered
@@ -206,6 +206,61 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await press('#lookAuto');
     await press('#lookCancel');
     await sleep(300);
+
+    // --- each bot found comes with what is known about it: the two maker ids (or "없음", so that what is missing shows), dates, chats, size, tokens
+    const factsOf = name => page.$$eval('#lookList .find', (items, wanted) => {
+        const row = items.find(item => item.querySelector('b').textContent === wanted);
+        return row ? [...row.querySelectorAll('small.facts')].map(line => line.textContent.replace(/\s+/g, ' ').trim()) : [];
+    }, name);
+    await press('#selectNone');
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서'));
+    const facts = await factsOf('Bot 0003');
+    ok('a bot found is shown with its maker ids (here none yet, said so) and its other facts: when it changed, its chats, its size, its tokens', facts.length === 2 && facts[0] === 'Realm 아이디 없음 · 커뮤 아이디 없음'
+        && /수정 \d+\. \d+\. \d+\./.test(facts[1]) && /채팅 \d+개/.test(facts[1]) && /\d+\.\d+MB/.test(facts[1]) && /[\d.]+k? 토큰 · 에셋 \d+장/.test(facts[1])
+        && await page.$eval('#lookList .find .cover', cover => cover.offsetWidth === 64), facts.join(' || '));
+
+    // --- picks are kept and added to (the second box of the window, ticked at first): pictures are put in one after another to gather
+    //     a maker's bots, and the ids are then written for all of them at once
+    const cardB64 = fs.readFileSync(paths.cardPng).toString('base64');   // its picture is Bot 0006's (in use), its card text Bot 0002's (kept)
+    const firstPick = [await pickedNow(), await pickNote()];
+    await dropFiles([['card.png', 'image/png', cardB64]]);               // the next one, dropped while the window is still open
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서 1개를 더'));
+    ok('the next picture adds what it finds to what was picked before; the other tab\'s bot is offered with a warning that going there lets the picks go',
+        firstPick[0] === 'Bot 0003' && (await pickedNow()) === 'Bot 0002,Bot 0003' && await page.$eval('#lookAdd', box => box.checked)
+        && (await pickNote()) === '보관함 탭에서 1개를 더 골랐습니다(지금 고른 것 2개). 창을 닫으면 목록에 골라져 있습니다. 쓰는 것 탭의 1개 고르기 (지금 탭에서 고른 2개는 풀립니다) 지금 고른 2개 모두 풀기',
+        `${firstPick.join(' / ')} → ${await pickedNow()} / ${await pickNote()}`);
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서 찾은'));
+    ok('a picture whose bot is already picked changes nothing, and says so', (await pickedNow()) === 'Bot 0002,Bot 0003'
+        && (await pickNote()) === '보관함 탭에서 찾은 1개는 이미 골라져 있습니다(지금 고른 것 2개). 창을 닫으면 목록에 골라져 있습니다. 지금 고른 2개 모두 풀기', `${await pickedNow()} / ${await pickNote()}`);
+    await dropFiles([['two.png', 'image/png', twoPng]]);                  // found in the other tab only (Bot 0006, in use)
+    await until(async () => (await pickNote()).startsWith('쓰는 것 탭의 1개 고르기'));
+    ok('a bot found only in the other tab, while bots are picked here: the page stays where it is (going there would let the picks go) and offers the button', (await pickedNow()) === 'Bot 0002,Bot 0003'
+        && await page.$eval('#tabArchived', item => item.getAttribute('aria-selected') === 'true') && (await pickNote()) === '쓰는 것 탭의 1개 고르기 (지금 탭에서 고른 2개는 풀립니다) 지금 고른 2개 모두 풀기', `${await pickedNow()} / ${await pickNote()}`);
+    await press('#lookCancel');
+    await sleep(300);
+    ok('with the window closed the gathered bots are still picked, ready to be edited together', (await pickedNow()) === 'Bot 0002,Bot 0003' && (await text('selected')).includes('2개 고름'), `${await pickedNow()} / ${await text('selected')}`);
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서 찾은'));
+    await press('#lookUnpick');
+    await sleep(300);
+    ok('"모두 풀기" lets every pick go without closing the window (to start on the next maker)', (await pickedNow()) === '' && (await pickNote()) === '고른 것을 모두 풀었습니다.', `${await pickedNow()} / ${await pickNote()}`);
+    // the box unticked: each picture's finds take the place of the picks, as before; the choice is remembered
+    await press('#lookAdd');
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서 1개를 골랐습니다'));
+    await dropFiles([['card.png', 'image/png', cardB64]]);
+    await until(async () => (await pickNote()).includes('쓰는 것 탭의 1개 고르기'));
+    ok('with "계속 더하기" unticked each picture\'s finds take the place of the earlier picks, and the choice is remembered', (await pickedNow()) === 'Bot 0002'
+        && (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 쓰는 것 탭의 1개 고르기 (지금 탭에서 고른 1개는 풀립니다) 지금 고른 1개 모두 풀기'
+        && await page.evaluate(() => localStorage.getItem('bangju.lookAdd')) === '0', `${await pickedNow()} / ${await pickNote()}`);
+    await press('#lookAdd');
+    await press('#lookCancel');
+    await sleep(300);
+    await press('#selectNone');
 
     // --- a picture dragged over from a web page in another tab: no file comes, only its address
     // (the browser and the server both start fetching at once and the first whole answer is used; "byServer" tells the server's request apart)
@@ -349,7 +404,8 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     held.path = '/api/bangju/archive/makers/edit';
     held.ms = 2500;
     held.released = 0;
-    await page.$eval('#list tr.row input[data-kind="realm"]', input => { input.value = 'someone'; input.dispatchEvent(new Event('change')); });
+    const realmCell = () => page.evaluateHandle(() => [...document.querySelectorAll('#list tr.row')].find(row => row.querySelector('.name').textContent === 'Bot 0003').querySelector('input[data-kind="realm"]'));
+    await page.evaluate(input => { input.value = 'someone'; input.dispatchEvent(new Event('change')); }, await realmCell());
     await sleep(300);
     const duringSave = await dropWeb(`<img src="${from}/closed.jpg">`, `${from}/closed.jpg`);
     await until(async () => (await page.$eval('#lookDialog', dialog => dialog.open)) && (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'), 2000);
@@ -358,7 +414,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
         `${duringSave} / ${foundDuringSave.join(' / ')}`);
     await until(() => held.released > 0, 6000);
     await sleep(600);
-    ok('and the cell is saved all the same', (await page.$eval('#list tr.row input[data-kind="realm"]', input => input.value + (input.classList.contains('saving') ? ' (saving)' : ''))) === 'someone');
+    ok('and the cell is saved all the same', (await page.evaluate(input => input.value + (input.classList.contains('saving') ? ' (saving)' : ''), await realmCell())) === 'someone');
     await press('#lookCancel');
     await sleep(300);
     // while something longer is under way (here: "다시 확인" held back): taken, and looked for as soon as that is over
@@ -373,6 +429,8 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await until(async () => (await page.$eval('#lookDialog', dialog => dialog.open)) && (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'), 15000);
     ok('dropped while something else is under way: taken, the page says it will look once that is over, and it does', duringWork === true && waitingNote[0] === false && waitingNote[1] === '하던 작업이 끝나면 바로 찾습니다…' && waitingNote[2] === true
         && held.released > 0 && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.', `${duringWork} / ${waitingNote.join(' / ')} / ${await text('lookStatus')}`);
+    ok('the bot found now shows the id that was just written for it', (await factsOf('Bot 0003'))[0] === 'Realm 아이디 someone · 커뮤 아이디 없음'
+        && await page.$eval('#lookList .find small.facts.ids .has', part => part.textContent) === 'Realm 아이디 someone', (await factsOf('Bot 0003')).join(' || '));
     await press('#lookCancel');
     await sleep(300);
     held.path = '';
