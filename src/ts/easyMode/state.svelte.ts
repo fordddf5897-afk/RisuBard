@@ -135,7 +135,21 @@ export type EasyPage = 'home' | 'detail' | 'chat'
  * 방주: the side panel of modules and plugins. There is one for the whole easy shell: the handle at the
  * screen edge opens it, and so does the work page's "모듈 묶기".
  */
-export const easyAddons = $state({ open: false, tab: 'modules' as 'modules' | 'plugins' })
+export const easyAddons = $state({
+    open: false,
+    tab: 'modules' as 'modules' | 'plugins',
+    /**
+     * How wide the panel stands beside the screen, in pixels; 0 when it is shut, or when the window is too narrow
+     * for both and the panel lies over the screen instead. The easy shell gives up this much of its width.
+     */
+    dockWidth: 0,
+})
+
+/** Beside the screen when the window has room for both; over the screen on a narrow one (a phone). */
+export function addonsDockWidth(windowWidth: number): number {
+    if (!Number.isFinite(windowWidth) || windowWidth < 720) return 0
+    return Math.round(Math.min(432, Math.max(320, windowWidth * 0.4)))
+}
 
 export function openEasyAddons(tab: 'modules' | 'plugins' = 'modules'): void {
     easyAddons.tab = tab

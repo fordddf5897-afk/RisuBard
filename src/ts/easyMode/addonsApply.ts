@@ -11,7 +11,8 @@ import { pinCharacterVaultQuickAccess } from 'src/ts/characterVault'
 import { customProviderStore, loadPlugins, pluginProviderOwners, pluginV2 } from 'src/ts/plugins/plugins.svelte'
 import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
 import { removeModules } from 'src/ts/process/moduleRemoval'
-import { normalizeCollectionOrganizerState } from 'src/ts/collectionOrganizer'
+import { assignItemsToFolder, createCollectionFolder, normalizeCollectionOrganizerState, type CollectionOrganizerState } from 'src/ts/collectionOrganizer'
+import { v4 } from 'uuid'
 import { toggleId, withIds } from './addons'
 
 function changed() {
@@ -154,4 +155,38 @@ export async function deletePlugins(pluginNames: readonly string[]): Promise<num
     await requestImmediateSave()
     await loadPlugins()
     return before - DBState.db.plugins.length
+}
+
+// ---- 폴더: RisuBard의 원래 관리 화면이 쓰는 폴더 그대로(collectionOrganizers). 새 저장 값은 없다. ----
+
+export type AddonKind = 'modules' | 'plugins'
+
+/** The ids the app's organizer knows an item by: a module's id, a plugin's name. */
+function itemIds(kind: AddonKind): string[] {
+    return kind === 'modules' ? (DBState.db.modules ?? []).map((module) => module.id) : (DBState.db.plugins ?? []).map((plugin) => plugin.name)
+}
+
+/** The app's folders for modules or plugins, made to hold exactly the items there are now. */
+export function folderState(kind: AddonKind): CollectionOrganizerState {
+    return normalizeCollectionOrganizerState(DBState.db.collectionOrganizers?.[kind], itemIds(kind))
+}
+
+function keepFolders(kind: AddonKind, state: CollectionOrganizerState) {
+    if (!DBState.db.collectionOrganizers) return false
+    DBState.db.collectionOrganizers = { ...DBState.db.collectionOrganizers, [kind]: state }
+    void requestImmediateSave()
+    return true
+}
+
+/** Puts the items into a folder (null = out of every folder). False when the folders cannot be kept. */
+export function moveToFolder(kind: AddonKind, ids: readonly string[], folderId: string | null): boolean {
+    return keepFolders(kind, assignItemsToFolder(folderState(kind), ids, folderId))
+}
+
+/** A new folder; its id, or '' when the name is empty or the folders cannot be kept. */
+export function makeFolder(kind: AddonKind, name: string): string {
+    const id = v4()
+    const next = createCollectionFolder(folderState(kind), name, id, Date.now())
+    if (!next.folders.some((folder) => folder.id === id)) return ''
+    return keepFolders(kind, next) ? id : ''
 }

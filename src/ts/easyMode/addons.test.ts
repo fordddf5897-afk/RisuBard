@@ -8,6 +8,7 @@ vi.mock('src/ts/characters', () => ({
 import {
     botToModuleQuestion, countBotToModule, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion,
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
+    apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { clampHandleY, parseEasyPrefs } from './state.svelte'
@@ -197,5 +198,51 @@ describe('where the handle sits', () => {
         expect(clampHandleY(undefined)).toBe(0.5)
         expect(parseEasyPrefs('{"handleY":0.7}').handleY).toBe(0.7)
         expect(parseEasyPrefs('{}').handleY).toBe(0.5)
+    })
+})
+
+describe('what a plugin row says', () => {
+    test('the API version is named as the app names it', () => {
+        expect(apiLabel('3.0')).toBe('API V3.0')
+        expect(apiLabel('2.1')).toBe('API V2.1')
+        expect(apiLabel(2)).toBe('API V2')
+        expect(apiLabel(1)).toBe('API V1')
+        expect(apiLabel(undefined)).toBe('')
+    })
+
+    test('on the first look no plugin gets a date: nothing is made up', () => {
+        const seen = reconcileSeen(null, [{ name: 'a', versionOfPlugin: '1.0' }, { name: 'b' }], 1000)
+        expect(seen).toEqual({ a: { v: '1.0', at: null }, b: { v: '', at: null } })
+    })
+
+    test('a version that changed since the last look gets today; one that did not keeps what it had', () => {
+        const before = { a: { v: '1.0', at: null }, b: { v: '2.0', at: 500 } }
+        const seen = reconcileSeen(before, [{ name: 'a', versionOfPlugin: '1.1' }, { name: 'b', versionOfPlugin: '2.0' }], 1000)
+        expect(seen).toEqual({ a: { v: '1.1', at: 1000 }, b: { v: '2.0', at: 500 } })
+    })
+
+    test('a plugin that is new since the last look gets today, one that is gone is forgotten, broken entries are replaced', () => {
+        const before = { gone: { v: '1', at: 5 }, odd: 'x' as never }
+        const seen = reconcileSeen(before, [{ name: 'new', versionOfPlugin: '0.1' }, { name: 'odd', versionOfPlugin: '3' }, { name: '' }], 1000)
+        expect(seen).toEqual({ new: { v: '0.1', at: 1000 }, odd: { v: '3', at: 1000 } })
+        expect(reconcileSeen({}, [{ name: 'a', versionOfPlugin: '1' }], 7)).toEqual({ a: { v: '1', at: 7 } })
+    })
+
+    test('a date is written short', () => {
+        expect(shortDate(new Date(2026, 11, 9, 3, 0).getTime())).toBe('26. 12. 9.')
+    })
+
+    test('where a plugin put its buttons says where it is used', () => {
+        expect(pluginUse({ home: 2, chat: 0 })).toBe('home')
+        expect(pluginUse({ home: 0, chat: 1 })).toBe('chat')
+        expect(pluginUse({ home: 1, chat: 1 })).toBe('both')
+        expect(pluginUse({ home: 0, chat: 0 })).toBe('none')
+        expect(pluginUse(undefined)).toBe('unknown')
+        expect(matchesUse('both', 'home')).toBe(true)
+        expect(matchesUse('both', 'chat')).toBe(true)
+        expect(matchesUse('home', 'chat')).toBe(false)
+        expect(matchesUse('unknown', 'other')).toBe(true)
+        expect(matchesUse('none', 'other')).toBe(true)
+        expect(matchesUse('chat', '')).toBe(true)
     })
 })

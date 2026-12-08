@@ -3,13 +3,20 @@
     //   손잡이를 누르면 옆 창이 밀려 나온다. 손잡이는 위아래로 끌어 옮길 수 있고 자리를 기억한다.
     //   좌우는 설정의 "윗줄 단추 자리"를 따른다(오른쪽 위에 표시를 띄우는 플러그인을 피하는 쪽).
     import { PuzzleIcon } from '@lucide/svelte'
-    import { clampHandleY, easyAddons, easyPrefs, easyView, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'
+    import { onDestroy } from 'svelte'
+    import { addonsDockWidth, clampHandleY, easyAddons, easyPrefs, easyView, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
     import EasyAddons from './EasyAddons.svelte'
 
     const left = $derived(easyPrefs.topButtons === 'left')
     // On the home no bot is chosen; on a work's page and in its chat the panel is about that bot.
     const chaId = $derived(easyView.page === 'home' ? '' : easyView.chaId)
+
+    // 창에 자리가 있으면 창 옆에 선다(뒤의 화면을 가리지 않고, 뒤의 화면도 그대로 쓴다). 좁은 창(폰)에서는 화면 위에 덮인다.
+    let windowWidth = $state(typeof window === 'undefined' ? 0 : window.innerWidth)
+    const docked = $derived(addonsDockWidth(windowWidth))
+    $effect(() => { easyAddons.dockWidth = easyAddons.open ? docked : 0 })
+    onDestroy(() => { easyAddons.dockWidth = 0 })
 
     let drag: { id: number; startY: number; from: number; moved: boolean } | null = null
     let liveY = $state<number | null>(null)
@@ -48,6 +55,8 @@
     }
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 {#if !easyAddons.open}
     <button
         type="button"
@@ -66,7 +75,7 @@
         <PuzzleIcon size={15} />
     </button>
 {:else}
-    <EasySidePanel label="모듈 · 플러그인" wide onClose={() => { easyAddons.open = false }}>
+    <EasySidePanel label="모듈 · 플러그인" wide {docked} onClose={() => { easyAddons.open = false }}>
         {#key chaId}
             <EasyAddons bind:tab={easyAddons.tab} {chaId} inChat={easyView.page === 'chat'} onClose={() => { easyAddons.open = false }} />
         {/key}

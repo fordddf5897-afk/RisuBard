@@ -7,7 +7,7 @@
     import { alertSelect, notifyError } from 'src/ts/alert'
     import { changeChar, createNewCharacter } from 'src/ts/characters'
     import { importCharacter } from 'src/ts/characterCards'
-    import { easyView, type EasyPage } from 'src/ts/easyMode/state.svelte'
+    import { easyAddons, easyPrefs, easyView, type EasyPage } from 'src/ts/easyMode/state.svelte'
     import { findCharacterIndex, openEasyChat, startEasyChat } from 'src/ts/easyMode/chatStart'
     import EasyHome from './EasyHome.svelte'
     import EasyWorkDetail from './EasyWorkDetail.svelte'
@@ -151,7 +151,16 @@
     }
 </script>
 
-<div class="flex h-full w-full flex-col overflow-hidden bg-bgcolor text-textcolor" data-easy-shell style:padding-top="env(safe-area-inset-top)">
+<!-- 방주: 모듈 · 플러그인 창이 옆에 서 있는 동안에는 그 폭만큼 자리를 내준다(창이 화면을 가리지 않는다).
+     그동안에는 이 틀이 안의 "화면에 고정된" 것들(아래에 붙는 줄 등)의 기준이 된다: 그것들도 좁아진 틀 안에 놓인다. -->
+<div
+    class="flex h-full w-full flex-col overflow-hidden bg-bgcolor text-textcolor"
+    data-easy-shell
+    style:padding-top="env(safe-area-inset-top)"
+    style:width={easyAddons.dockWidth ? `calc(100% - ${easyAddons.dockWidth}px)` : undefined}
+    style:margin-left={easyAddons.dockWidth && easyPrefs.topButtons === 'left' ? `${easyAddons.dockWidth}px` : undefined}
+    style:contain={easyAddons.dockWidth ? 'layout' : undefined}
+>
     {#if easyView.page === 'home'}
         <EasyHome onOpenWork={openWork} onContinue={continueWork} onAddWork={addWork} onOpenSettings={() => { sheet = 'settings' }} />
     {:else if easyView.page === 'detail'}
@@ -174,9 +183,9 @@
             onOpenSettings={() => { sheet = 'settings' }}
         />
     {/if}
-    <!-- 방주: 화면 가장자리의 손잡이(모듈 · 플러그인). 세 화면 모두에 있다. -->
-    <EasyAddonsDock />
 </div>
+<!-- 방주: 화면 가장자리의 손잡이와 모듈 · 플러그인 창. 세 화면 모두에 있다. 창이 옆에 설 때는 위의 틀이 그만큼 좁아진다. -->
+<EasyAddonsDock />
 
 {#if sheet === 'settings'}
     <EasySheet title="간편 모드 설정" onClose={closeSheet}>

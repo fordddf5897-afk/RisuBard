@@ -206,3 +206,80 @@ export function moduleToBotQuestion(name: string, count: ModuleToBotCount): stri
         '만들까요?',
     ].join('\n')
 }
+
+// ---- 플러그인 줄에 적는 것 ----
+
+/** "API V3.0" for the plugin's API version; nothing when the plugin does not say. */
+export function apiLabel(version: unknown): string {
+    if (version === '3.0' || version === '2.1') return `API V${version}`
+    if (version === 2 || version === 1) return `API V${version}`
+    return ''
+}
+
+/** When this browser first saw a plugin in the version it has now. `at` is null when it was already there before we looked. */
+export interface SeenEntry {
+    v: string
+    at: number | null
+}
+
+/**
+ * Keeps the dates up to date. The app keeps no date for a plugin, so only what was seen here is known:
+ * a plugin whose version changed gets today, a plugin that is new since the last look gets today,
+ * and on the very first look every plugin gets no date (nothing is made up).
+ */
+export function reconcileSeen(
+    prev: Readonly<Record<string, SeenEntry>> | null | undefined,
+    plugins: readonly { name: string; versionOfPlugin?: string }[],
+    now: number,
+): Record<string, SeenEntry> {
+    const first = prev === null || prev === undefined
+    const next: Record<string, SeenEntry> = {}
+    for (const plugin of plugins) {
+        if (!plugin?.name) continue
+        const version = plugin.versionOfPlugin ?? ''
+        const before = prev?.[plugin.name]
+        if (before && typeof before === 'object' && before.v === version) next[plugin.name] = { v: version, at: typeof before.at === 'number' ? before.at : null }
+        else next[plugin.name] = { v: version, at: first ? null : now }
+    }
+    return next
+}
+
+/** "26. 12. 9." in the device's own time. */
+export function shortDate(at: number): string {
+    const date = new Date(at)
+    return `${String(date.getFullYear()).slice(2)}. ${date.getMonth() + 1}. ${date.getDate()}.`
+}
+
+/** How many buttons a plugin put where (known only while the plugin is running). */
+export interface PluginPlaces {
+    /** The classic home's side menu and the settings menu: used on the site, not inside a chat. */
+    home: number
+    /** The chat's own menu and the buttons floating over a chat. */
+    chat: number
+}
+
+export type PluginUse = 'home' | 'chat' | 'both' | 'none' | 'unknown'
+
+export function pluginUse(places: PluginPlaces | null | undefined): PluginUse {
+    if (!places) return 'unknown'
+    if (places.home > 0 && places.chat > 0) return 'both'
+    if (places.home > 0) return 'home'
+    if (places.chat > 0) return 'chat'
+    return 'none'
+}
+
+export const PLUGIN_USE_LABELS: Record<PluginUse, string> = {
+    home: '홈에서 씀',
+    chat: '채팅에서 씀',
+    both: '홈 · 채팅',
+    none: '단추 없음',
+    unknown: '꺼져 있어 모름',
+}
+
+/** Does a plugin with this use belong under the chosen filter? ('' = all) */
+export function matchesUse(use: PluginUse, filter: '' | 'home' | 'chat' | 'other'): boolean {
+    if (!filter) return true
+    if (filter === 'home') return use === 'home' || use === 'both'
+    if (filter === 'chat') return use === 'chat' || use === 'both'
+    return use === 'none' || use === 'unknown'
+}

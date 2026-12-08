@@ -1,17 +1,27 @@
 <script lang="ts">
-    // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 모듈로 작품 만들기, 지우기.
+    // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 폴더로 나누기, 모듈로 작품 만들기, 지우기,
+    //   플러그인의 API·버전·날짜·쓰는 곳(홈/채팅) 보기와 업데이트, 홈에서 쓰는 플러그인 단추 누르기.
     //   여러 개를 한꺼번에: 줄 앞의 네모를 눌러 고른다. Shift를 누른 채 누르면 그 사이가 다 골라지고,
-    //   마우스로 네모를 누른 채 다른 줄로 끌면 지나간 줄이 골라진다(또는 풀린다). 고른 것은 아래 줄의 단추로 다룬다.
+    //   마우스로 네모를 누른 채 다른 줄로 끌면 지나간 줄이 골라진다(고른 줄에서 시작하면 풀린다).
+    //   목록이 아닌 곳을 누르거나 Esc를 누르면 고른 것이 풀린다. 고른 것은 아래 줄의 단추로 다룬다.
     // 새로 넣기·내용 고치기·플러그인 설정값은 RisuBard의 원래 관리 화면이 한다(아래의 "자세한 관리 열기").
-    import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
-    import { DBState } from 'src/ts/stores.svelte'
+    // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
+    //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 단추를 어디에 넣었는지(꺼져 있을 때 보여 주려고).
+    import { untrack } from 'svelte'
+    import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
+    import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
-    import { alertConfirm, notifyError, notifySuccess } from 'src/ts/alert'
+    import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { checkPersonaBinded } from 'src/ts/util'
-    import { countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion, moduleWays, rangeBetween, splitIds, waysText } from 'src/ts/easyMode/addons'
+    import { getCollectionFolderCounts } from 'src/ts/collectionOrganizer'
+    import { checkPluginUpdate, updatePlugin } from 'src/ts/plugins/plugins.svelte'
     import {
-        deleteModules, deletePlugins, makeBotFromModule, moduleUse, setModulesEverywhere, setModulesForBot, setPlugins,
+        apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
+        PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
+    } from 'src/ts/easyMode/addons'
+    import {
+        deleteModules, deletePlugins, folderState, makeBotFromModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
         toggleModuleEverywhere, toggleModuleForBot, togglePlugin,
     } from 'src/ts/easyMode/addonsApply'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
@@ -22,7 +32,7 @@
         chaId?: string
         /** In the chat page the chat's own list and the persona tied to the chat count too. */
         inChat?: boolean
-        /** Back to the menu this list was opened from (the chat menu). */
+        /** Back to the menu this list was opened from (when it was opened from one). */
         onBack?: () => void
         onClose: () => void
     }
@@ -34,6 +44,10 @@
     let onlyOn = $state(false)
     let opened = $state('')
     let limit = $state(STEP)
+    /** '' = every folder, '-' = in no folder, otherwise a folder's id. */
+    let folder = $state('')
+    /** Plugins only: where the plugin is used. */
+    let use = $state<'' | 'home' | 'chat' | 'other'>('')
 
     const bot = $derived(chaId ? DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined : undefined)
     const persona = $derived((inChat ? checkPersonaBinded() : null) ?? DBState.db.personas?.[DBState.db.selectedPersona ?? 0])
@@ -44,15 +58,85 @@
         personaIds: persona ? [...(persona.id ? DBState.db.personaEnabledModules?.[persona.id] ?? [] : []), persona.embeddedModule?.id] : undefined,
         presetIds: splitIds(DBState.db.moduleIntergration),
     })
+
+    // ---- 폴더: RisuBard의 관리 화면이 쓰는 폴더 그대로 ----
+    const folders = $derived(folderState(tab))
+    const folderCounts = $derived(getCollectionFolderCounts(folders))
+    const folderOf = (key: string) => folders.folders.find((item) => item.id === folders.folderByItemId[key])
+    const inFolder = (key: string) => folder === '' || (folder === '-' ? !folderOf(key) : folders.folderByItemId[key] === folder)
+
+    // ---- 플러그인이 단추를 어디에 넣었는지: 돌고 있는 플러그인만 안다 ----
+    const PLACES_KEY = 'bangju.easy.pluginPlaces'
+    const SEEN_KEY = 'bangju.easy.pluginSeen'
+    function readKept<T>(key: string): T | null {
+        try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : null } catch { return null }
+    }
+    function keep(key: string, value: unknown) {
+        try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* it is only a convenience */ }
+    }
+    const buttons = $derived.by(() => {
+        const map = new Map<string, { home: MenuDef[]; settings: MenuDef[]; chat: MenuDef[] }>()
+        const put = (list: MenuDef[], where: 'home' | 'settings' | 'chat') => {
+            for (const menu of list) {
+                const at = map.get(menu.pluginName) ?? { home: [], settings: [], chat: [] }
+                at[where].push(menu)
+                map.set(menu.pluginName, at)
+            }
+        }
+        put(additionalHamburgerMenu, 'home')
+        put(additionalSettingsMenu, 'settings')
+        put(additionalChatMenu, 'chat')
+        put(additionalFloatingActionButtons, 'chat')
+        return map
+    })
+    let keptPlaces = $state<Record<string, PluginPlaces>>(readKept<Record<string, PluginPlaces>>(PLACES_KEY) ?? {})
+    /** Only plugins of the newest API tell the app where their buttons are; older ones draw on the screen by themselves. */
+    function placesOf(plugin: { name: string; enabled?: boolean; version?: unknown }): PluginPlaces | undefined {
+        if (plugin.version !== '3.0') return undefined
+        if (!plugin.enabled) return keptPlaces[plugin.name]
+        const at = buttons.get(plugin.name)
+        return { home: (at?.home.length ?? 0) + (at?.settings.length ?? 0), chat: at?.chat.length ?? 0 }
+    }
+    $effect(() => {
+        // what the running plugins show now is remembered for when they are off
+        const next = { ...untrack(() => keptPlaces) }
+        let changed = false
+        for (const plugin of DBState.db.plugins ?? []) {
+            if (!plugin.enabled || plugin.version !== '3.0') continue
+            const now = placesOf(plugin)
+            if (!now || (now.home === 0 && now.chat === 0 && !next[plugin.name])) continue
+            if (next[plugin.name]?.home !== now.home || next[plugin.name]?.chat !== now.chat) { next[plugin.name] = now; changed = true }
+        }
+        if (changed) { keptPlaces = next; keep(PLACES_KEY, next) }
+    })
+
+    // ---- 플러그인의 버전을 이 브라우저가 처음 본 날 ----
+    let seen = $state<Record<string, SeenEntry>>({})
+    $effect(() => {
+        const list = (DBState.db.plugins ?? []).map((plugin) => ({ name: plugin.name, versionOfPlugin: plugin.versionOfPlugin }))
+        const next = reconcileSeen(readKept<Record<string, SeenEntry>>(SEEN_KEY), list, Date.now())
+        seen = next
+        keep(SEEN_KEY, next)
+    })
+
     const moduleRows = $derived((DBState.db.modules ?? []).map((module) => ({
         module,
         ways: moduleWays(module, scopes),
         everywhere: (DBState.db.enabledModules ?? []).includes(module.id),
         forBot: (bot?.modules ?? []).includes(module.id),
     })))
-    const shownModules = $derived(moduleRows.filter((row) => (!onlyOn || row.ways.length > 0) && matchesQuery([row.module.name, row.module.description], query)))
-    const pluginRows = $derived((DBState.db.plugins ?? []).map((plugin, index) => ({ plugin, index })))
-    const shownPlugins = $derived(pluginRows.filter((row) => (!onlyOn || row.plugin.enabled) && matchesQuery([row.plugin.displayName, row.plugin.name], query)))
+    const shownModules = $derived(moduleRows.filter((row) => (!onlyOn || row.ways.length > 0) && inFolder(row.module.id) && matchesQuery([row.module.name, row.module.description], query)))
+    const pluginRows = $derived((DBState.db.plugins ?? []).map((plugin, index) => {
+        const places = placesOf(plugin)
+        const known = pluginUse(places)
+        return {
+            plugin,
+            index,
+            use: known,
+            useLabel: known === 'unknown' ? (plugin.version !== '3.0' ? '구형이라 쓰는 곳 모름' : PLUGIN_USE_LABELS.unknown) : PLUGIN_USE_LABELS[known] + (plugin.enabled ? '' : ' (지난번 기준)'),
+        }
+    }))
+    const shownPlugins = $derived(pluginRows.filter((row) => (!onlyOn || row.plugin.enabled) && inFolder(row.plugin.name) && matchesUse(row.use, use) && matchesQuery([row.plugin.displayName, row.plugin.name], query)))
     const total = $derived(tab === 'modules' ? moduleRows.length : pluginRows.length)
     const shown = $derived(tab === 'modules' ? shownModules.length : shownPlugins.length)
 
@@ -64,8 +148,18 @@
     const pickedNow = $derived(picked.filter((key) => allKeys.includes(key)))
     const isPicked = (key: string) => pickedNow.includes(key)
     let lastKey = ''
-    // While the mouse button is held on a box, every row the pointer passes takes the same state.
-    let paint: { on: boolean } | null = null
+    // While the mouse button is held after a press on a box, every row under the pointer takes the same state.
+    let paint: { on: boolean; moved: boolean } | null = null
+    // When a drag ends on another row than it began on, the browser sends a click to what the two rows share (the list):
+    // that click is the end of the drag, not a press somewhere else.
+    let dragJustEnded = false
+    function paintEnd() {
+        if (paint?.moved) {
+            dragJustEnded = true
+            setTimeout(() => { dragJustEnded = false }, 60)
+        }
+        paint = null
+    }
 
     function setPicked(keys: readonly string[], on: boolean) {
         const wanted = new Set(keys)
@@ -82,12 +176,20 @@
         setPicked([key], on)
         lastKey = key
         if (event.pointerType === 'mouse') {
-            paint = { on }
+            paint = { on, moved: false }
             event.preventDefault()   // no text gets selected while the pointer is dragged over the rows
         }
     }
-    function rowEnter(key: string) {
+    // The row under the pointer is looked up from the pointer's place (not from "enter" events): it works the same
+    // in every browser, also when the thing first pressed is redrawn under the pointer.
+    function paintMove(event: PointerEvent) {
         if (!paint) return
+        if (event.buttons === 0) { paintEnd(); return }
+        const row = (document.elementFromPoint(event.clientX, event.clientY) as Element | null)?.closest?.('[data-easy-addon-key]') as HTMLElement | null
+        const key = row?.dataset.easyAddonKey
+        if (!key) return
+        if (key !== lastKey) paint.moved = true
+        if (isPicked(key) === paint.on) return
         setPicked([key], paint.on)
         lastKey = key
     }
@@ -105,10 +207,57 @@
         picked = []
         lastKey = ''
     }
+    // Pressing anywhere that is not a row, the bar of actions or one of this panel's own controls lets go of what was picked
+    // (like the empty part of a file list). A question the app is asking (delete?) is not "somewhere else".
+    function clickAway(event: MouseEvent) {
+        if (!pickedNow.length || event.detail === 0 || dragJustEnded) return
+        const target = event.target as Element | null
+        if (!target?.closest) return
+        if (target.closest('[data-easy-addon-key], [data-easy-addons-bulk], [data-easy-addon-more], [role="alertdialog"], [role="dialog"], .alert-overlay')) return
+        if (target.closest('[data-easy-side]') && target.closest('button, input, select, label, a')) return
+        unpick()
+    }
+    // Esc first lets go of what was picked; the next Esc closes the panel (that one is the panel's own).
+    $effect(() => {
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || !untrack(() => pickedNow.length)) return
+            event.stopPropagation()
+            unpick()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+    })
 
     function bulkEverywhere(on: boolean) { setModulesEverywhere(pickedNow, on) }
     function bulkForBot(on: boolean) { if (bot) setModulesForBot(chaId, pickedNow, on) }
     function bulkPlugins(on: boolean) { setPlugins(pickedNow, on) }
+    async function bulkFolder() {
+        const keys = [...pickedNow]
+        if (!keys.length) return
+        const kind = tab
+        // (the app's chooser splits its lines at "||")
+        const names = folders.folders.map((item) => item.name.replaceAll('||', '│'))
+        const answer = await alertSelect([...names, '폴더에서 빼기 (미분류로)', '새 폴더 만들기', '취소'], `고른 ${keys.length}개를 넣을 폴더`)
+        // The dialog answers with the number of the chosen line; anything else means it was closed.
+        if (!/^\d+$/.test(String(answer))) return
+        const at = Number(answer)
+        let target: string | null = null
+        let targetName = '미분류'
+        if (at < names.length) {
+            target = folders.folders[at].id
+            targetName = names[at]
+        } else if (at === names.length + 1) {
+            const name = String(await alertInput('새 폴더의 이름') ?? '').trim()
+            if (!name) return
+            target = makeFolder(kind, name)
+            targetName = name
+            if (!target) { notifyError('폴더를 만들지 못했습니다.'); return }
+        } else if (at !== names.length) return
+        if (moveToFolder(kind, keys, target)) {
+            notifySuccess(target ? `${keys.length}개를 "${targetName}" 폴더에 넣었습니다.` : `${keys.length}개를 폴더에서 뺐습니다.`)
+            unpick()
+        } else notifyError('폴더에 넣지 못했습니다.')
+    }
     let deleting = $state(false)
     async function bulkDelete() {
         if (deleting || !pickedNow.length) return
@@ -135,10 +284,60 @@
         opened = ''
     }
 
+    // ---- 플러그인 업데이트: 앱의 확인·업데이트 함수를 그대로 부른다(업데이트 주소가 있는 플러그인만) ----
+    /** name → the newer version there is ('' = looked, nothing newer). */
+    let updates = $state<Record<string, string>>({})
+    let checking = $state(false)
+    let updating = $state('')
+    const updatable = $derived(pluginRows.filter((row) => row.plugin.updateURL))
+    async function lookForUpdate(name: string): Promise<string> {
+        const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
+        if (!plugin?.updateURL) return ''
+        let version = ''
+        try { version = (await checkPluginUpdate(plugin))?.version ?? '' } catch { version = '' }
+        updates = { ...updates, [name]: version }
+        return version
+    }
+    async function checkUpdates() {
+        if (checking) return
+        checking = true
+        let found = 0
+        try {
+            for (const row of updatable) if (await lookForUpdate(row.plugin.name)) found++
+        } finally {
+            checking = false
+        }
+        if (found) notifySuccess(`새 버전이 있는 플러그인 ${found}개. 줄을 펼치면 업데이트 단추가 있습니다.`)
+        else notifySuccess(`업데이트 주소가 있는 플러그인 ${updatable.length}개는 모두 최신입니다.`)
+    }
+    async function update(name: string) {
+        const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
+        if (!plugin || updating) return
+        updating = name
+        try {
+            if (await updatePlugin(plugin)) {
+                const rest = { ...updates }
+                delete rest[name]
+                updates = rest
+                notifySuccess(`"${plugin.displayName || plugin.name}"을(를) 업데이트했습니다.`)
+            } else notifyError('업데이트하지 못했습니다.')
+        } catch (error) {
+            notifyError(`업데이트하다가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+            updating = ''
+        }
+    }
+    // A button a plugin put into the classic home's side menu or the settings menu: pressed here, since easy mode has no such menu.
+    function run(menu: MenuDef) {
+        onClose()
+        try { menu.callback() } catch (error) { notifyError(`플러그인의 단추가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`) }
+    }
+
     function choose(next: 'modules' | 'plugins') {
         tab = next
         opened = ''
         limit = STEP
+        folder = ''
         unpick()
     }
 
@@ -158,7 +357,7 @@
     }
 </script>
 
-<svelte:window onpointerup={() => { paint = null }} onpointercancel={() => { paint = null }} />
+<svelte:window onpointerup={paintEnd} onpointercancel={paintEnd} onpointermove={paintMove} onclick={clickAway} />
 
 <div class="flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={tab}>
     {#if onBack}
@@ -176,16 +375,31 @@
     </button>
 </div>
 
-<div class="shrink-0 border-b border-darkborderc p-3">
+<div class="shrink-0 border-b border-darkborderc p-3" data-easy-addons-head>
     <label class="flex h-10 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-3 focus-within:border-borderc">
         <SearchIcon size={16} class="shrink-0 text-textcolor2" />
         <input class="min-w-0 flex-1 bg-transparent text-sm text-textcolor outline-hidden placeholder:text-textcolor2" type="search" autocomplete="off"
             placeholder={tab === 'modules' ? '모듈 이름 · 설명 검색' : '플러그인 이름 검색'} bind:value={query} oninput={() => { limit = STEP }} data-easy-addons-search />
     </label>
-    <div class="mt-2 flex items-center gap-2 text-xs text-textcolor2">
+    <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-textcolor2">
         <label class="inline-flex cursor-pointer items-center gap-1.5">
             <input type="checkbox" bind:checked={onlyOn} data-easy-addons-only-on />켜진 것만
         </label>
+        <select class="easy-addon-select" bind:value={folder} aria-label="폴더" title="RisuBard의 관리 화면에서 쓰는 폴더와 같습니다" data-easy-addons-folder>
+            <option value="">폴더: 전체 ({folderCounts.all})</option>
+            <option value="-">미분류 ({folderCounts.uncategorized})</option>
+            {#each folders.folders as item (item.id)}
+                <option value={item.id}>{item.name} ({folderCounts.byFolderId[item.id] ?? 0})</option>
+            {/each}
+        </select>
+        {#if tab === 'plugins'}
+            <select class="easy-addon-select" bind:value={use} aria-label="쓰는 곳" title="플러그인이 단추를 넣은 곳으로 가립니다(돌고 있는 플러그인만 압니다)" data-easy-addons-use>
+                <option value="">쓰는 곳: 전체</option>
+                <option value="home">홈에서 쓰는 것</option>
+                <option value="chat">채팅에서 쓰는 것</option>
+                <option value="other">단추 없음 · 모름</option>
+            </select>
+        {/if}
         <button type="button" class="rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={!shownKeys.length} data-easy-addons-pick-all onclick={pickAllShown}>
             {shownKeys.length > 0 && shownKeys.every((key) => pickedNow.includes(key)) ? '보이는 것 모두 풀기' : '보이는 것 모두 고르기'}
         </button>
@@ -201,7 +415,13 @@
             {/if}
         </p>
     {:else}
-        <p class="mt-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>끄면 그 플러그인을 바로 내리고, 켜면 다시 올립니다. 지워지지는 않습니다.</p>
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>
+            <span class="min-w-0 flex-1">끄면 그 플러그인을 바로 내리고, 켜면 다시 올립니다. 줄을 누르면 단추와 업데이트가 펼쳐집니다.</span>
+            <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={checking || !updatable.length}
+                title={updatable.length ? `업데이트 주소가 있는 플러그인 ${updatable.length}개를 확인합니다` : '업데이트 주소가 있는 플러그인이 없습니다'} data-easy-addons-check-updates onclick={checkUpdates}>
+                <RefreshCwIcon size={12} class={checking ? 'animate-spin' : ''} />{checking ? '확인하는 중' : '업데이트 확인'}
+            </button>
+        </div>
     {/if}
 </div>
 
@@ -209,11 +429,11 @@
     {#if tab === 'modules'}
         {#each shownModules.slice(0, limit) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)} onpointerenter={() => rowEnter(row.module.id)}>
+            {@const inside = folderOf(row.module.id)}
+            <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-addon-key={row.module.id} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)}>
                 <button type="button" role="checkbox" aria-checked={isPicked(row.module.id)} aria-label={`${name} 고르기`} class="easy-addon-box" data-easy-addon-box
                     onpointerdown={(event) => boxDown(event, row.module.id)} onclick={(event) => boxClick(event, row.module.id)}>
-                    {#if isPicked(row.module.id)}<CheckIcon size={13} />{/if}
+                    <CheckIcon size={13} />
                 </button>
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-start" aria-expanded={opened === row.module.id} data-easy-module-open onclick={() => { opened = opened === row.module.id ? '' : row.module.id }}>
                     <span class="min-w-0 flex-1">
@@ -221,6 +441,9 @@
                         <span class="block truncate text-xs" class:text-primary={row.ways.length > 0} class:text-textcolor2={row.ways.length === 0} data-easy-module-ways>
                             {row.ways.length ? `켜짐 · ${waysText(row.ways)}` : '꺼짐'}
                         </span>
+                        {#if inside}
+                            <span class="flex items-center gap-1 truncate text-xs text-textcolor2" data-easy-addon-folder><FolderIcon size={11} class="shrink-0" />{inside.name}</span>
+                        {/if}
                     </span>
                     <ChevronDownIcon size={14} class={`shrink-0 text-textcolor2 transition-transform ${opened === row.module.id ? 'rotate-180' : ''}`} />
                 </button>
@@ -236,7 +459,7 @@
                 {/if}
             </div>
             {#if opened === row.module.id}
-                <div class="easy-addon-more" data-easy-module-more>
+                <div class="easy-addon-more" data-easy-addon-more data-easy-module-more>
                     <p class="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-textcolor2">{row.module.description?.trim() || '설명이 없습니다.'}</p>
                     <div class="mt-2 flex flex-wrap items-center gap-2">
                         <button type="button" class="easy-addon-action" disabled={Boolean(row.module.mcp)} data-easy-module-to-bot onclick={() => toBot(row.module.id)}>작품으로 만들기</button>
@@ -255,24 +478,68 @@
             <button type="button" class="easy-addon-more-button" data-easy-addons-more onclick={() => { limit += STEP }}>더 보기 ({shownModules.length - limit}개 남음)</button>
         {/if}
     {:else}
-        {#each shownPlugins.slice(0, limit) as row (row.index)}
+        {#each shownPlugins.slice(0, limit) as row (row.plugin.name)}
+            {@const key = row.plugin.name}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class="easy-addon" class:is-picked={isPicked(row.plugin.name)} data-easy-plugin={row.plugin.name} data-easy-plugin-on={Boolean(row.plugin.enabled)} data-easy-addon-picked={isPicked(row.plugin.name)} onpointerenter={() => rowEnter(row.plugin.name)}>
-                <button type="button" role="checkbox" aria-checked={isPicked(row.plugin.name)} aria-label={`${name} 고르기`} class="easy-addon-box" data-easy-addon-box
-                    onpointerdown={(event) => boxDown(event, row.plugin.name)} onclick={(event) => boxClick(event, row.plugin.name)}>
-                    {#if isPicked(row.plugin.name)}<CheckIcon size={13} />{/if}
+            {@const inside = folderOf(key)}
+            {@const mine = buttons.get(key)}
+            {@const api = apiLabel(row.plugin.version)}
+            {@const since = seen[key]?.at}
+            <div class="easy-addon" class:is-picked={isPicked(key)} data-easy-addon-key={key} data-easy-plugin={key} data-easy-plugin-on={Boolean(row.plugin.enabled)} data-easy-addon-picked={isPicked(key)}>
+                <button type="button" role="checkbox" aria-checked={isPicked(key)} aria-label={`${name} 고르기`} class="easy-addon-box" data-easy-addon-box
+                    onpointerdown={(event) => boxDown(event, key)} onclick={(event) => boxClick(event, key)}>
+                    <CheckIcon size={13} />
                 </button>
-                <span class="min-w-0 flex-1">
-                    <span class="block truncate text-sm font-semibold">{name}</span>
-                    <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state>
-                        {row.plugin.enabled ? '켜짐' : '꺼짐'}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}
+                <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-start" aria-expanded={opened === `plugin:${key}`} data-easy-plugin-open onclick={() => { opened = opened === `plugin:${key}` ? '' : `plugin:${key}` }}>
+                    <span class="min-w-0 flex-1">
+                        <span class="block truncate text-sm font-semibold">{name}</span>
+                        <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state
+                            title={since ? '날짜는 이 브라우저가 이 버전을 처음 본 날입니다(앱은 날짜를 적어 두지 않습니다)' : '이 버전이 언제 들어왔는지는 모릅니다(앱은 날짜를 적어 두지 않습니다). 버전이 바뀌면 그날부터 적습니다'}>
+                            {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}
+                        </span>
+                        <span class="flex items-center gap-1 truncate text-xs text-textcolor2">
+                            <span data-easy-plugin-use>{row.useLabel}</span>
+                            {#if inside}<span class="flex items-center gap-1" data-easy-addon-folder>· <FolderIcon size={11} class="shrink-0" />{inside.name}</span>{/if}
+                            {#if updates[key]}<span class="font-semibold text-primary" data-easy-plugin-newer>· 새 버전 v{updates[key]}</span>{/if}
+                        </span>
                     </span>
-                </span>
+                    <ChevronDownIcon size={14} class={`shrink-0 text-textcolor2 transition-transform ${opened === `plugin:${key}` ? 'rotate-180' : ''}`} />
+                </button>
                 <span class="easy-addon-switch" data-easy-plugin-switch>
                     <ShSwitch size="sm" checked={Boolean(row.plugin.enabled)} ariaLabel={`${name}: 켜고 끄기`} onCheckedChange={() => { togglePlugin(row.index) }} />
                 </span>
             </div>
+            {#if opened === `plugin:${key}`}
+                <div class="easy-addon-more" data-easy-addon-more data-easy-plugin-more>
+                    <p class="break-words text-xs text-textcolor2">이름: {row.plugin.name}</p>
+                    {#if mine && (mine.home.length || mine.settings.length)}
+                        <p class="mt-2 text-xs text-textcolor2">홈에서 쓰는 단추입니다(기존 화면의 옆 메뉴나 설정 메뉴에 들어가는 것). 여기서 누를 수 있습니다.</p>
+                        <div class="mt-1 flex flex-wrap gap-2">
+                            {#each [...mine.home, ...mine.settings] as menu (menu.id)}
+                                <button type="button" class="easy-addon-action" data-easy-plugin-run={menu.id} onclick={() => run(menu)}>{menu.name}</button>
+                            {/each}
+                        </div>
+                    {/if}
+                    {#if mine?.chat.length}
+                        <p class="mt-2 break-words text-xs text-textcolor2">채팅 화면에 넣은 단추: {mine.chat.map((menu) => menu.name).join(', ')}</p>
+                    {/if}
+                    {#if !row.plugin.enabled}
+                        <p class="mt-2 text-xs text-textcolor2">꺼져 있어서 단추가 없습니다. 켜면 여기에 나옵니다.</p>
+                    {/if}
+                    <div class="mt-2 flex flex-wrap items-center gap-2">
+                        {#if !row.plugin.updateURL}
+                            <span class="text-xs text-textcolor2">업데이트 주소가 없는 플러그인입니다. 새 판은 "자세한 관리 열기"에서 파일로 넣습니다.</span>
+                        {:else if updates[key]}
+                            <button type="button" class="easy-addon-action" disabled={updating === key} data-easy-plugin-update onclick={() => update(key)}>
+                                <RefreshCwIcon size={13} class={`-mt-0.5 mr-1 inline ${updating === key ? 'animate-spin' : ''}`} />v{updates[key]}(으)로 업데이트
+                            </button>
+                        {:else}
+                            <button type="button" class="easy-addon-action" data-easy-plugin-check onclick={() => lookForUpdate(key)}>업데이트 확인</button>
+                            {#if key in updates}<span class="text-xs text-textcolor2" data-easy-plugin-latest>최신입니다.</span>{/if}
+                        {/if}
+                    </div>
+                </div>
+            {/if}
         {:else}
             <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>
                 {pluginRows.length ? '찾는 플러그인이 없습니다.' : '플러그인이 없습니다. 아래의 "자세한 관리 열기"에서 넣을 수 있습니다.'}
@@ -303,6 +570,9 @@
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-on" onclick={() => bulkPlugins(true)}>켜기</button>
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-off" onclick={() => bulkPlugins(false)}>끄기</button>
             {/if}
+            <button type="button" class="easy-addon-action" data-easy-bulk="folder" onclick={bulkFolder}>
+                <FolderIcon size={13} class="-mt-0.5 mr-1 inline" />폴더로
+            </button>
             <button type="button" class="easy-addon-action is-danger" disabled={deleting} data-easy-bulk="delete" onclick={bulkDelete}>
                 <Trash2Icon size={13} class="-mt-0.5 mr-1 inline" />지우기
             </button>
@@ -315,7 +585,7 @@
         <ExternalLinkIcon size={16} class="shrink-0" />
         <span class="min-w-0 flex-1">
             자세한 관리 열기
-            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '새로 넣기 · 내용 고치기 · 내보내기' : '새로 넣기 · 설정값 바꾸기 · 업데이트'}</span>
+            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '새로 넣기 · 내용 고치기 · 내보내기' : '새로 넣기 · 설정값 바꾸기 · 허용'}</span>
         </span>
     </button>
 </div>
@@ -339,6 +609,15 @@
         color: var(--color-textcolor);
         font-weight: 600;
     }
+    .easy-addon-select {
+        max-width: 11rem;
+        padding: 0.1rem 0.4rem;
+        border: 1px solid var(--color-darkborderc);
+        border-radius: 999px;
+        background: var(--color-darkbg);
+        color: var(--color-textcolor2);
+        font-size: 0.75rem;
+    }
     .easy-addon {
         display: flex;
         align-items: center;
@@ -357,23 +636,23 @@
         flex-shrink: 0;
         width: 1.25rem;
         height: 1.25rem;
-        border: 1px solid var(--color-borderc);
         border-radius: calc(var(--risu-radius-md) * 0.6);
-        color: var(--color-accenttext);
+        /* the tick is always there and only shown when picked: nothing under the pointer is taken away while it is pressed */
+        color: transparent;
         cursor: pointer;
         /* a bigger place to press than it looks */
         box-sizing: content-box;
         padding: 0;
         margin: -0.4rem;
         background-clip: content-box;
-        border-width: 0.4rem;
-        border-color: transparent;
+        border: 0.4rem solid transparent;
         outline: 1px solid var(--color-borderc);
         outline-offset: -0.4rem;
     }
     .easy-addon-box[aria-checked='true'] {
         background-color: var(--color-primary);
         outline-color: var(--color-primary);
+        color: var(--color-accenttext);
     }
     .easy-addon-action.is-danger {
         color: var(--color-draculared);

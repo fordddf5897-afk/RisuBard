@@ -14,6 +14,7 @@
 //   · "작품으로 만들기": 물어본 뒤 작품이 하나 늘고, 모듈은 그대로인지. 표시가 없는 모듈이면 설명·첫 메시지는 비어 있는지
 //   · 간편 모드 설정의 "윗줄 단추 자리 → 왼쪽": 대화 화면·작품 화면·홈의 단추와 손잡이가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
 // 사용: node page-easy-addons.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
+const http = require('node:http');
 const puppeteer = require('puppeteer-core');
 const { client, serverHash } = require('./h.cjs');
 const [base] = process.argv.slice(2);
@@ -31,11 +32,20 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         { name: '문체 모듈', id: 'm-style', description: '', lorebook: [], regex: [{ comment: 'r', in: 'a', out: 'b', type: 'editdisplay' }], trigger: [] },
         { name: '도구 모듈', id: 'm-mcp', description: '바깥 도구', mcp: { url: 'https://example.invalid/mcp' } },
     ];
-    const plugin = (name, displayName) => ({ name, displayName, script: `//@name ${name}\n//@api 3.0\n`, arguments: {}, realArg: {}, version: '3.0', customLink: [], argMeta: {}, enabled: false, versionOfPlugin: '1.2.0' });
+    const plugin = (name, displayName, more = '', extra = {}) => ({ name, displayName, script: `//@name ${name}\n//@api 3.0\n${more}`, arguments: {}, realArg: {}, version: '3.0', customLink: [], argMeta: {}, enabled: false, versionOfPlugin: '1.2.0', ...extra });
+    // plugin A puts a button into the classic home's side menu (a plugin used on the site, not inside a chat), and names where its updates are
+    const homeButton = `risuai.registerButton({ name: '홈 도구', icon: '', iconType: 'none', location: 'hamburger', id: 'home-tool' }, () => { console.log('home-tool-pressed') })\n`;
+    const updates = http.createServer((request, response) => {
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, OPTIONS' };
+        if (request.method === 'OPTIONS') { response.writeHead(204, headers); response.end(); return; }
+        response.writeHead(200, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
+        response.end('//@name test-plugin-a\n//@api 3.0\n//@version 9.9.9\n');
+    });
+    await new Promise(resolve => updates.listen(7998, resolve));
     const at = read.db.characters.findIndex(c => c.name === 'Bot 0001');
     const patched = await api.patchDb([
         { op: 'add', path: '/modules', value: modules },
-        { op: 'add', path: '/plugins', value: [plugin('test-plugin-a', '시험 플러그인 A'), plugin('test-plugin-b', '')] },
+        { op: 'add', path: '/plugins', value: [plugin('test-plugin-a', '시험 플러그인 A', homeButton, { updateURL: 'http://127.0.0.1:7998/a.js' }), plugin('test-plugin-b', '')] },
         { op: 'add', path: '/enabledModules', value: [] },
         { op: 'add', path: `/characters/${at}/desc`, value: '숲에 사는 봇의 설명' },
         { op: 'add', path: `/characters/${at}/firstMessage`, value: '안녕, 여행자.' },
@@ -48,6 +58,8 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
+    const said = [];
+    page.on('console', message => said.push(message.text()));
     page.on('dialog', dialog => dialog.accept().catch(() => {}));
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
     async function open() {
@@ -92,6 +104,12 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await until(() => page.$('[data-easy-addons="modules"]'), 6000);
     await sleep(350);   // (it slides in)
     const homeSide = await side();
+    const beside = await page.evaluate(() => {
+        const shell = document.querySelector('[data-easy-shell]').getBoundingClientRect(); const nav = document.querySelector('[data-easy-side] nav').getBoundingClientRect();
+        const behind = document.elementFromPoint(300, 420);
+        return { shellRight: Math.round(shell.right), navLeft: Math.round(nav.left), docked: Boolean(document.querySelector('[data-easy-side-docked]')), behindIsScreen: Boolean(behind && behind.closest('[data-easy-shell]')), cards: document.querySelectorAll('[data-easy-work-card]').length };
+    });
+    ok('the panel stands beside the screen and covers nothing: the screen gets narrower by the panel\'s width, is not dimmed, and its works are still there to press', beside.docked && beside.shellRight === beside.navLeft && beside.behindIsScreen && beside.cards > 0, JSON.stringify(beside));
     const tabs = await page.$$eval('[data-easy-addons-tab]', list => list.map(item => item.textContent.trim() + (item.getAttribute('aria-selected') === 'true' ? '*' : '')).join(' | '));
     ok('pressing the handle slides the panel out of the right; the easy home stays (no settings screen), and the handle hides while the panel is open', !!homeSide && homeSide.side === 'right' && homeSide.right === homeSide.window && homeSide.width > 380 && !!(await page.$('[data-easy-shell]')) && !(await page.$('.settings-page')) && !(await page.$('[data-easy-addons-handle]')), JSON.stringify(homeSide));
     ok('the panel has two tabs with their counts', tabs === '모듈 3* | 플러그인 2', tabs);
@@ -108,7 +126,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     let spotAt = await boxAt('m-world');
     await page.mouse.click(spotAt.x, spotAt.y);
     await sleep(150);
-    ok('pressing the box of a row picks it: a bar appears with the count and what can be done (on the home: for every bot, and delete)', (await pickedKeys()) === 'm-world' && (await bulkText()) === '1개 고름 / 전체 켜기 | 전체 끄기 | 지우기', await bulkText());
+    ok('pressing the box of a row picks it: a bar appears with the count and what can be done (on the home: for every bot, and delete)', (await pickedKeys()) === 'm-world' && (await bulkText()) === '1개 고름 / 전체 켜기 | 전체 끄기 | 폴더로 | 지우기', await bulkText());
     spotAt = await boxAt('m-mcp');
     await page.keyboard.down('Shift');
     await page.mouse.click(spotAt.x, spotAt.y);
@@ -133,6 +151,64 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(150);
     ok('holding the mouse button on a box and dragging over other rows picks them all; starting on a picked box unpicks the rows passed', dragged === 'm-world,m-style,m-mcp' && (await pickedKeys()) === 'm-mcp', `${dragged} -> ${await pickedKeys()}`);
     ok('dragging over the rows did not flip any switch or unfold any row', (await page.$$eval('[data-easy-module-on="true"]', list => list.length)) === 0 && !(await page.$('[data-easy-module-more]')));
+    // --- 고른 것 놓기: 목록이 아닌 곳을 누르거나 Esc
+    const spotOf = selector => page.$eval(selector, item => { const box = item.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    let away = await spotOf('[data-easy-addons-note]');
+    await page.mouse.click(away.x, away.y);
+    await sleep(150);
+    const afterBlank = await pickedKeys();
+    away = await boxAt('m-world');
+    await page.mouse.click(away.x, away.y);
+    await sleep(120);
+    away = await spotOf('[data-easy-addons-search]');
+    await page.mouse.click(away.x, away.y);
+    await sleep(150);
+    const afterControl = await pickedKeys();
+    await page.mouse.click(200, 30);   // the screen behind the panel
+    await sleep(150);
+    const afterScreen = await pickedKeys();
+    ok('pressing somewhere that is not the list lets go of what was picked (an empty part of the panel, the screen behind); the panel\'s own search box does not', afterBlank === '' && afterControl === 'm-world' && afterScreen === '' && !!(await page.$('[data-easy-addons]')), `${afterBlank} / ${afterControl} / ${afterScreen}`);
+    away = await boxAt('m-style');
+    await page.mouse.click(away.x, away.y);
+    await sleep(120);
+    await page.keyboard.press('Escape');
+    await sleep(200);
+    ok('Esc lets go of what was picked first, and leaves the panel open', (await pickedKeys()) === '' && !!(await page.$('[data-easy-addons]')));
+
+    // --- 폴더: 앱의 관리 화면이 쓰는 폴더 그대로
+    const pressOption = text => page.evaluate(wanted => { const button = [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find(item => item.textContent.trim() === wanted); if (button) button.click(); return Boolean(button); }, text);
+    const folderOptions = () => page.$$eval('[data-easy-addons-folder] option', list => list.map(item => item.textContent.trim()).join(' | '));
+    const foldersBefore = await folderOptions();
+    for (const id of ['m-world', 'm-style']) { const spot = await boxAt(id); await page.mouse.click(spot.x, spot.y); await sleep(120); }
+    await press('[data-easy-bulk="folder"]');
+    const folderAsk = await asked();
+    await pressOption('새 폴더 만들기');
+    await until(() => page.$('#alert-input'), 6000);
+    await page.type('#alert-input', '세계관들');
+    await page.keyboard.press('Enter');
+    const foldered = await until(async () => { const now = await db(); const state = now.collectionOrganizers && now.collectionOrganizers.modules; const made = state && state.folders.find(item => item.name === '세계관들'); return made && state.folderByItemId['m-world'] === made.id && state.folderByItemId['m-style'] === made.id && !state.folderByItemId['m-mcp'] ? state : null; }, 15000);
+    ok('"폴더로" offers the folders, taking out of a folder and making a new one; a new folder is made and the picked modules go into it (the app\'s own folders, saved on the server)', foldersBefore === '폴더: 전체 (3) | 미분류 (3)' && folderAsk.includes('고른 2개를 넣을 폴더') && folderAsk.includes('폴더에서 빼기') && !!foldered, `${foldersBefore} / ${folderAsk.replace(/\s+/g, ' ').slice(0, 120)}`);
+    await sleep(300);
+    const foldersAfter = await folderOptions();
+    const madeFolder = foldered ? foldered.folders.find(item => item.name === '세계관들').id : '';
+    await page.select('[data-easy-addons-folder]', madeFolder);
+    await sleep(250);
+    const insideRows = await page.$$eval('[data-easy-module]', list => list.map(item => item.dataset.easyModule + ':' + (item.querySelector('[data-easy-addon-folder]')?.textContent.trim() || '')).join());
+    await page.select('[data-easy-addons-folder]', '-');
+    await sleep(250);
+    const looseRows = await page.$$eval('[data-easy-module]', list => list.map(item => item.dataset.easyModule).join());
+    await page.select('[data-easy-addons-folder]', '');
+    await sleep(200);
+    ok('the folder chooser counts the items of each folder and shows only that folder\'s; a row names its folder', foldersAfter === '폴더: 전체 (3) | 미분류 (1) | 세계관들 (2)' && insideRows === 'm-world:세계관들,m-style:세계관들' && looseRows === 'm-mcp', `${foldersAfter} / ${insideRows} / ${looseRows}`);
+    const spotOut = await boxAt('m-style');
+    await page.mouse.click(spotOut.x, spotOut.y);
+    await sleep(120);
+    await press('[data-easy-bulk="folder"]');
+    const folderAsk2 = await asked();
+    await pressOption('폴더에서 빼기 (미분류로)');
+    const takenOut = await until(async () => { const now = await db(); const state = now.collectionOrganizers.modules; return !state.folderByItemId['m-style'] && state.folderByItemId['m-world'] === madeFolder ? state : null; }, 15000);
+    ok('a picked module is taken out of its folder again (the folder and the other module in it stay); after a move nothing is picked any more', folderAsk2.includes('세계관들') && !!takenOut && (await pickedKeys()) === '');
+
     // the bar's buttons
     await press('[data-easy-addons-pick-all]');
     await sleep(150);
@@ -173,11 +249,44 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(250);
     const plugins = () => page.$$eval('[data-easy-plugin]', list => list.map(item => item.querySelector('.font-semibold').textContent.trim() + ':' + item.querySelector('[data-easy-plugin-state]').textContent.replace(/\s+/g, ' ').trim()).join(' | '));
     const pluginsBefore = await plugins();
+    const usesBefore = await page.$$eval('[data-easy-plugin-use]', list => list.map(item => item.textContent.trim()).join(' | '));
     await flip('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-switch]');
     const pluginsOn = await plugins();
     const savedPlugin = await until(async () => { const now = await db(); return now.plugins?.[0]?.enabled === true && now.plugins?.[1]?.enabled === false ? now : null; }, 15000);
-    ok('the plugins are listed by their shown name (or their name), each with its state and version', pluginsBefore === '시험 플러그인 A:꺼짐 · v1.2.0 | test-plugin-b:꺼짐 · v1.2.0', pluginsBefore);
+    ok('the plugins are listed by their shown name (or their name), each with its state, API and version; no date is made up for a version that was already there', pluginsBefore === '시험 플러그인 A:꺼짐 · API V3.0 · v1.2.0 | test-plugin-b:꺼짐 · API V3.0 · v1.2.0' && usesBefore === '꺼져 있어 모름 | 꺼져 있어 모름', `${pluginsBefore} / ${usesBefore}`);
     ok('a plugin\'s switch turns it on: the row says so and the app\'s own value is saved on the server (the other plugin is untouched)', pluginsOn.startsWith('시험 플러그인 A:켜짐') && pluginsOn.includes('test-plugin-b:꺼짐') && !!savedPlugin, `${pluginsOn} / ${savedPlugin ? 'saved' : 'not saved'}`);
+    // where a running plugin is used, and its home button
+    const usedAt = await until(async () => { const text = await page.$eval('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-use]', item => item.textContent.trim()); return text === '홈에서 씀' ? text : ''; }, 10000);
+    await page.select('[data-easy-addons-use]', 'home');
+    await sleep(250);
+    const homeOnly = await page.$$eval('[data-easy-plugin]', list => list.map(item => item.dataset.easyPlugin).join());
+    await page.select('[data-easy-addons-use]', 'other');
+    await sleep(250);
+    const otherOnly = await page.$$eval('[data-easy-plugin]', list => list.map(item => item.dataset.easyPlugin).join());
+    await page.select('[data-easy-addons-use]', '');
+    await sleep(200);
+    ok('a running plugin that put a button into the home\'s side menu is marked "홈에서 씀", and the plugins can be narrowed by where they are used', usedAt === '홈에서 씀' && homeOnly === 'test-plugin-a' && otherOnly === 'test-plugin-b', `${usedAt} / ${homeOnly} / ${otherOnly}`);
+    await press('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-open]');
+    await sleep(250);
+    const runButtons = await page.$$eval('[data-easy-plugin-more] [data-easy-plugin-run]', list => list.map(item => item.textContent.trim()).join());
+    // updates: the app's own check, for the plugins that name an address
+    await press('[data-easy-plugin-check]');
+    const newer = await until(async () => { const item = await page.$('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-newer]'); return item ? page.$eval('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-newer]', node => node.textContent.trim()) : ''; }, 15000);
+    const updateButton = await page.$eval('[data-easy-plugin-more]', box => { const button = box.querySelector('[data-easy-plugin-update]'); return button ? button.textContent.replace(/\s+/g, ' ').trim() : ''; });
+    ok('"업데이트 확인" asks the plugin\'s own address with the app\'s check: a newer version is named on the row, with a button to update to it', newer === '· 새 버전 v9.9.9' && updateButton === 'v9.9.9(으)로 업데이트', `${newer} / ${updateButton}`);
+    await press('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-open]');
+    await sleep(250);
+    const noAddress = await page.$eval('[data-easy-plugin-more]', box => box.innerText.replace(/\s+/g, ' ').trim());
+    ok('a plugin without an update address says so (no button that would do nothing)', noAddress.includes('업데이트 주소가 없는 플러그인') && !(await page.$('[data-easy-plugin-more] [data-easy-plugin-check]')), noAddress.slice(0, 160));
+    await press('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-open]');
+    await sleep(250);
+    await press('[data-easy-plugin-run="home-tool"]');
+    const pressed = await until(() => said.includes('home-tool-pressed'), 8000);
+    ok('the plugin\'s home button is listed under the plugin and can be pressed from here (easy mode has no side menu of its own): the plugin\'s own code runs, and the panel gets out of the way', runButtons === '홈 도구' && pressed === true && !(await page.$('[data-easy-side]')), `${runButtons} / pressed ${pressed}`);
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons="plugins"]'), 6000);
+    await sleep(350);
+
     await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
     await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
     const savedOff = await until(async () => { const now = await db(); return now.plugins?.[0]?.enabled === true && now.plugins?.[1]?.enabled === false && now.plugins.length === 2 ? now : null; }, 15000);
@@ -200,7 +309,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-addons-unpick]');
     await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
     const backToOne = await until(async () => { const now = await db(); return now.plugins.map(item => Boolean(item.enabled)).join() === 'true,false' ? now : null; }, 15000);
-    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
+    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 폴더로 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
     await press('[data-easy-addons-manage]');
     const manage = await until(async () => !(await page.$('[data-easy-shell]')) && !!(await page.$('.settings-page')), 10000);
     ok('"자세한 관리 열기" goes to the app\'s own management screen', manage === true);
@@ -240,7 +349,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const tiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style,m-world,m-mcp' ? now : null; }, 15000);
     await press('[data-easy-bulk="bot-off"]');
     const untiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' ? now : null; }, 15000);
-    ok('on a work\'s page the handle\'s panel is about that bot: the picked modules are tied to it, or untied, in one go', botBar === '2개 고름 / 전체 켜기 | 전체 끄기 | 이 봇에 묶기 | 이 봇에서 풀기 | 지우기' && !!tiedMany && !!untiedMany, botBar);
+    ok('on a work\'s page the handle\'s panel is about that bot: the picked modules are tied to it, or untied, in one go', botBar === '2개 고름 / 전체 켜기 | 전체 끄기 | 이 봇에 묶기 | 이 봇에서 풀기 | 폴더로 | 지우기' && !!tiedMany && !!untiedMany, botBar);
     await press('[data-easy-addons-close]');
     await sleep(250);
 
@@ -349,6 +458,19 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the choice is remembered, and on the home 작품 추가 and the settings button sit next to the title', homeLeft.kept === 'left' && homeLeft.side === 'left' && homeLeft.title < homeLeft.left && homeLeft.right < homeLeft.window / 2, JSON.stringify(homeLeft));
     ok('the new work made from the module is on the home', (await page.$$eval('[data-easy-work-card] p.font-semibold', list => list.map(item => item.textContent.trim()))).includes('세계관 모듈'));
 
+    // --- 좁은 창(폰): 옆에 설 자리가 없으면 화면 위에 덮이고, 바깥을 누르면 닫힌다
+    await page.setViewport({ width: 600, height: 800, deviceScaleFactor: 1 });
+    await sleep(300);
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await sleep(350);
+    const narrow = await page.evaluate(() => { const shell = document.querySelector('[data-easy-shell]').getBoundingClientRect(); return { docked: Boolean(document.querySelector('[data-easy-side-docked]')), shell: Math.round(shell.width), window: window.innerWidth }; });
+    await page.mouse.click(590, 400);   // (the panel is at the left now: the setting above)
+    await sleep(300);
+    ok('in a narrow window the panel lies over the screen instead (the screen keeps its width), and pressing outside it closes it', !narrow.docked && narrow.shell === narrow.window && !(await page.$('[data-easy-side]')), JSON.stringify(narrow));
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    await sleep(300);
+
     // --- 지우기: 물어본 뒤에, 앱의 지우기 그대로
     await press('[data-easy-addons-handle]');
     await until(() => page.$('[data-easy-addons]'), 6000);
@@ -390,4 +512,5 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         JSON.stringify({ enabled: last.enabledModules, plugins: last.plugins.map(p => p.enabled), tied: last.characters.find(c => c.name === 'Bot 0001').modules, modules: last.modules.length }));
     ok('no script errors', errors.length === 0, errors.join(' | '));
     await browser.close();
+    updates.close();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
