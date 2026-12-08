@@ -1221,12 +1221,18 @@
   const cellOf = (id, kind) => [...document.querySelectorAll('#list tr.row input[data-kind="' + kind + '"]')].find(item => item.closest('tr').dataset.id === id) || null;
   const cellValueNow = (id, kind) => (measures.archived[id] || {})[MAKER_KINDS[kind].key] || '';
   let spread = null;   // 묻는 중인 것 { id, kind, value, ids }
+  // 칸에 적은 것을 저장하는 동안(1~2초: 서버가 봇 파일과 목록을 안전하게 쓴다) 화면에 먼저 보여 주는 값: '봇 ID:칸' -> { value, token }.
+  // (token: 같은 칸을 이어서 또 적었을 때, 앞의 저장이 끝났다고 뒤의 것을 지우지 않게 하는 표)
+  // 적은 칸 자신과, 화면이 이미 아는 짝으로 채워질 옆 칸이 들어간다. 저장이 끝나면 지우고 서버가 실제로 적은 값으로 맞춘다.
+  const cellShown = new Map();
+  let cellSaving = false;   // 지금의 "작업 중"이 칸 하나를 저장하는 것인가(그동안에도 그림으로 찾기는 된다: 읽기만 하는 일이다)
   function cellChanged(id, kind, input) {
     const value = input.value.replace(/\s+/g, ' ').trim();
     input.value = value;
     if (value === cellValueNow(id, kind)) return;
     const chosen = picked.has(id) ? pickedArchived() : [];
-    if (chosen.length > 1 && !busy) {
+    // (앞서 적은 칸을 저장하는 중이어도 묻는다: 그때 묻지 않으면 고른 봇 가운데 이 봇만 조용히 바뀐다)
+    if (chosen.length > 1 && (!busy || cellSaving)) {
       // (물을 때 고른 봇을 그대로 기억한다: 답하기 전에 고른 것이 바뀌어도 창에 적힌 수만큼만 적는다)
       spread = { id, kind, value, ids: chosen.map(item => item.id) };
       $('spreadTitle').textContent = MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기');
@@ -1245,16 +1251,20 @@
     if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
     if (choice === 'all') {
       const { kind, value, ids } = asked;
-      const pairs = pairFor(kind, value);
-      const partner = partnerOf(kind, value);
-      edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } }, answer => {
-        const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
-        takeMakers(answer.now);
-        return [
-          MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-            + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
-          '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
-        ];
+      // 앞서 적은 칸의 저장이 끝난 뒤에 보낸다(저장은 한 번에 하나씩 차례로).
+      cellChain = cellChain.catch(() => {}).then(async () => {
+        for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
+        const pairs = pairFor(kind, value);
+        const partner = partnerOf(kind, value);
+        await edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } }, answer => {
+          const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
+          takeMakers(answer.now);
+          return [
+            MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
+              + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
+            '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
+          ];
+        });
       });
       return;
     }
@@ -1267,6 +1277,21 @@
   function saveCell(id, kind, value) {
     const first = cellOf(id, kind);
     if (first) { first.classList.add('saving'); first.classList.remove('failed'); }
+    // 화면에 먼저 보여 준다. 적은 값은 그 칸에, 그리고 그 아이디의 짝을 화면이 이미 알고 옆 칸이 비어 있으면 그 짝을 옆 칸에(흐리게: 아직 저장 중).
+    // 서버도 같은 규칙으로 옆 칸을 채운다(빈 칸일 때만). 저장이 끝나면 서버가 실제로 적은 값으로 맞추고, 실패하면 둘 다 원래대로 돌린다.
+    const otherCell = otherKind(kind);
+    const token = {};
+    const shownKeys = [id + ':' + kind];
+    cellShown.set(id + ':' + kind, { value, token });
+    const guess = value && !cellValueNow(id, otherCell) && !cellShown.has(id + ':' + otherCell) ? partnerOf(kind, value) : '';
+    if (guess) {
+      const besideNow = cellOf(id, otherCell);
+      if (!besideNow || (document.activeElement !== besideNow && !besideNow.value.trim())) {
+        cellShown.set(id + ':' + otherCell, { value: guess, token });
+        shownKeys.push(id + ':' + otherCell);
+        if (besideNow) { besideNow.value = guess; besideNow.classList.add('saving'); besideNow.classList.remove('failed'); }
+      }
+    }
     cellChain = cellChain.catch(() => {}).then(async () => {
       for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
       let failure = '';
@@ -1274,7 +1299,7 @@
       let doubt = '';
       if (busy) failure = '다른 작업이 끝나지 않았습니다. 잠시 뒤에 다시 적어 주세요.';
       else {
-        busy = true; count();
+        busy = true; cellSaving = true; count();
         try {
           // 적은 아이디의 짝이 정해져 있으면 같이 보낸다: 다른 칸이 비어 있을 때만 서버가 그 짝을 채운다.
           const pairs = pairFor(kind, value);
@@ -1294,19 +1319,25 @@
               + (paired ? ' 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + paired + '"도 같이 채웠습니다.' : doubt ? ' ' + doubt : '');
           }
         } catch (error) { failure = EDIT_ERRORS[error.message] || error.message; }
-        finally { busy = false; count(); }
+        finally { busy = false; cellSaving = false; count(); }
       }
+      // 먼저 보여 주던 값은 여기까지다: 이제부터는 서버가 실제로 적은 값(실패했으면 적기 전 값)을 보여 준다.
+      for (const key of shownKeys) if ((cellShown.get(key) || {}).token === token) cellShown.delete(key);
       // 그 사이에 표를 다시 그렸을 수 있다: 지금 화면에 있는 그 칸을 찾아 맞춘다.
       const cell = cellOf(id, kind);
-      if (failure) { $('editNote').textContent = '적지 못했습니다: ' + failure; count(); }
-      if (cell) {
+      if (failure) { $('editNote').textContent = '적지 못했습니다: ' + failure + (shownKeys.length > 1 ? ' (같이 채워 보였던 옆 칸도 원래대로 돌렸습니다.)' : ''); count(); }
+      // (같은 칸을 이어서 또 적어 그 저장이 기다리는 중이면, 그 값이 보이고 있으니 건드리지 않는다)
+      if (cell && !cellShown.has(id + ':' + kind)) {
         cell.classList.remove('saving');
         cell.classList.toggle('failed', Boolean(failure));
         if (document.activeElement !== cell || failure) cell.value = cellValueNow(id, kind);
       }
-      // 짝으로 같이 채워진 옆 칸도 지금 값으로 맞춘다.
-      const beside = cellOf(id, otherKind(kind));
-      if (beside && document.activeElement !== beside) beside.value = cellValueNow(id, otherKind(kind));
+      // 짝으로 같이 채워진(또는 채워 보였던) 옆 칸도 지금 값으로 맞춘다. 그 칸을 따로 저장하는 중이면 건드리지 않는다.
+      const beside = cellOf(id, otherCell);
+      if (beside && !cellShown.has(id + ':' + otherCell)) {
+        beside.classList.remove('saving');
+        if (document.activeElement !== beside) beside.value = cellValueNow(id, otherCell);
+      }
     });
   }
   // 적을 때 고를 수 있게, 지금까지 적은 값들을 칸에 알려 준다(브라우저가 치는 대로 걸러 보여 준다).
@@ -1406,6 +1437,8 @@
       input.setAttribute('list', kind === 'realm' ? 'knownRealm' : 'knownCommunity');
       input.setAttribute('aria-label', (item.name || '') + ' ' + MAKER_KINDS[kind].name);
       input.value = makerOf(item, kind);
+      // 저장하는 중에 표를 다시 그렸으면, 저장 중인 값을 그대로(흐리게) 보여 준다.
+      if (cellShown.has(item.id + ':' + kind)) { input.value = cellShown.get(item.id + ':' + kind).value; input.classList.add('saving'); }
       input.addEventListener('keydown', event => {
         if (event.isComposing) return;
         if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
@@ -3378,7 +3411,7 @@
   let lookRun = 0;
   function openLook() {
     if ($('lookDialog').open) return;
-    if (busy || document.querySelector('dialog[open]')) return;
+    if ((busy && !cellSaving) || document.querySelector('dialog[open]')) return;
     noteEdit('');
     $('lookStatus').textContent = '';
     $('lookTook').textContent = '';
@@ -4360,16 +4393,21 @@
   $('translateDialog').addEventListener('close', closeTranslate);
   $('aliasUndoChip').addEventListener('click', undoAliases);
   // 파일을 이 화면 어디에든 끌어다 놓으면 찾는다(봇을 폴더로 끄는 것과는 다른 종류의 끌기다: 파일일 때만 받는다).
-  // 다른 탭의 웹 그림을 끌어온 것도 받는다(주소가 온다). 이 화면의 봇을 끄는 중(dragged)에는 받지 않는다.
-  // 이 화면 안에서 시작한 끌기(이 화면의 그림·링크·글을 끈 것)도 받지 않는다: 다른 탭에서 끌어온 것은 이 화면에 "끌기 시작"이 오지 않는다.
-  let ownDrag = false;
-  document.addEventListener('dragstart', () => { ownDrag = true; }, true);
-  document.addEventListener('dragend', () => { ownDrag = false; }, true);
-  document.addEventListener('pointerdown', () => { ownDrag = false; }, true);   // 끝났다는 알림이 오지 않은 끌기(끌던 것이 화면에서 사라진 때)가 남지 않게
-  const draggingFile = event => Boolean(event.dataTransfer) && !dragged && !ownDrag && [...event.dataTransfer.types].some(type => type === 'Files' || type === 'text/uri-list' || type === 'text/x-moz-url');
-  const canLook = () => data && !$('main').classList.contains('hidden') && ($('lookDialog').open || (!busy && !document.querySelector('dialog[open]')));
+  // 다른 탭의 웹 그림을 끌어온 것도 받는다(주소가 온다).
+  // 이 화면 안에서 시작한 끌기(봇을 폴더로 끄는 것, 이 화면의 그림·링크·글을 끈 것)는 받지 않는다. 가려내는 법: 이 화면에서 끌기가 시작되면
+  // 끄는 것에 표시(OWN_DRAG)를 같이 실어 둔다. 다른 탭에서 온 것에는 그 표시가 없다. (끌기가 끝났다는 알림에 기대지 않는다:
+  // 끌던 것이 화면에서 사라지면 그 알림이 오지 않는 브라우저가 있어서, 그 뒤로 밖에서 온 그림을 못 받게 되는 수가 있다.)
+  const OWN_DRAG = 'application/x-bangju-own';
+  document.addEventListener('dragstart', event => { try { event.dataTransfer.setData(OWN_DRAG, '1'); } catch {} }, true);
+  const draggingFile = event => {
+    if (!event.dataTransfer) return false;
+    const types = [...event.dataTransfer.types];
+    return !types.includes(OWN_DRAG) && types.some(type => type === 'Files' || type === 'text/uri-list' || type === 'text/x-moz-url');
+  };
+  // 밖에서 온 파일·그림은 **언제나** 이 화면이 받는다(지금 찾기를 시작할 수 없을 때도). 받지 않으면 브라우저가 그 그림을 열어 버린다
+  // (이 화면을 떠나거나 새 탭이 열린다). 칸에 적은 것을 저장하는 1~2초 사이에 그림을 놓았을 때 그랬다.
   document.addEventListener('dragover', event => {
-    if (!draggingFile(event) || !canLook()) return;
+    if (!draggingFile(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
     $('lookDrop').classList.add('over');
@@ -4377,15 +4415,31 @@
   document.addEventListener('dragleave', event => { if (!event.relatedTarget) $('lookDrop').classList.remove('over'); });
   document.addEventListener('drop', event => {
     $('lookDrop').classList.remove('over');
-    if (!draggingFile(event) || !canLook()) return;
+    if (!draggingFile(event)) return;
     event.preventDefault();
     const files = [...event.dataTransfer.files];
     const address = files.length ? '' : droppedPictureUrl(event.dataTransfer);
     if (!files.length && !address) return;
+    lookWhenFree(files, address);
+  });
+  // 놓은 것으로 찾기를 시작한다. 지금 할 수 없으면: 하던 일이 곧 끝날 것이면 기다렸다가 시작하고, 다른 창이 열려 있으면 그렇다고 알린다.
+  let lookWaiting = 0;
+  async function lookWhenFree(files, address) {
+    const mine = ++lookWaiting;
+    if (!data || $('main').classList.contains('hidden')) return;   // 아직 들어오기 전: 아무 일도 하지 않는다(브라우저가 열지도 않는다)
+    const otherOpen = () => [...document.querySelectorAll('dialog[open]')].some(dialog => dialog.id !== 'lookDialog');
+    if (otherOpen()) { $('editNote').textContent = '다른 창이 열려 있어 그림으로 찾기를 시작하지 못했습니다. 그 창을 닫은 뒤 그림을 다시 놓아 주세요.'; return; }
+    // 옮기기·여러 봇 고치기 같은 일이 끝나기를 기다린다(30초까지). 칸 하나를 저장하는 중이면 기다리지 않는다: 찾기는 읽기만 한다.
+    if (!$('lookDialog').open && busy && !cellSaving) {
+      $('editNote').textContent = '하던 작업이 끝나면 바로 찾습니다…';
+      for (let waited = 0; busy && !cellSaving && waited < 300; waited += 1) { await sleep(100); if (mine !== lookWaiting) return; }
+      if (busy && !cellSaving) { $('editNote').textContent = '하던 작업이 아직 끝나지 않아 찾기를 시작하지 못했습니다. 끝난 뒤 그림을 다시 놓아 주세요.'; return; }
+      if (otherOpen()) return;
+    }
     openLook();
     if (!$('lookDialog').open) return;
     if (files.length) lookAt(files); else lookAtUrl(address);
-  });
+  }
   try { $('lookAuto').checked = localStorage.getItem('bangju.lookAuto') !== '0'; } catch {}
   $('lookAuto').addEventListener('change', () => { try { localStorage.setItem('bangju.lookAuto', $('lookAuto').checked ? '1' : '0'); } catch {} });
   $('catalogCancel').addEventListener('click', () => $('catalogDialog').close());

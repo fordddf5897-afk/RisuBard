@@ -45,11 +45,16 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
     await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); localStorage.setItem('tos2', 'true'); } } catch {} });
+    const held = { ms: 0, fail: false };   // saving a cell (makers/edit) held back or failed, for "the pair shows at once" below
     await page.setRequestInterception(true);
-    page.on('request', request => {
+    page.on('request', async request => {
         const hit = request.url().match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
-        if (!hit) return request.continue();
-        return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: hit[1], authorname: 'lee' }) });
+        if (hit) return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: hit[1], authorname: 'lee' }) });
+        if (request.method() === 'POST' && request.url().endsWith('/api/bangju/archive/makers/edit')) {
+            if (held.ms) await sleep(held.ms);
+            if (held.fail) { held.fail = false; return request.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ status: 'failed', error: 'held back by the test' }) }); }
+        }
+        return request.continue();
     });
     await page.setViewport({ width: 1500, height: 1500, deviceScaleFactor: 1 });
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
@@ -176,6 +181,80 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('once an id is written with a second partner nothing is filled from it; the other way stays, if it is still certain', (await text('pairList')) === '커뮤 "영희" → Realm "lee" — 채울 봇 1개'
         && (await text('pairSkipped')).includes('Realm "lee" (커뮤 영희, 기존값)') && makers('Bot 0002') === 'lee/-', `${await text('pairList')} / ${await text('pairSkipped')}`);
     await press('#pairCancel');
+
+    // --- the pair shows at once. The page already knows the pair, so it does not wait for the server to finish saving
+    //     (a second or two on a NAS). Here the save is held back, to see what the page shows meanwhile.
+    const cellState = (name, kind) => page.$$eval('#list tr.row', (items, wanted, which) => {
+        const input = items.find(item => item.querySelector('.name').textContent === wanted).querySelector(`input[data-kind="${which}"]`);
+        return (input.value || '-') + (input.classList.contains('saving') ? ' (saving)' : '') + (input.classList.contains('failed') ? ' (failed)' : '');
+    }, name, kind);
+    // three bots with both boxes empty to try this on (emptied here, one cell at a time, the ordinary way)
+    const [first, second, third] = ['Bot 0004', 'Bot 0005', 'Bot 0006'];
+    for (const name of [first, second, third]) for (const kind of ['realm', 'community']) {
+        if ((await cellState(name, kind)) === '-') continue;
+        await write(name, kind, '');
+        await until(() => (kind === 'realm' ? makers(name).startsWith('-/') : makers(name).endsWith('/-')));
+        await sleep(300);
+    }
+    ok('(three bots with both boxes empty to try this on)', [first, second, third].every(name => makers(name) === '-/-'), [first, second, third].map(makers).join(' '));
+    held.ms = 1500;
+    await write(first, 'community', '영희');
+    await sleep(250);
+    const early = [await cellState(first, 'community'), await cellState(first, 'realm'), makers(first)];
+    ok('an id written in a cell: its pair shows in the cell beside it at once, dimmed, while the server has not saved anything yet', early.join(' | ') === '영희 (saving) | lee (saving) | -/-', early.join(' | '));
+    await done(`${first} — 커뮤 아이디 "영희": 적었습니다.`);
+    await sleep(300);
+    ok('once the server has saved, both cells are plain and hold what was written to the bot\'s file', (await cellState(first, 'community')) === '영희' && (await cellState(first, 'realm')) === 'lee' && makers(first) === 'lee/영희'
+        && (await text('editNote')).endsWith('짝인 Realm 아이디 "lee"도 같이 채웠습니다.'), `${await cellState(first, 'community')} | ${await cellState(first, 'realm')} | ${makers(first)} | ${await text('editNote')}`);
+    // the table drawn again while the save is under way (here: sorted the other way) still shows what is being saved
+    await write(second, 'community', '영희');
+    await sleep(200);
+    await press('#list thead th button[data-column="name"]');
+    await sleep(300);
+    const redrawn = [await cellState(second, 'community'), await cellState(second, 'realm'), makers(second)];
+    await done(`${second} — 커뮤 아이디 "영희": 적었습니다.`);
+    await sleep(300);
+    ok('a table drawn again during the save keeps showing what is being saved; afterwards it shows what was saved', redrawn.join(' | ') === '영희 (saving) | lee (saving) | -/-'
+        && (await cellState(second, 'community')) === '영희' && (await cellState(second, 'realm')) === 'lee' && makers(second) === 'lee/영희', `${redrawn.join(' | ')} → ${await cellState(second, 'community')} | ${await cellState(second, 'realm')} | ${makers(second)}`);
+    await press('#list thead th button[data-column="name"]');
+    await sleep(300);
+    // the save fails: both cells go back, and the page says so
+    held.ms = 800;
+    held.fail = true;
+    await write(third, 'community', '영희');
+    await sleep(250);
+    const hopeful = [await cellState(third, 'community'), await cellState(third, 'realm')];
+    await done('적지 못했습니다');
+    await sleep(300);
+    ok('when the save fails, the cell written and the cell filled beside it both go back to what they were, and the page says so', hopeful.join(' | ') === '영희 (saving) | lee (saving)'
+        && (await cellState(third, 'community')) === '- (failed)' && (await cellState(third, 'realm')) === '-' && makers(third) === '-/-' && (await text('editNote')).includes('같이 채워 보였던 옆 칸도 원래대로 돌렸습니다'),
+        `${hopeful.join(' | ')} → ${await cellState(third, 'community')} | ${await cellState(third, 'realm')} | ${makers(third)} | ${await text('editNote')}`);
+    // no need to wait: the next cell can be written while the first is still being saved (they are saved one after the other)
+    held.ms = 1000;
+    await write(third, 'community', '민수');
+    await write(first, 'community', '');
+    await sleep(200);
+    const queued = [await cellState(third, 'community'), await cellState(third, 'realm'), await cellState(first, 'community'), makers(third), makers(first)];
+    await until(() => makers(third) === 'choi/민수' && makers(first) === 'lee/-', 12000);
+    await sleep(600);
+    ok('a second cell can be written while the first is still being saved: both show at once and both are saved, in order', queued.join(' | ') === '민수 (saving) | choi (saving) | - (saving) | -/- | lee/영희'
+        && makers(third) === 'choi/민수' && makers(first) === 'lee/-' && (await cellState(third, 'realm')) === 'choi' && (await cellState(first, 'community')) === '-' && (await cellState(first, 'realm')) === 'lee',
+        `${queued.join(' | ')} → ${makers(third)} ${makers(first)} | ${await cellState(third, 'realm')} | ${await cellState(first, 'community')}`);
+    // with several bots picked, a cell of a picked line still asks how far to go — also while another cell is being saved
+    for (const name of [first, second]) await (await cellHandle(name, 'td.check input')).click();
+    await sleep(400);
+    await write(third, 'realm', 'x1');
+    await write(first, 'community', '바꿈');
+    await page.waitForFunction(() => document.getElementById('spreadDialog').open, { timeout: 8000 });
+    const asking = [await text('spreadTitle'), await text('spreadAll'), makers(third)];
+    await press('#spreadAll');
+    await until(() => makers(first) === 'lee/바꿈' && makers(second) === 'lee/바꿈', 15000);
+    await sleep(500);
+    ok('a cell of a picked line asks "고른 N개 모두 / 이 봇만" even while another cell is still being saved, and "모두" is done once that save is over', asking.join(' | ') === '커뮤 아이디 "바꿈" | 고른 2개 모두 | choi/민수'
+        && makers(first) === 'lee/바꿈' && makers(second) === 'lee/바꿈' && makers(third) === 'x1/민수', `${asking.join(' | ')} → ${makers(first)} ${makers(second)} ${makers(third)}`);
+    await press('#selectNone');
+    await sleep(300);
+    held.ms = 0;
 
     // --- the picture size of the table
     ok('the table has a picture size control', await visible('picSize') && await page.$eval('#list', box => !box.className.includes('pic-')));

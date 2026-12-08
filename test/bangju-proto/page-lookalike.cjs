@@ -312,21 +312,83 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await dropWeb('<a href="x">a link, no picture</a>', `${from}/some/page`);
     await sleep(600);
     ok('a link that is no picture dragged onto the page opens nothing', !(await page.$eval('#lookDialog', dialog => dialog.open)));
-    // something of this very page dragged about (one of its own pictures or links) is not a picture brought from elsewhere
+    // something of this very page dragged about (one of its own pictures or links) is not a picture brought from elsewhere.
+    // (The page marks what is dragged from it; what comes from another tab has no such mark.)
     const own = await page.evaluate(address => {
-        const carried = () => { const data = new DataTransfer(); data.setData('text/uri-list', address); data.setData('text/html', `<img src="${address}">`); return data; };
+        const fresh = () => { const data = new DataTransfer(); data.setData('text/uri-list', address); data.setData('text/html', `<img src="${address}">`); return data; };
         const source = document.querySelector('#list .row') || document.body;
-        source.dispatchEvent(new DragEvent('dragstart', { dataTransfer: carried(), bubbles: true, cancelable: true }));
-        const during = new DragEvent('dragover', { dataTransfer: carried(), bubbles: true, cancelable: true });
+        const carried = fresh();
+        source.dispatchEvent(new DragEvent('dragstart', { dataTransfer: carried, bubbles: true, cancelable: true }));
+        const during = new DragEvent('dragover', { dataTransfer: carried, bubbles: true, cancelable: true });
         document.body.dispatchEvent(during);
-        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried(), bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried, bubbles: true, cancelable: true }));
         const opened = document.getElementById('lookDialog').open;
-        source.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
-        const after = new DragEvent('dragover', { dataTransfer: carried(), bubbles: true, cancelable: true });
+        // no "dragend" ever comes for that drag (as happens when what was dragged is gone from the page): a picture from elsewhere is still taken
+        const after = new DragEvent('dragover', { dataTransfer: fresh(), bubbles: true, cancelable: true });
         document.body.dispatchEvent(after);
-        return { during: during.defaultPrevented, opened, after: after.defaultPrevented };
+        return { marked: [...carried.types].includes('application/x-bangju-own'), during: during.defaultPrevented, opened, after: after.defaultPrevented };
     }, `${from}/open.jpg`);
-    ok('a drag that began inside this page is left alone (only what is brought over from elsewhere is looked for)', own.during === false && own.opened === false && own.after === true, JSON.stringify(own));
+    ok('a drag that began inside this page is left alone; one from elsewhere is taken even if the page never heard that the earlier drag ended', own.marked && own.during === false && own.opened === false && own.after === true, JSON.stringify(own));
+
+    // --- a picture from elsewhere is always taken by the page, also when the search cannot start right now.
+    // (Left to the browser, the picture would be opened: the page is left, or a new tab opens.)
+    // Requests are held back here to keep the page busy for a while.
+    const held = { path: '', ms: 0, released: 0 };
+    const holdBack = async request => {
+        if (held.path && request.method() === 'POST' && request.url().endsWith(held.path)) { await sleep(held.ms); held.released = Date.now(); }
+        return request.continue();
+    };
+    await page.setRequestInterception(true);
+    page.on('request', holdBack);
+    const tabBefore = await page.evaluate(() => (document.querySelector('.tabs [aria-selected="true"]') || {}).id || '');
+    // while a cell of the table is being saved (a second or two on a NAS): the search starts all the same — it only reads
+    await press('#tabArchived');
+    await sleep(400);
+    await press('#viewTable');
+    await page.waitForFunction(() => document.querySelector('#list tr.row input[data-kind="realm"]'), { timeout: 10000 });
+    held.path = '/api/bangju/archive/makers/edit';
+    held.ms = 2500;
+    held.released = 0;
+    await page.$eval('#list tr.row input[data-kind="realm"]', input => { input.value = 'someone'; input.dispatchEvent(new Event('change')); });
+    await sleep(300);
+    const duringSave = await dropWeb(`<img src="${from}/closed.jpg">`, `${from}/closed.jpg`);
+    await until(async () => (await page.$eval('#lookDialog', dialog => dialog.open)) && (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'), 2000);
+    const foundDuringSave = [await text('lookStatus'), held.released === 0];
+    ok('dropped while a cell is being saved: taken, and looked for at once (the result is there before the save is over)', duringSave === true && foundDuringSave[0] === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.' && foundDuringSave[1] === true,
+        `${duringSave} / ${foundDuringSave.join(' / ')}`);
+    await until(() => held.released > 0, 6000);
+    await sleep(600);
+    ok('and the cell is saved all the same', (await page.$eval('#list tr.row input[data-kind="realm"]', input => input.value + (input.classList.contains('saving') ? ' (saving)' : ''))) === 'someone');
+    await press('#lookCancel');
+    await sleep(300);
+    // while something longer is under way (here: "다시 확인" held back): taken, and looked for as soon as that is over
+    held.path = '/api/bangju/archive/recheck';
+    held.ms = 2000;
+    held.released = 0;
+    await press('#recheckButton');
+    await sleep(300);
+    const duringWork = await dropWeb(`<img src="${from}/closed.jpg">`, `${from}/closed.jpg`);
+    await sleep(500);
+    const waitingNote = [await page.$eval('#lookDialog', dialog => dialog.open), await text('editNote'), held.released === 0];
+    await until(async () => (await page.$eval('#lookDialog', dialog => dialog.open)) && (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'), 15000);
+    ok('dropped while something else is under way: taken, the page says it will look once that is over, and it does', duringWork === true && waitingNote[0] === false && waitingNote[1] === '하던 작업이 끝나면 바로 찾습니다…' && waitingNote[2] === true
+        && held.released > 0 && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.', `${duringWork} / ${waitingNote.join(' / ')} / ${await text('lookStatus')}`);
+    await press('#lookCancel');
+    await sleep(300);
+    held.path = '';
+    page.off('request', holdBack);
+    await page.setRequestInterception(false);
+    await press('#viewCards');
+    if (tabBefore) await press('#' + tabBefore);
+    await sleep(500);
+    // while another window of the page is open: taken (not opened by the browser), not looked for, and the page says why
+    await page.evaluate(() => document.getElementById('catalogDialog').showModal());
+    const duringWindow = await dropWeb(`<img src="${from}/closed.jpg">`, `${from}/closed.jpg`);
+    await sleep(500);
+    ok('dropped while another window is open: taken, nothing is started, and the page says to close that window first', duringWindow === true && !(await page.$eval('#lookDialog', dialog => dialog.open))
+        && (await text('editNote')) === '다른 창이 열려 있어 그림으로 찾기를 시작하지 못했습니다. 그 창을 닫은 뒤 그림을 다시 놓아 주세요.', `${duringWindow} / ${await text('editNote')}`);
+    await page.evaluate(() => document.getElementById('catalogDialog').close());
+    await sleep(200);
     await site.close();
     await press('#selectNone');
 
