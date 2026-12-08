@@ -69,6 +69,14 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const done = words => until(async () => (await text('editNote')).includes(words));
     const cellValue = (name, kind) => page.$$eval('#list tr.row', (items, wanted, which) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const input = row && row.querySelector(`input[data-kind="${which}"]`); return input ? input.value : null; }, name, kind);
     const cellHandle = async (name, selector) => (await page.evaluateHandle((wanted, which) => [...document.querySelectorAll('#list tr.row')].find(item => item.querySelector('.name').textContent === wanted).querySelector(which), name, selector)).asElement();
+    // A save that has just ended draws its rows again. When that falls between finding a cell and clicking it, the cell found is no
+    // longer on the page ("detached") and nothing was clicked: the click is tried again on the row as it is now.
+    const clickCell = async (name, selector) => {
+        for (let turn = 0; ; turn++) {
+            try { await (await cellHandle(name, selector)).click(); return; }
+            catch (error) { if (turn >= 3 || !/detached/i.test(String(error))) throw error; await sleep(250); }
+        }
+    };
     const write = async (name, kind, value) => {
         const input = await cellHandle(name, `input[data-kind="${kind}"]`);
         await input.click();
@@ -160,7 +168,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
         && (await text('editNote')).endsWith('짝인 Realm 아이디 "kim"도 같이 채웠습니다.'), `${makers('Bot 0010')} / ${await text('editNote')}`);
 
     // --- the makers window for several picked bots: the pair fills only the boxes that are empty
-    for (const name of ['Bot 0011', 'Bot 0012']) await (await cellHandle(name, 'td:nth-child(9)')).click();
+    for (const name of ['Bot 0011', 'Bot 0012']) await clickCell(name, 'td:nth-child(9)');
     await press('#makersButton');
     await page.waitForFunction(() => document.getElementById('makersDialog').open);
     await page.$eval('#makerCommunity', box => { box.value = ''; box.dispatchEvent(new Event('input')); });
@@ -241,7 +249,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
         && makers(third) === 'choi/민수' && makers(first) === 'lee/-' && (await cellState(third, 'realm')) === 'choi' && (await cellState(first, 'community')) === '-' && (await cellState(first, 'realm')) === 'lee',
         `${queued.join(' | ')} → ${makers(third)} ${makers(first)} | ${await cellState(third, 'realm')} | ${await cellState(first, 'community')}`);
     // with several bots picked, a cell of a picked line still asks how far to go — also while another cell is being saved
-    for (const name of [first, second]) await (await cellHandle(name, 'td.check input')).click();
+    for (const name of [first, second]) await clickCell(name, 'td.check input');
     await sleep(400);
     await write(third, 'realm', 'x1');
     await write(first, 'community', '바꿈');

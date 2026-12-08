@@ -3,7 +3,7 @@
 //   · 네 단추(폴더 · 태그 · 정렬 · 옵션): 처음에는 접혀 있고, 누르면 하나씩 펼쳐지고, 단추에 지금 값이 적히고, 펼쳐 둔 것을 기억하는지
 //   · 정렬: 쓰는 순서대로 놓였는지, 쓰고 있는 정렬을 한 번 더 누르면 뒤집히는지(▲/▼), 다른 정렬은 보통 방향으로 시작하는지
 //   · 카드 크기: 넓은 화면에서 한 줄에 작게 10 · 중간 5 · 크게 3장, 폰에서는 4 · 3 · 2장, 작게는 그림과 이름만, 기억하는지
-//   · 옵션: 태그 관리 · 만든 사람 · 모듈 · 플러그인 · 보관함으로 옮기기 · 보관함 열기. "모듈"이 앱의 원래 관리 화면을 여는지
+//   · 옵션: 태그 관리 · 만든 사람 · 모듈 · 플러그인 · 보관함으로 옮기기 · 보관함 열기. "모듈"이 옆 창을 열고, 거기서 앱의 원래 관리 화면으로 갈 수 있는지
 //   · 보관함으로 옮기기: 고르는 중에는 카드를 눌러도 열리지 않고 골라지는지, 옮기면 앱이 스스로 다시 불러와지고 그 작품이 없고
 //     보관함에 있으며 알림이 뜨는지, 그 뒤 앱이 저장 충돌 없이 그대로 쓰이는지. (서버는 평소 방식: 옮긴 뒤 정리는 나중에)
 //   · 들어갈 때의 진행 표시: 느린 선(가짜)에서 받은 양·속도가 보이는지, 두 번째에는 지난번 크기에 견준 %와 남은 시간이 보이는지,
@@ -112,8 +112,11 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('옵션 holds tag and maker management, modules, plugins, moving to the archive and the link to the archive', tools === '태그 관리 | 만든 사람 | 모듈 | 플러그인 | 보관함으로 옮기기 | 보관함 열기'
         && (await page.$eval('[data-easy-home-archive]', link => link.getAttribute('href') + ' ' + link.getAttribute('target'))) === '/bangju/archive _blank', tools);
     await press('[data-easy-home-modules]');
+    const modulePanel = await until(async () => !!(await page.$('[data-easy-side] [data-easy-addons="modules"]')), 6000);
+    ok('"모듈" opens the list of modules in a side panel, and the easy home stays', modulePanel === true && !!(await page.$('[data-easy-shell]')));
+    await press('[data-easy-addons-manage]');
     const moduleScreen = await until(async () => !(await page.$('[data-easy-shell]')) && !!(await page.$('.settings-page')), 10000);
-    ok('"모듈" opens the app\'s own module management', moduleScreen === true);
+    ok('its "자세한 관리 열기" opens the app\'s own module management', moduleScreen === true);
     ok('the app opens again (back on the easy home)', await open());
     await sleep(600);
 

@@ -1,12 +1,12 @@
 <script lang="ts">
-    import { ArrowLeftIcon, CheckIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, SettingsIcon, TagsIcon, UserRoundCogIcon } from '@lucide/svelte'
+    import { ArrowLeftIcon, CheckIcon, CopyPlusIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, TagsIcon, UserRoundCogIcon } from '@lucide/svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
     import { defaultPersonaId, listPersonaChoices, saveWorkEdit } from 'src/ts/easyMode/chatStart'
     import { formatPreviewTime, toChatPreviewText } from 'src/ts/risubard/chatPreviewText'
     import { loadChatPreview } from 'src/ts/risubard/chatPreview'
-    import { alertInput, alertSelect } from 'src/ts/alert'
+    import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
     import { NO_FOLDER, folderOfWorks, listFolders, moveWorkToFolder } from 'src/ts/easyMode/folders'
     import EasyImage from './EasyImage.svelte'
     import EasyNotes from './EasyNotes.svelte'
@@ -14,6 +14,11 @@
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
     import { makersLine } from 'src/ts/easyMode/makers'
+    import { easyPrefs } from 'src/ts/easyMode/state.svelte'
+    import { botToModuleQuestion, countBotToModule } from 'src/ts/easyMode/addons'
+    import { makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
+    import EasySidePanel from './EasySidePanel.svelte'
+    import EasyAddons from './EasyAddons.svelte'
 
     interface Props {
         chaId: string
@@ -29,12 +34,29 @@
     // 방주: this work's tags, edited in a sheet of their own.
     let editingTags = $state(false)
     let editingMakers = $state(false)
+    // 방주: this work's modules (RisuBard's own per-bot list), chosen in the side panel.
+    let addonsOpen = $state(false)
+    let addonsTab = $state<'modules' | 'plugins'>('modules')
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    const topLeft = $derived(easyPrefs.topButtons === 'left')
 
     const chara = $derived(DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined)
     const work = $derived(chara ? toEasyWork(chara, DBState.db.characters.indexOf(chara)) : undefined)
     const userName = $derived(DBState.db.username || '나')
     const situations = $derived(chara ? listStartSituations(chara, { user: userName }) : [])
     const personas = $derived(listPersonaChoices(chara))
+    // 방주: modules tied to this bot. An id whose module is no longer in the app is counted apart (it does nothing).
+    const tiedIds = $derived(chara?.modules ?? [])
+    const tiedHere = $derived(tiedIds.filter((id) => (DBState.db.modules ?? []).some((module) => module.id === id || module.namespace === id)).length)
+    const tiedGone = $derived(tiedIds.length - tiedHere)
+
+    async function toModule() {
+        if (!chara) return
+        if (!await alertConfirm(botToModuleQuestion(chara.name, countBotToModule(chara)))) return
+        const made = makeModuleFromBot(chaId)
+        if (made) notifySuccess(`모듈 "${made.name}"을(를) 만들었습니다. 꺼진 채로 모듈 목록에 있습니다.`)
+        else notifyError('모듈로 만들지 못했습니다.')
+    }
 
     // The work's folder (RisuAI's own folder list).
     const folders = $derived(work ? listFolders(DBState.db.characterOrder, [work]) : [])
@@ -130,11 +152,13 @@
 {:else}
 <div class="relative flex h-full w-full flex-col" data-easy-detail={chaId}>
     <header class="absolute inset-x-0 top-0 z-10 flex h-14 items-center gap-2 px-2 md:static md:border-b md:border-darkborderc">
-        <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full bg-darkbg/80 backdrop-blur-sm hover:bg-selected md:bg-transparent" aria-label="뒤로" onclick={onBack}>
+        <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full bg-darkbg/80 backdrop-blur-sm hover:bg-selected md:bg-transparent" aria-label="뒤로" style:order={topLeft ? -2 : undefined} onclick={onBack}>
             <ArrowLeftIcon size={20} />
         </button>
         <span class="hidden min-w-0 flex-1 truncate text-base font-semibold md:block">{work.name}</span>
         <span class="flex-1 md:hidden"></span>
+        <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 뒤로 단추 바로 옆으로 온다. -->
+        <div class="flex shrink-0 items-center gap-2" style:order={topLeft ? -1 : undefined} data-easy-top-actions={topLeft ? 'left' : 'right'}>
         {#if work.siteBased && onEditSite}
             <!-- 방주: a site-based work is edited in the same fields it was made in. -->
             <button type="button" class="flex h-10 items-center gap-1.5 rounded-full bg-darkbg/80 px-3 text-sm backdrop-blur-sm hover:bg-selected" data-easy-edit-site onclick={onEditSite}>
@@ -142,10 +166,11 @@
                 사이트 프롬 고치기
             </button>
         {/if}
-        <button type="button" class="flex h-10 items-center gap-1.5 rounded-full bg-darkbg/80 px-3 text-sm backdrop-blur-sm hover:bg-selected" onclick={onEdit}>
+        <button type="button" class="flex h-10 items-center gap-1.5 rounded-full bg-darkbg/80 px-3 text-sm backdrop-blur-sm hover:bg-selected" data-easy-work-settings onclick={onEdit}>
             <SettingsIcon size={16} />
             작품 설정
         </button>
+        </div>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-28" data-easy-detail-scroll>
@@ -188,6 +213,18 @@
                     <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-edit-tags onclick={() => { editingTags = true }}>
                         <TagsIcon size={12} class="shrink-0" />
                         {work.tags.length ? '태그 고치기' : '태그 넣기'}
+                    </button>
+                </div>
+
+                <!-- 방주: 이 봇에 묶인 모듈(RisuBard의 봇별 모듈 목록)과, 이 작품으로 모듈 만들기. -->
+                <div class="mt-2 flex flex-wrap items-center gap-1.5" data-easy-work-addons>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-work-modules onclick={() => { addonsTab = 'modules'; addonsOpen = true }}>
+                        <PuzzleIcon size={12} class="shrink-0" />
+                        {tiedHere ? `묶인 모듈 ${tiedHere}개` : '모듈 묶기'}{tiedGone ? ` (없어진 모듈 ${tiedGone}개)` : ''}
+                    </button>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-work-to-module onclick={toModule}>
+                        <CopyPlusIcon size={12} class="shrink-0" />
+                        모듈로 만들기
                     </button>
                 </div>
 
@@ -309,6 +346,12 @@
         </div>
     </footer>
 </div>
+{#if addonsOpen}
+    <EasySidePanel label="모듈 · 플러그인" wide onClose={() => { addonsOpen = false }}>
+        <EasyAddons bind:tab={addonsTab} {chaId} onClose={() => { addonsOpen = false }} />
+    </EasySidePanel>
+{/if}
+
 {#if editingTags}
     <EasySheet title="태그 고치기 · {work.name}" onClose={() => { editingTags = false }}>
         <EasyTagManager only={chaId} />

@@ -38,6 +38,12 @@ export interface EasyPrefs {
      * 'all' unfolds them all at once: it cannot be chosen on the screen (the automatic tests use it).
      */
     homePanel: '' | 'folder' | 'tag' | 'sort' | 'tools' | 'all'
+    /**
+     * 방주: which end of the top row the buttons of the easy screens sit at (home: 작품 추가 · 설정,
+     * work page: 작품 설정, chat: 세이브 · 메뉴). 'left' moves them out of the top right corner, where
+     * some plugins float a badge of their own. The side panel opens from the same side.
+     */
+    topButtons: 'right' | 'left'
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -48,6 +54,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     homeFlip: false,
     homeCardSize: 'm',
     homePanel: '',
+    topButtons: 'right',
 }
 
 export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
@@ -63,6 +70,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             homeFlip: value.homeFlip === true,
             homeCardSize: value.homeCardSize === 's' || value.homeCardSize === 'l' ? value.homeCardSize : 'm',
             homePanel: value.homePanel === 'folder' || value.homePanel === 'tag' || value.homePanel === 'sort' || value.homePanel === 'tools' || value.homePanel === 'all' ? value.homePanel : '',
+            topButtons: value.topButtons === 'left' ? 'left' : 'right',
         }
     } catch {
         return { ...defaultEasyPrefs }

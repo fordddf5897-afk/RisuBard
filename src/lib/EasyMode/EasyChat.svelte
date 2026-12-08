@@ -5,7 +5,7 @@
     import { untrack } from 'svelte'
     import {
         ArrowLeftIcon, BookMarkedIcon, BookOpenIcon, BrushIcon, FolderOpenIcon, ListIcon, LoaderCircleIcon,
-        MenuIcon, PaletteIcon, PlusIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
+        MenuIcon, PaletteIcon, PlugIcon, PlusIcon, PuzzleIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
     } from '@lucide/svelte'
     import { DBState, openPersonaManager, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { doingChat } from 'src/ts/process/generationState'
@@ -18,6 +18,8 @@
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
     import EasyImage from './EasyImage.svelte'
     import EasyNoteSwitches from './EasyNoteSwitches.svelte'
+    import EasySidePanel from './EasySidePanel.svelte'
+    import EasyAddons from './EasyAddons.svelte'
 
     interface Props {
         onBack: () => void
@@ -33,12 +35,25 @@
     const chat = $derived(chara?.chats?.[chara.chatPage])
 
     let menuOpen = $state(false)
+    // 방주: the menu, or the list of modules and plugins inside the same side panel.
+    let menuView = $state<'menu' | 'addons'>('menu')
+    let addonsTab = $state<'modules' | 'plugins'>('modules')
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    const topLeft = $derived(easyPrefs.topButtons === 'left')
+    const modulesOn = $derived((DBState.db.enabledModules ?? []).length + (chara?.modules ?? []).length)
+    const pluginsOn = $derived((DBState.db.plugins ?? []).filter((plugin) => plugin.enabled).length)
+
+    function openAddons(tab: 'modules' | 'plugins') {
+        addonsTab = tab
+        menuView = 'addons'
+    }
     let illustrating = $state(false)
     // Replies already handled in this visit, so a re-render never draws twice.
     const illustrated = new Set<string>()
 
     function close(after?: () => void) {
         menuOpen = false
+        menuView = 'menu'
         after?.()
     }
 
@@ -89,7 +104,7 @@
 
 <div class="flex h-full w-full flex-col" data-easy-chat>
     <header class="flex h-14 shrink-0 items-center gap-2 border-b border-darkborderc bg-bgcolor px-2">
-        <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="뒤로" onclick={onBack}>
+        <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="뒤로" style:order={topLeft ? -2 : undefined} onclick={onBack}>
             <ArrowLeftIcon size={20} />
         </button>
         {#if chara}
@@ -107,14 +122,17 @@
                 삽화 그리는 중
             </span>
         {/if}
-        <!-- 방주(S8): 프리셋 노트 스위치. 노트가 있는 사이트 기반 작품에서만 단추가 보인다. -->
-        <EasyNoteSwitches />
-        <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="세이브" title="세이브" onclick={() => requestSaveSlots('save')}>
-            <SaveIcon size={19} />
-        </button>
-        <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="메뉴" aria-expanded={menuOpen} onclick={() => { menuOpen = true }}>
-            <MenuIcon size={20} />
-        </button>
+        <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 뒤로 단추 바로 옆으로 온다(오른쪽 위에 뜨는 플러그인 표시에 가려지지 않게). -->
+        <div class="flex shrink-0 items-center gap-2" class:flex-row-reverse={topLeft} style:order={topLeft ? -1 : undefined} data-easy-top-actions={topLeft ? 'left' : 'right'}>
+            <!-- 방주(S8): 프리셋 노트 스위치. 노트가 있는 사이트 기반 작품에서만 단추가 보인다. -->
+            <EasyNoteSwitches />
+            <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="세이브" title="세이브" onclick={() => requestSaveSlots('save')}>
+                <SaveIcon size={19} />
+            </button>
+            <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="메뉴" aria-expanded={menuOpen} data-easy-chat-menu onclick={() => { menuOpen = true }}>
+                <MenuIcon size={20} />
+            </button>
+        </div>
     </header>
 
     <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-lorebook-dock-host>
@@ -125,57 +143,70 @@
 </div>
 
 {#if menuOpen}
-    <div class="fixed inset-0 z-40 flex justify-end bg-overlay/60" role="presentation">
-        <button type="button" class="absolute inset-0 cursor-default" aria-label="메뉴 닫기" onclick={() => close()}></button>
-        <nav class="relative flex h-full w-[min(20rem,88vw)] flex-col overflow-y-auto border-l border-darkborderc bg-bgcolor text-textcolor shadow-xl" aria-label="채팅 메뉴">
+    <EasySidePanel label="채팅 메뉴" wide={menuView === 'addons'} onClose={() => close()}>
+        {#if menuView === 'addons'}
+            <EasyAddons bind:tab={addonsTab} chaId={chara?.chaId ?? ''} inChat onBack={() => { menuView = 'menu' }} onClose={() => close()} />
+        {:else}
             <div class="flex h-14 shrink-0 items-center gap-2 border-b border-darkborderc px-4">
                 <span class="flex-1 text-base font-semibold">메뉴</span>
                 <button type="button" class="flex h-9 w-9 items-center justify-center rounded-full hover:bg-selected" aria-label="닫기" onclick={() => close()}>
                     <XIcon size={18} />
                 </button>
             </div>
-
-            <div class="easy-menu-group">
-                <p class="easy-menu-label">대화</p>
-                <button type="button" class="easy-menu-item" onclick={() => close(onNewChat)}><PlusIcon size={18} />새 대화 (시작 상황 고르기)</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(onOpenChats)}><ListIcon size={18} />대화 목록 · 채팅 설정</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('save'))}><SaveIcon size={18} />세이브</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('load'))}><FolderOpenIcon size={18} />불러오기</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(requestQuickSave)}><ZapIcon size={18} />빠른 세이브</button>
-            </div>
-
-            <div class="easy-menu-group">
-                <p class="easy-menu-label">기억 · 설정집</p>
-                <button type="button" class="easy-menu-item" onclick={() => close(requestMemoryWiki)}><BookOpenIcon size={18} />메모리 위키 (BardWiki)</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => onOpenEditor(3))}><BookMarkedIcon size={18} />로어북 · Grimoire</button>
-            </div>
-
-            <div class="easy-menu-group">
-                <p class="easy-menu-label">작품</p>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => onOpenEditor(0))}><SettingsIcon size={18} />작품 설정</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => openPersonaManager.set(true))}><UserRoundIcon size={18} />페르소나</button>
-            </div>
-
-            <div class="easy-menu-group">
-                <p class="easy-menu-label">삽화 (NovelAI)</p>
-                <div class="easy-menu-item">
-                    <WandSparklesIcon size={18} />
-                    <span class="min-w-0 flex-1">
-                        자동 삽화
-                        <span class="block text-xs text-textcolor2">답변 {easyPrefs.illustrateEvery}개마다 한 장</span>
-                    </span>
-                    <ShSwitch checked={easyPrefs.autoIllustrate} ariaLabel="자동 삽화" onCheckedChange={setAutoIllustrate} />
+            <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-chat-menu-list>
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">대화</p>
+                    <button type="button" class="easy-menu-item" onclick={() => close(onNewChat)}><PlusIcon size={18} />새 대화 (시작 상황 고르기)</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(onOpenChats)}><ListIcon size={18} />대화 목록 · 채팅 설정</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('save'))}><SaveIcon size={18} />세이브</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('load'))}><FolderOpenIcon size={18} />불러오기</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(requestQuickSave)}><ZapIcon size={18} />빠른 세이브</button>
                 </div>
-                <button type="button" class="easy-menu-item" disabled={illustrating || !chat?.message?.length} onclick={() => close(() => void illustrate(true))}><BrushIcon size={18} />마지막 답변 지금 그리기</button>
-            </div>
 
-            <div class="easy-menu-group">
-                <p class="easy-menu-label">화면</p>
-                <button type="button" class="easy-menu-item" onclick={() => close(onOpenSettings)}><PaletteIcon size={18} />간편 모드 설정 · 스킨</button>
-                <button type="button" class="easy-menu-item" onclick={() => close(() => settingsOpen.set(true))}><SettingsIcon size={18} />전체 설정</button>
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">기억 · 설정집</p>
+                    <button type="button" class="easy-menu-item" onclick={() => close(requestMemoryWiki)}><BookOpenIcon size={18} />메모리 위키 (BardWiki)</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => onOpenEditor(3))}><BookMarkedIcon size={18} />로어북 · Grimoire</button>
+                </div>
+
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">작품</p>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => onOpenEditor(0))}><SettingsIcon size={18} />작품 설정</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => openPersonaManager.set(true))}><UserRoundIcon size={18} />페르소나</button>
+                </div>
+
+                <!-- 방주: 모듈·플러그인. 누르면 이 옆 창 안에서 목록으로 바뀐다(켜고 끄기, 이 봇에 묶기). -->
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">모듈 · 플러그인</p>
+                    <button type="button" class="easy-menu-item" data-easy-menu-modules onclick={() => openAddons('modules')}>
+                        <PuzzleIcon size={18} /><span class="min-w-0 flex-1">모듈</span><span class="text-xs text-textcolor2">{modulesOn ? `${modulesOn}개 켬` : '켠 것 없음'}</span>
+                    </button>
+                    <button type="button" class="easy-menu-item" data-easy-menu-plugins onclick={() => openAddons('plugins')}>
+                        <PlugIcon size={18} /><span class="min-w-0 flex-1">플러그인</span><span class="text-xs text-textcolor2">{pluginsOn ? `${pluginsOn}개 켬` : '켠 것 없음'}</span>
+                    </button>
+                </div>
+
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">삽화 (NovelAI)</p>
+                    <div class="easy-menu-item">
+                        <WandSparklesIcon size={18} />
+                        <span class="min-w-0 flex-1">
+                            자동 삽화
+                            <span class="block text-xs text-textcolor2">답변 {easyPrefs.illustrateEvery}개마다 한 장</span>
+                        </span>
+                        <ShSwitch checked={easyPrefs.autoIllustrate} ariaLabel="자동 삽화" onCheckedChange={setAutoIllustrate} />
+                    </div>
+                    <button type="button" class="easy-menu-item" disabled={illustrating || !chat?.message?.length} onclick={() => close(() => void illustrate(true))}><BrushIcon size={18} />마지막 답변 지금 그리기</button>
+                </div>
+
+                <div class="easy-menu-group">
+                    <p class="easy-menu-label">화면</p>
+                    <button type="button" class="easy-menu-item" onclick={() => close(onOpenSettings)}><PaletteIcon size={18} />간편 모드 설정 · 스킨</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(() => settingsOpen.set(true))}><SettingsIcon size={18} />전체 설정</button>
+                </div>
             </div>
-        </nav>
-    </div>
+        {/if}
+    </EasySidePanel>
 {/if}
 
 <style>

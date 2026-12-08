@@ -5,7 +5,6 @@
     import { alertConfirm, alertInput, alertNormal } from 'src/ts/alert'
     import { HOME_SORTS, filterWorks, flipWorks, listWorks, popularTags, pressSort, recentlyPlayed, sortArrow, sortEnd, sortWorks, type EasyWork, type EasyWorkSort } from 'src/ts/easyMode/works'
     import { MOVED_NOTE_KEY, moveWorksToArchive } from 'src/ts/easyMode/archiveMove'
-    import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { NO_FOLDER, countWithoutFolder, createFolder, filterByFolder, folderNameProblem, listFolders } from 'src/ts/easyMode/folders'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
     import { ARCHIVE_PATH, archiveAvailable, easyPrefs, easyView, saveEasyPrefs, setEasyModeEnabled } from 'src/ts/easyMode/state.svelte'
@@ -13,6 +12,8 @@
     import EasyWorkCard from './EasyWorkCard.svelte'
     import EasyImage from './EasyImage.svelte'
     import EasySheet from './EasySheet.svelte'
+    import EasySidePanel from './EasySidePanel.svelte'
+    import EasyAddons from './EasyAddons.svelte'
     import EasyFolderEditor from './EasyFolderEditor.svelte'
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
@@ -57,6 +58,15 @@
     let managingTags = $state(false)
     // 방주: tags that are really a community id or a Realm id are moved into the "who made it" values here.
     let managingMakers = $state(false)
+    // 방주: 모듈·플러그인 목록(옆 창). 홈에서는 봇이 정해지지 않아 "전체" 켜고 끄기만 있다.
+    let addonsOpen = $state(false)
+    let addonsTab = $state<'modules' | 'plugins'>('modules')
+    function openAddons(tab: 'modules' | 'plugins') {
+        addonsTab = tab
+        addonsOpen = true
+    }
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    const topLeft = $derived(easyPrefs.topButtons === 'left')
     // 방주: bots downloaded from Realm inside the app get the entry's "by" name as their Realm id, where none is written.
     // Looked at when the home opens and when a bot is added. (The toast is raised directly: the app's notify helpers
     // also close a progress window that may be open, which a background step must not do.)
@@ -212,14 +222,17 @@
             <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full text-textcolor2 hover:bg-selected hover:text-textcolor" aria-label="기존 화면으로" title="기존 화면으로" data-easy-open-classic onclick={() => setEasyModeEnabled(false)}>
                 <HouseIcon size={20} />
             </button>
-            <span class="flex-1"></span>
-            <button type="button" class="flex h-10 items-center gap-1 rounded-full bg-primary px-3 text-sm font-semibold text-accenttext hover:opacity-90" data-easy-add-work onclick={onAddWork}>
-                <PlusIcon size={18} />
-                <span>작품 추가</span>
-            </button>
-            <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full hover:bg-selected" aria-label="간편 모드 설정" onclick={onOpenSettings}>
-                <SettingsIcon size={20} />
-            </button>
+            <span class="flex-1" style:order={topLeft ? 1 : undefined}></span>
+            <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 제목 옆으로 온다. -->
+            <div class="flex items-center gap-2" data-easy-top-actions={topLeft ? 'left' : 'right'}>
+                <button type="button" class="flex h-10 items-center gap-1 rounded-full bg-primary px-3 text-sm font-semibold text-accenttext hover:opacity-90" data-easy-add-work onclick={onAddWork}>
+                    <PlusIcon size={18} />
+                    <span>작품 추가</span>
+                </button>
+                <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full hover:bg-selected" aria-label="간편 모드 설정" data-easy-home-settings onclick={onOpenSettings}>
+                    <SettingsIcon size={20} />
+                </button>
+            </div>
         </div>
         <div class="mx-auto max-w-6xl px-4 pb-3">
             <label class="flex h-11 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-4 focus-within:border-borderc">
@@ -314,10 +327,10 @@
                             <button type="button" class="easy-chip" class:is-active={siteOnly} aria-pressed={siteOnly} data-easy-site-only onclick={() => { siteOnly = !siteOnly }}>사이트 기반 {siteCount}</button>
                         {/if}
                     {/if}
-                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-modules onclick={() => openSettings(SettingsRoute.Module)}>
+                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-modules onclick={() => openAddons('modules')}>
                         <PuzzleIcon size={14} class="-mt-0.5 mr-1 inline" />모듈
                     </button>
-                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-plugins onclick={() => openSettings(SettingsRoute.Plugin)}>
+                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-plugins onclick={() => openAddons('plugins')}>
                         <PlugIcon size={14} class="-mt-0.5 mr-1 inline" />플러그인
                     </button>
                     {#if archiveAvailable}
@@ -422,6 +435,12 @@
             </button>
         </div>
     </div>
+{/if}
+
+{#if addonsOpen}
+    <EasySidePanel label="모듈 · 플러그인" wide onClose={() => { addonsOpen = false }}>
+        <EasyAddons bind:tab={addonsTab} onClose={() => { addonsOpen = false }} />
+    </EasySidePanel>
 {/if}
 
 {#if editingFolder}

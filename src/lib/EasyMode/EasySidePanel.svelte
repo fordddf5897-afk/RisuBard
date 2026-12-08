@@ -1,0 +1,35 @@
+<script lang="ts">
+    // 방주: 옆에서 나오는 창의 틀. 윗줄 단추가 있는 쪽에서 나온다(간편 모드 설정의 "윗줄 단추 자리").
+    import type { Snippet } from 'svelte'
+    import { easyPrefs } from 'src/ts/easyMode/state.svelte'
+
+    interface Props {
+        label: string
+        /** Lists with switches need more room than a plain menu. */
+        wide?: boolean
+        onClose: () => void
+        children: Snippet
+    }
+
+    let { label, wide = false, onClose, children }: Props = $props()
+    const left = $derived(easyPrefs.topButtons === 'left')
+
+    function onKeydown(event: KeyboardEvent) {
+        if (event.key === 'Escape') onClose()
+    }
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<div class="fixed inset-0 z-40 flex bg-overlay/60" class:justify-end={!left} class:justify-start={left} role="presentation" data-easy-side={left ? 'left' : 'right'}>
+    <button type="button" class="absolute inset-0 cursor-default" aria-label="닫기" onclick={onClose}></button>
+    <nav
+        class="relative flex h-full flex-col overflow-hidden border-darkborderc bg-bgcolor text-textcolor shadow-xl"
+        class:border-l={!left}
+        class:border-r={left}
+        style:width={wide ? 'min(27rem, 94vw)' : 'min(20rem, 88vw)'}
+        aria-label={label}
+    >
+        {@render children()}
+    </nav>
+</div>

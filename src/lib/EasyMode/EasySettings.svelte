@@ -26,6 +26,11 @@
         saveEasyPrefs()
     }
 
+    function setTopButtons(value: 'right' | 'left') {
+        easyPrefs.topButtons = value
+        saveEasyPrefs()
+    }
+
     function setAuto(value: boolean) {
         easyPrefs.autoIllustrate = value
         saveEasyPrefs()
@@ -159,6 +164,18 @@
             주소 끝에 <code>?classic</code>을 붙이면 이번만 기존 화면으로 열려요.
         </p>
         <button type="button" class="easy-action mt-3" onclick={() => setEasyModeEnabled(false)}><LayoutPanelLeftIcon size={16} />기존 화면으로 전환</button>
+
+        <!-- 방주: 윗줄 단추 자리. 오른쪽 위에 표시를 띄우는 플러그인이 단추를 가릴 때 왼쪽으로 옮긴다. -->
+        <div class="mt-5" data-easy-top-buttons>
+            <p class="text-sm font-semibold">윗줄 단추 자리</p>
+            <p class="mt-1 text-sm text-textcolor2">홈의 작품 추가·설정, 작품 화면의 작품 설정, 대화 화면의 세이브·메뉴 단추가 놓이는 쪽이에요. 플러그인이 화면 오른쪽 위에 띄우는 표시에 단추가 가려지면 왼쪽으로 옮기세요. 옆에서 나오는 메뉴도 같은 쪽에서 나와요.</p>
+            <div class="mt-2 inline-flex rounded-full bg-darkbg p-0.5 text-sm" role="group" aria-label="윗줄 단추 자리">
+                {#each [{ value: 'right', label: '오른쪽' }, { value: 'left', label: '왼쪽' }] as item (item.value)}
+                    <button type="button" class="rounded-full px-4 py-1.5" class:bg-selected={easyPrefs.topButtons === item.value} class:font-semibold={easyPrefs.topButtons === item.value} class:text-textcolor2={easyPrefs.topButtons !== item.value}
+                        aria-pressed={easyPrefs.topButtons === item.value} data-easy-top-buttons-choice={item.value} onclick={() => setTopButtons(item.value as 'right' | 'left')}>{item.label}</button>
+                {/each}
+            </div>
+        </div>
     </section>
 </div>
 

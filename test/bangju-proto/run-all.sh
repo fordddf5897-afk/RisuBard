@@ -86,6 +86,7 @@ if [ -n "$CHROME" ]; then
     start BANGJU_ARCHIVE_SETTLE=now BANGJU_LOOK_FETCH_LOCAL=1 && seeded && check "보관함 화면의 그림·카드로 봇 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-lookalike.cjs "$BASE" "$ROOT" 7993; finish
     start BANGJU_ARCHIVE_SETTLE=now BANGJU_GOOGLE_TRANSLATE_URL=http://127.0.0.1:7991 && seeded && check "보관함 화면의 번역 이름과 이름 번역(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-translate.cjs "$BASE" "$ROOT" 7991; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 단추 정리: 네 단추와 묶음(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-menus.cjs "$BASE" "$ROOT"; finish
+    start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 표의 칸 폭 끌어서 바꾸기, 표 보기의 맨 위 줄 폭(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-colwidth.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "내용이 똑같은 봇 알림(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-twins.cjs "$BASE"; finish
     start && seeded && check "무엇이 큰가 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-size.cjs "$BASE"; finish
     start && seeded && check "업데이트 확인 화면(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-update.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -94,6 +95,7 @@ if [ -n "$CHROME" ]; then
       if (cd "$REPO" && NODE_OPTIONS=--max-old-space-size=4096 node node_modules/vite/bin/vite.js build > "$WORK/build.log" 2>&1); then
         start BANGJU_ARCHIVE_SETTLE=now && node seed2.cjs "$BASE" 240 > /dev/null && check "간편 모드 화면(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "사이트 프롬으로 작품 만들기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-site.cjs "$BASE" "$ROOT"; finish
+        start BANGJU_ARCHIVE_SETTLE=now && seeded && check "간편 모드의 옆 창(모듈·플러그인), 봇에 모듈 묶기, 봇↔모듈 만들기, 윗줄 단추 자리(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-addons.cjs "$BASE" "$ROOT"; finish
         # (the server in its usual mode here: it tidies up after a move later, as on the NAS)
         start && node seed2.cjs "$BASE" 60 > /dev/null && check "간편 홈의 네 단추·카드 크기, 들어갈 때의 진행 표시, 간편 홈에서 보관함으로(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-home.cjs "$BASE" "$ROOT" 7995; finish
       else FAILED=$((FAILED + 1)); SUMMARY="$SUMMARY\n  실패  앱 짓기"; echo "=== 앱 짓기: 실패"; tail -30 "$WORK/build.log"; fi

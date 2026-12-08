@@ -201,6 +201,16 @@
      칸마다 더는 좁힐 수 없는 폭이 있어서, 창이 그보다도 좁으면 그때만 옆으로 밀어 본다: 이름 칸은 왼쪽에 붙어 있고, 밀어 보는 막대는
      화면 아래쪽에 늘 떠 있다(표의 맨 끝까지 내려가지 않아도 옆으로 밀 수 있다). 표의 칸은 "칸 고르기"로 뺄 수 있다. */
   .table-wide .page { max-width: none; }
+  /* 표 보기에서는 맨 위 줄(제목·검색)과 아래의 작업 줄도 목록과 같은 폭을 쓴다: 넓은 창에서 위만 가운데에 좁게 남지 않는다. */
+  .table-wide header.top .top-row, .table-wide .dock .inner { max-width: none; }
+  /* 칸 폭을 손으로 바꾸는 손잡이: 머리칸의 오른쪽 경계. 끌면 그 칸의 폭이 바뀌고, 두 번 누르면 자동으로 돌아간다. */
+  .sheet thead th:not(.title) { position: relative; }
+  .sheet thead th .grip { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; z-index: 2; }
+  .sheet thead th .grip::after { content: ''; position: absolute; top: 5px; bottom: 5px; right: 0; width: 1px; background: var(--line-strong); opacity: .7; }
+  .sheet thead th .grip:hover::after, .sheet thead th .grip.on::after { top: 0; bottom: 0; width: 3px; background: var(--accent); opacity: 1; }
+  .sheet thead th.set { box-shadow: inset 0 -2px 0 var(--accent); }
+  @media (hover: none), (pointer: coarse) { .sheet thead th .grip { width: 18px; } }
+  body.col-dragging, body.col-dragging * { cursor: col-resize !important; user-select: none !important; }
   .sheet-wrap { overflow-x: auto; scrollbar-width: none; }
   .sheet-wrap::-webkit-scrollbar { display: none; }
   .sheet td.title, .sheet th.title { position: sticky; left: 0; z-index: 1; background: var(--darkbg); }
@@ -1104,6 +1114,12 @@
         button.addEventListener('click', () => chooseSort(column.sort));
         cell.append(button);
       } else { cell.textContent = column.label; if (column.title) cell.title = column.title; }
+      const grip = document.createElement('span');
+      grip.className = 'grip';
+      grip.dataset.grip = column.key;
+      grip.title = '끌어서 칸의 폭을 바꿉니다. 두 번 누르면 자동 폭으로 돌아갑니다';
+      cell.append(grip);
+      if (sheetWidths[column.key]) cell.classList.add('set');
       line.append(cell);
     }
     const last = document.createElement('th');
@@ -1124,6 +1140,20 @@
   //   창이 min을 다 더한 것보다도 좁으면: 모두 min, 표가 창보다 넓어지고 옆으로 미는 막대가 나온다.
   // 브라우저에게 맡기지 않고 여기서 셈하는 까닭: 브라우저마다 표의 폭을 나누는 법이 달라서, 한 브라우저에서 맞아도 다른 데서 잘릴 수 있다.
   const SHEET_PIC = { s: 44, m: 70, l: 134 };
+  // 손으로 정한 칸 폭 { 칸: 픽셀 }. 이 브라우저에 기억한다. 정한 칸은 그 폭을 지키고, 나머지 칸이 남은 폭을 위의 방식으로 나눠 갖는다.
+  //   합이 창보다 넓어지면 칸을 찌그러뜨리지 않고 표가 창보다 넓어진다(옆으로 미는 막대가 나온다).
+  const SHEET_SET_MIN = 36, SHEET_SET_MAX = 1600;
+  const setWidthOf = value => Math.min(SHEET_SET_MAX, Math.max(SHEET_SET_MIN, Math.round(Number(value))));
+  let sheetWidths = {};
+  try {
+    const kept = JSON.parse(localStorage.getItem('bangju.sheetWidths') || '{}');
+    if (kept && typeof kept === 'object' && !Array.isArray(kept)) {
+      for (const column of SHEET_COLUMNS) if (Number.isFinite(Number(kept[column.key])) && Number(kept[column.key]) > 0) sheetWidths[column.key] = setWidthOf(kept[column.key]);
+    }
+  } catch {}
+  function keepSheetWidths() {
+    try { if (Object.keys(sheetWidths).length) localStorage.setItem('bangju.sheetWidths', JSON.stringify(sheetWidths)); else localStorage.removeItem('bangju.sheetWidths'); } catch {}
+  }
   function fitSheet() {
     const wrap = document.querySelector('#list .sheet-wrap');
     const table = wrap && wrap.querySelector('table.sheet');
@@ -1133,21 +1163,30 @@
     if (withPic) columns.push({ key: 'pic', min: SHEET_PIC[sheetPic] || 44, pref: SHEET_PIC[sheetPic] || 44 });
     for (const column of SHEET_COLUMNS) if (column.key === 'name' || !hiddenColumns.has(column.key)) columns.push(column);
     columns.push({ key: 'zoom', min: 40, pref: 40 });
+    const set = columns.map(column => sheetWidths[column.key] ? setWidthOf(sheetWidths[column.key]) : 0);
+    const free = columns.filter((column, at) => !set[at]);
+    const held = set.reduce((sum, width) => sum + width, 0);
     const room = wrap.clientWidth;
-    const least = columns.reduce((sum, column) => sum + column.min, 0);
-    const liked = columns.reduce((sum, column) => sum + column.pref, 0);
+    const rest = room - held;   // 손으로 정하지 않은 칸들이 쓸 수 있는 폭
+    const least = free.reduce((sum, column) => sum + column.min, 0);
+    const liked = free.reduce((sum, column) => sum + column.pref, 0);
+    // 남는 폭을 받을 칸: 늘어나는 칸(이름·폴더·태그·아이디)이 남아 있으면 그 칸들, 다 손으로 정했으면 글이 든 나머지 칸들.
+    const fixedKeys = new Set(['check', 'pic', 'zoom']);
+    let weightOf = column => column.grow || 0;
+    if (!free.some(weightOf)) weightOf = column => fixedKeys.has(column.key) ? 0 : column.pref;
+    const weight = free.reduce((sum, column) => sum + weightOf(column), 0);
     let widths;
-    if (room >= liked) {
-      const weight = columns.reduce((sum, column) => sum + (column.grow || 0), 0);
-      widths = columns.map(column => column.pref + (weight ? (room - liked) * (column.grow || 0) / weight : 0));
-    } else if (room > least) {
-      const share = (room - least) / (liked - least);
-      widths = columns.map(column => column.min + (column.pref - column.min) * share);
-    } else widths = columns.map(column => column.min);
-    // 소수점 아래를 버리고, 버린 만큼은 이름 칸에 준다(합이 창의 폭과 정확히 같아야 1픽셀도 넘치지 않는다).
+    if (rest >= liked) widths = columns.map((column, at) => set[at] || column.pref + (weight ? (rest - liked) * weightOf(column) / weight : 0));
+    else if (rest > least) {
+      const share = (rest - least) / (liked - least);
+      widths = columns.map((column, at) => set[at] || column.min + (column.pref - column.min) * share);
+    } else widths = columns.map((column, at) => set[at] || column.min);
+    // 소수점 아래를 버리고, 버린 만큼은 남는 폭을 받는 첫 칸에 준다(합이 창의 폭과 정확히 같아야 1픽셀도 넘치지 않는다).
     widths = widths.map(Math.floor);
-    const total = Math.max(room, least);
-    widths[columns.findIndex(column => column.key === 'name')] += total - widths.reduce((sum, width) => sum + width, 0);
+    const sum = widths.reduce((all, width) => all + width, 0);
+    const taker = columns.findIndex((column, at) => !set[at] && weightOf(column) > 0);
+    let total = sum;
+    if (taker >= 0 && rest >= least && sum < room) { widths[taker] += room - sum; total = room; }
     const group = table.querySelector('colgroup');
     group.textContent = '';
     for (const [at, column] of columns.entries()) {
@@ -1157,8 +1196,50 @@
       group.append(col);
     }
     table.style.width = total + 'px';
-    table.classList.toggle('tight', room < liked);
+    table.classList.toggle('tight', rest < liked);
+    for (const cell of table.querySelectorAll('thead th[data-col]')) cell.classList.toggle('set', Boolean(sheetWidths[cell.dataset.col]));
     fitSheetBar();
+  }
+  // 칸 폭 끌기: 머리칸의 손잡이를 잡고 좌우로 끈다(마우스·손가락 모두). 끄는 동안 바로바로 보이고, 놓으면 기억한다.
+  let gripDrag = null;
+  function gripStart(event) {
+    const grip = event.target.closest && event.target.closest('.sheet thead .grip');
+    if (!grip || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    const col = document.querySelector('#list table.sheet col[data-for="' + grip.dataset.grip + '"]');
+    if (!col) return;
+    event.preventDefault();
+    gripDrag = { key: grip.dataset.grip, id: event.pointerId, x: event.clientX, from: parseFloat(col.style.width) || 0, before: sheetWidths[grip.dataset.grip], moved: false, grip };
+    try { grip.setPointerCapture(event.pointerId); } catch {}
+    grip.classList.add('on');
+    document.body.classList.add('col-dragging');
+  }
+  function gripMove(event) {
+    if (!gripDrag || event.pointerId !== gripDrag.id) return;
+    const by = event.clientX - gripDrag.x;
+    if (!gripDrag.moved && Math.abs(by) < 3) return;
+    gripDrag.moved = true;
+    sheetWidths[gripDrag.key] = setWidthOf(gripDrag.from + by);
+    fitSheet();
+  }
+  // 손잡이를 끌지 않고 짧게 두 번 누르면(마우스·손가락 모두) 그 칸은 자동 폭으로 돌아간다.
+  // (브라우저의 dblclick에 기대지 않는다: 끄는 동안 글자가 골라지지 않게 누르는 순간의 기본 동작을 막는데, 그러면 dblclick이 오지 않는다.)
+  let gripTap = null;
+  function gripEnd(event) {
+    if (!gripDrag || event.pointerId !== gripDrag.id) return;
+    const drag = gripDrag;
+    gripDrag = null;
+    drag.grip.classList.remove('on');
+    document.body.classList.remove('col-dragging');
+    if (event.type === 'pointercancel') { if (drag.before) sheetWidths[drag.key] = drag.before; else delete sheetWidths[drag.key]; gripTap = null; fitSheet(); return; }
+    if (drag.moved) { gripTap = null; keepSheetWidths(); return; }
+    const now = Date.now();
+    if (gripTap && gripTap.key === drag.key && now - gripTap.at < 450) {
+      gripTap = null;
+      if (!sheetWidths[drag.key]) return;
+      delete sheetWidths[drag.key];
+      keepSheetWidths();
+      fitSheet();
+    } else gripTap = { key: drag.key, at: now };
   }
   // 표가 창보다 넓을 때 옆으로 미는 막대. 표 바로 아래에 있지만 화면 아래쪽에 붙어 떠 있어서, 표의 끝까지 내려가지 않아도 밀 수 있다.
   function sheetBar() {
@@ -1219,6 +1300,21 @@
       });
       line.append(box, column.label);
       menu.append(line);
+    }
+    const hint = document.createElement('p');
+    hint.className = 'note';
+    hint.id = 'widthsNote';
+    const setCount = Object.keys(sheetWidths).length;
+    hint.textContent = setCount ? '폭을 손으로 정한 칸 ' + setCount + '개(머리칸 아래 파란 줄)' : '칸 사이 경계를 끌면 폭이 바뀝니다';
+    menu.append(hint);
+    if (setCount) {
+      const reset = document.createElement('button');
+      reset.type = 'button';
+      reset.id = 'widthsReset';
+      reset.className = 'pop-button';
+      reset.textContent = '너비 모두 처음으로';
+      reset.addEventListener('click', () => { sheetWidths = {}; keepSheetWidths(); fitSheet(); openColumns(); });
+      menu.append(reset);
     }
     menu.classList.remove('hidden');
     $('columnsButton').setAttribute('aria-expanded', 'true');
@@ -4372,6 +4468,10 @@
   $('columnsButton').addEventListener('click', () => { if ($('columnsMenu').classList.contains('hidden')) openColumns(); else closeColumns(); });
   document.addEventListener('pointerdown', event => { if (!(event.target instanceof Element) || !event.target.closest('#columnsWrap')) closeColumns(); }, true);
   window.addEventListener('resize', fitSheet);
+  $('list').addEventListener('pointerdown', gripStart);
+  $('list').addEventListener('pointermove', gripMove);
+  $('list').addEventListener('pointerup', gripEnd);
+  $('list').addEventListener('pointercancel', gripEnd);
   applyColumns();
   $('pairFillChip').addEventListener('click', openPairs);
   $('nameFindChip').addEventListener('click', openNameFind);
