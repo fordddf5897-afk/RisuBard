@@ -1,8 +1,22 @@
 // Easy-mode switches and screen state. Preferences are per device (local storage),
 // so nothing is added to the RisuAI database and backups stay upstream-compatible.
 import { writable } from 'svelte/store'
-import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, type MenuDef } from '../stores.svelte'
+import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedStore, type MenuDef } from '../stores.svelte'
 import { isNodeServer } from '../platform'
+import { startStartupWatch } from './startupWatch'
+
+// 방주: 들어갈 때 얼마나 받았는지 보여 준다(지켜보기만 한다: startupWatch.ts). 이 파일은 앱의 코드가 처음 실행될 때
+// 함께 실행되므로(App.svelte가 불러온다), 앱이 저장 자료를 읽기 시작하기 전에 켜진다.
+if (isNodeServer) {
+    try {
+        startStartupWatch({
+            onLoaded: (done) => {
+                let off = () => {}
+                off = loadedStore.subscribe((loaded) => { if (loaded) { done(); setTimeout(() => off(), 0) } })
+            },
+        })
+    } catch { /* the app starts all the same, without the numbers */ }
+}
 
 const PREFS_KEY = 'risu-easy-mode:prefs:v1'
 
@@ -17,6 +31,13 @@ export interface EasyPrefs {
     homeSort: 'recent' | 'new' | 'name' | 'realm' | 'community'
     /** 방주: the home grid in the opposite order of the chosen sort. */
     homeFlip: boolean
+    /** 방주: how many cards go in a row of the home (on a wide screen: small 10, middle 5, large 3). */
+    homeCardSize: 's' | 'm' | 'l'
+    /**
+     * 방주: which of the four boxes of the home (폴더 · 태그 · 정렬 · 옵션) is unfolded; '' when all are folded.
+     * 'all' unfolds them all at once: it cannot be chosen on the screen (the automatic tests use it).
+     */
+    homePanel: '' | 'folder' | 'tag' | 'sort' | 'tools' | 'all'
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -25,6 +46,8 @@ export const defaultEasyPrefs: EasyPrefs = {
     illustrateEvery: 3,
     homeSort: 'recent',
     homeFlip: false,
+    homeCardSize: 'm',
+    homePanel: '',
 }
 
 export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
@@ -38,6 +61,8 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             illustrateEvery: Number.isInteger(every) && every >= 1 && every <= 50 ? every : defaultEasyPrefs.illustrateEvery,
             homeSort: value.homeSort === 'new' || value.homeSort === 'name' || value.homeSort === 'realm' || value.homeSort === 'community' ? value.homeSort : 'recent',
             homeFlip: value.homeFlip === true,
+            homeCardSize: value.homeCardSize === 's' || value.homeCardSize === 'l' ? value.homeCardSize : 'm',
+            homePanel: value.homePanel === 'folder' || value.homePanel === 'tag' || value.homePanel === 'sort' || value.homePanel === 'tools' || value.homePanel === 'all' ? value.homePanel : '',
         }
     } catch {
         return { ...defaultEasyPrefs }

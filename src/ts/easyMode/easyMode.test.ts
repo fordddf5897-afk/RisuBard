@@ -19,6 +19,12 @@ describe('easy-mode preferences', () => {
         expect(defaultEasyPrefs.homeFlip).toBe(false)
         expect(parseEasyPrefs(JSON.stringify({ homeFlip: true })).homeFlip).toBe(true)
         expect(parseEasyPrefs(JSON.stringify({ homeFlip: 'yes' })).homeFlip).toBe(false)
+        // 방주: the size of the home's cards and which of its four boxes is unfolded
+        expect(defaultEasyPrefs.homeCardSize).toBe('m')
+        expect(defaultEasyPrefs.homePanel).toBe('')
+        expect(parseEasyPrefs(JSON.stringify({ homeCardSize: 's', homePanel: 'sort' }))).toEqual({ ...defaultEasyPrefs, homeCardSize: 's', homePanel: 'sort' })
+        expect(parseEasyPrefs(JSON.stringify({ homeCardSize: 'huge', homePanel: 'everything' }))).toEqual(defaultEasyPrefs)
+        expect(parseEasyPrefs(JSON.stringify({ homePanel: 'all' })).homePanel).toBe('all')
     })
 
     test('URL switches override the saved mode', () => {

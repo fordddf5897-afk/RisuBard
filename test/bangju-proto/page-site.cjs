@@ -44,6 +44,15 @@ function png(red, green, blue) {
     page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
     page.on('dialog', dialog => dialog.accept().catch(() => {}));
     await page.setViewport({ width: 1100, height: 900, deviceScaleFactor: 1 });
+    // The four boxes of the home (폴더 · 태그 · 정렬 · 옵션) are folded at first; these tests press what is inside them,
+    // so they run with every box unfolded ("all": a value the screen itself cannot choose). page-easy-home.cjs looks at the folded home.
+    await page.evaluateOnNewDocument(() => {
+        try {
+            const key = 'risu-easy-mode:prefs:v1';
+            const kept = JSON.parse(localStorage.getItem(key) || '{}');
+            if (kept.homePanel !== 'all') localStorage.setItem(key, JSON.stringify({ ...kept, homePanel: 'all' }));
+        } catch {}
+    });
     async function open() {
         await page.goto(`${base}/?easy`, { waitUntil: 'domcontentloaded' });
         const end = Date.now() + 60000;

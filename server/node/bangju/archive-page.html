@@ -136,13 +136,14 @@
   @media (min-width: 640px) { .list.cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (min-width: 768px) { .list.cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .list.cards { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
-  /* 카드 크기: 넓은 화면에서 한 줄에 작게 10장 · 중간 5장(위의 것) · 크게 2장. 좁은 화면에서는 그 비율대로 줄인다. */
+  /* 카드 크기: 넓은 화면에서 한 줄에 작게 10장 · 중간 5장(위의 것) · 크게 3장. 좁은 화면에서는 그 비율대로 줄인다. */
   .list.cards.size-s { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 8px; }
   @media (min-width: 640px) { .list.cards.size-s { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
   @media (min-width: 768px) { .list.cards.size-s { grid-template-columns: repeat(8, minmax(0, 1fr)); } }
   @media (min-width: 1024px) { .list.cards.size-s { grid-template-columns: repeat(10, minmax(0, 1fr)); } }
   .list.cards.size-l { grid-template-columns: repeat(1, minmax(0, 1fr)); }
   @media (min-width: 640px) { .list.cards.size-l { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (min-width: 1024px) { .list.cards.size-l { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   /* 작은 카드: 그림과 이름만(태그와 용량은 표나 중간 크기에서 본다) */
   .list.cards.size-s .cover { border-radius: 9px; font-size: 20px; }
   .list.cards.size-s .name { font-size: 12px; }
@@ -388,7 +389,7 @@
       <button id="viewCards" type="button" aria-pressed="true">카드</button>
       <button id="viewTable" type="button" aria-pressed="false" title="엑셀처럼 한 줄에 봇 하나씩, 모든 정보를 한 표로 봅니다">표</button>
     </span>
-    <span class="seg" id="picSize" role="group" aria-label="크기" title="카드 보기: 한 줄에 놓이는 카드 수(넓은 화면에서 작게 10장 · 중간 5장 · 크게 2장). 표 보기: 표지 그림의 크기">
+    <span class="seg" id="picSize" role="group" aria-label="크기" title="카드 보기: 한 줄에 놓이는 카드 수(넓은 화면에서 작게 10장 · 중간 5장 · 크게 3장). 표 보기: 표지 그림의 크기">
       <button type="button" data-size="s" aria-pressed="false">작게</button>
       <button type="button" data-size="m" aria-pressed="true">중간</button>
       <button type="button" data-size="l" aria-pressed="false">크게</button>
@@ -1485,7 +1486,7 @@
   // 표의 그림 크기: 작게(s) · 중간(m) · 크게(l). 이 브라우저에 기억한다.
   let sheetPic = 's';
   try { const kept = localStorage.getItem('bangju.sheetPic'); if (kept === 'm' || kept === 'l') sheetPic = kept; } catch {}
-  // 카드 크기: 작게(s, 넓은 화면에서 한 줄에 10장) · 중간(m, 5장) · 크게(l, 2장). 이 브라우저에 기억한다.
+  // 카드 크기: 작게(s, 넓은 화면에서 한 줄에 10장) · 중간(m, 5장) · 크게(l, 3장). 이 브라우저에 기억한다.
   let cardSize = 'm';
   try { const kept = localStorage.getItem('bangju.cardSize'); if (kept === 's' || kept === 'l') cardSize = kept; } catch {}
   const bigCards = () => view === 'cards' && cardSize === 'l';

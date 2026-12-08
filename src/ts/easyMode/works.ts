@@ -195,6 +195,33 @@ export function flipWorks(sorted: readonly EasyWork[], sort: EasyWorkSort): Easy
     return [...sorted.filter((work) => work.makers[sort]).reverse(), ...sorted.filter((work) => !work.makers[sort])]
 }
 
+// 방주: 홈의 정렬 단추. 쓰고 있는 정렬을 한 번 더 누르면 뒤집힌다(보관함 화면과 같다).
+// 화살표는 지금 방향이다: ▲ 작은 것·앞선 것부터(가나다순), ▼ 큰 것·나중 것부터(최근 것부터).
+export const HOME_SORTS: { value: EasyWorkSort; label: string; usual: '▲' | '▼'; ends: [string, string] }[] = [
+    { value: 'recent', label: '최근 대화', usual: '▼', ends: ['최근에 대화한 것부터', '오래 안 쓴 것부터'] },
+    { value: 'name', label: '이름', usual: '▲', ends: ['가나다순', '가나다 거꾸로'] },
+    { value: 'realm', label: 'Realm별', usual: '▲', ends: ['가나다순', '가나다 거꾸로'] },
+    { value: 'community', label: '커뮤별', usual: '▲', ends: ['가나다순', '가나다 거꾸로'] },
+    { value: 'new', label: '최근 추가', usual: '▼', ends: ['최근에 추가한 것부터', '오래전에 추가한 것부터'] },
+]
+
+/** The arrow of a sort as it stands now. */
+export function sortArrow(sort: EasyWorkSort, flipped: boolean): '▲' | '▼' {
+    const usual = HOME_SORTS.find((item) => item.value === sort)?.usual ?? '▼'
+    return flipped ? (usual === '▲' ? '▼' : '▲') : usual
+}
+
+/** What a press on a sort button leads to: the sort in use is turned over, another starts the usual way round. */
+export function pressSort(current: { sort: EasyWorkSort; flipped: boolean }, pressed: EasyWorkSort): { sort: EasyWorkSort; flipped: boolean } {
+    return pressed === current.sort ? { sort: current.sort, flipped: !current.flipped } : { sort: pressed, flipped: false }
+}
+
+/** In words, for the button's hint. */
+export function sortEnd(sort: EasyWorkSort, flipped: boolean): string {
+    const ends = HOME_SORTS.find((item) => item.value === sort)?.ends ?? ['', '']
+    return ends[flipped ? 1 : 0]
+}
+
 function greetingPreview(text: string, names: { user: string; char: string }, maxLength: number): string {
     const plain = toChatPreviewText(text, names).replace(/\s+/g, ' ').trim()
     return plain.length > maxLength ? `${plain.slice(0, maxLength - 1)}…` : plain

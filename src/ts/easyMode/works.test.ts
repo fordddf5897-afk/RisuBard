@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
     EASY_META_KEY, filterWorks, firstLine, listStartSituations, listWorks, popularTags, readEasyMeta,
-    recentlyPlayed, sortWorks, withEasyMeta, withStartTitle, type EasyCharacterLike,
+    recentlyPlayed, sortWorks, withEasyMeta, withStartTitle, HOME_SORTS, pressSort, sortArrow, sortEnd, type EasyCharacterLike,
 } from './works'
 
 const char = (patch: Partial<EasyCharacterLike>): EasyCharacterLike => ({
@@ -99,4 +99,31 @@ describe('start situations', () => {
 test('firstLine truncates long text', () => {
     expect(firstLine('a'.repeat(60), 10)).toBe(`${'a'.repeat(9)}…`)
     expect(firstLine(undefined)).toBe('')
+})
+
+describe('the sort buttons of the home', () => {
+    test('are in the order they are used, the usual one first', () => {
+        expect(HOME_SORTS.map((item) => item.label)).toEqual(['최근 대화', '이름', 'Realm별', '커뮤별', '최근 추가'])
+    })
+
+    test('pressing the sort in use turns it over; another sort starts the usual way round', () => {
+        expect(pressSort({ sort: 'recent', flipped: false }, 'recent')).toEqual({ sort: 'recent', flipped: true })
+        expect(pressSort({ sort: 'recent', flipped: true }, 'recent')).toEqual({ sort: 'recent', flipped: false })
+        expect(pressSort({ sort: 'recent', flipped: true }, 'name')).toEqual({ sort: 'name', flipped: false })
+    })
+
+    test('the arrow tells which way it stands: ▲ from the first or smallest, ▼ from the latest or largest', () => {
+        expect(sortArrow('name', false)).toBe('▲')
+        expect(sortArrow('name', true)).toBe('▼')
+        expect(sortArrow('recent', false)).toBe('▼')
+        expect(sortArrow('recent', true)).toBe('▲')
+        expect(sortArrow('new', false)).toBe('▼')
+        expect(sortArrow('realm', false)).toBe('▲')
+    })
+
+    test('and in words, for the hint of the button', () => {
+        expect(sortEnd('recent', false)).toBe('최근에 대화한 것부터')
+        expect(sortEnd('recent', true)).toBe('오래 안 쓴 것부터')
+        expect(sortEnd('name', true)).toBe('가나다 거꾸로')
+    })
 })

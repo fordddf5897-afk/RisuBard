@@ -208,7 +208,7 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     await press('#picSize button[data-size="m"]');
     await sleep(300);
     ok('"작게" puts ten cards in a row (picture and name only), "크게" two, "중간" five; the choice is remembered', small.columns === 10 && small.list === 'list cards size-s' && small.kept === 's' && small.tags === 'none'
-        && large.columns === 2 && large.inRow === 2 && large.list === 'list cards size-l' && (await perRow()) === 5 && await page.evaluate(() => localStorage.getItem('bangju.cardSize')) === 'm',
+        && large.columns === 3 && large.inRow === 3 && large.list === 'list cards size-l' && (await perRow()) === 5 && await page.evaluate(() => localStorage.getItem('bangju.cardSize')) === 'm',
         `${JSON.stringify(small)} ${JSON.stringify(large)} ${await perRow()}`);
     await shot('look-wide');
     ok('no script error on the page', errors.length === 0, errors.join(' / '));

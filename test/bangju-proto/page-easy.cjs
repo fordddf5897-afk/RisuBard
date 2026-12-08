@@ -33,6 +33,15 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     // The app asks before leaving a page whose session another sign-in took over (the test's own API calls do that).
     page.on('dialog', dialog => dialog.accept().catch(() => {}));
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
+    // The four boxes of the home (폴더 · 태그 · 정렬 · 옵션) are folded at first; these tests press what is inside them,
+    // so they run with every box unfolded ("all": a value the screen itself cannot choose). page-easy-home.cjs looks at the folded home.
+    await page.evaluateOnNewDocument(() => {
+        try {
+            const key = 'risu-easy-mode:prefs:v1';
+            const kept = JSON.parse(localStorage.getItem(key) || '{}');
+            if (kept.homePanel !== 'all') localStorage.setItem(key, JSON.stringify({ ...kept, homePanel: 'all' }));
+        } catch {}
+    });
 
     // Opens the app in easy mode and signs in if asked.
     async function open() {
@@ -313,10 +322,12 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const tagBar = () => page.$eval('[data-easy-tag-message]', item => item.textContent.trim()).catch(() => '');
     const chosenCount = () => page.$eval('[data-easy-tag-count]', item => item.textContent.trim());
     const everyOnDisk = check => until(() => { const tags = savedTags(ten); return Object.keys(tags).length === 10 && ten.every(name => check(tags[name])) && tags; }, 20000);
-    const firstChip = await page.$eval('[data-easy-tags] button', button => button.textContent.trim());
+    // ("태그 관리" used to be the first chip of the tag row; it is the first of the options now)
+    const firstChip = await page.$eval('[data-easy-tools] button', button => button.textContent.trim());
+    const firstTag = await page.$eval('[data-easy-tags] button', button => button.textContent.trim());
     await page.$eval('[data-easy-tag-manage]', button => button.click());
     await page.waitForSelector('[data-easy-tag-manager="*"]', { timeout: 10000 });
-    ok('"태그 관리" is the first chip of the tag row and opens the tag screen', firstChip === '태그 관리' && await chosenCount() === '0개 고름', `${firstChip} / ${await chosenCount()}`);
+    ok('"태그 관리" is the first of the options and opens the tag screen; the tag row holds the tags alone', firstChip === '태그 관리' && firstTag === '전체' && await chosenCount() === '0개 고름', `${firstChip} / ${firstTag} / ${await chosenCount()}`);
     // known tags follow what is being typed: the matching ones first and marked, and one press (or Tab) finishes the tag
     const knownTitle = () => page.$eval('[data-easy-tag-known-title]', item => item.textContent.replace(/\s+/g, ' ').trim());
     const suggested = () => page.$$eval('[data-easy-tag-suggest]', list => list.map(item => ({ tag: item.dataset.easyTagSuggest, match: item.classList.contains('is-match') })));
@@ -423,21 +434,25 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await closeSheet();
     ok('the new tag is a chip on the home', !!(await until(() => page.$('[data-easy-tag="모험물"]'), 5000)));
 
-    // the home has the up-down button too, and remembers it
+    // the home's sort buttons: the one in use pressed once more turns the order upside down, and that is remembered
     const homeNames = () => page.$$eval('[data-easy-work-card]', list => list.map(card => card.querySelector('p').textContent.trim()));
+    const sortLabel = value => page.$eval(`[data-easy-sort="${value}"]`, button => button.textContent.trim());
     await typeInto('input[type=search]', 'Bot 001');
-    await page.$eval('[role=radiogroup][aria-label="정렬"] button:nth-child(3)', button => button.click());   // 이름순
+    await page.$eval('[data-easy-sort="name"]', button => button.click());
     await sleep(300);
     const homeForward = await homeNames();
-    await page.$eval('[data-easy-home-flip]', button => button.click());
+    const forwardLabel = await sortLabel('name');
+    await page.$eval('[data-easy-sort="name"]', button => button.click());
     await sleep(300);
     const homeFlipped = await homeNames();
+    const flippedLabel = await sortLabel('name');
     const remembered = await page.evaluate(() => Object.keys(localStorage).map(key => localStorage.getItem(key)).some(value => typeof value === 'string' && value.includes('"homeFlip":true')));
-    await page.$eval('[data-easy-home-flip]', button => button.click());
+    await page.$eval('[data-easy-sort="name"]', button => button.click());
     await sleep(300);
-    ok('the home\'s up-down button turns the chosen order upside down and is remembered', homeForward.length === 10 && homeForward[0] === 'Bot 0010' && homeFlipped.join() === [...homeForward].reverse().join() && remembered && (await homeNames()).join() === homeForward.join(),
-        `${homeForward[0]}…${homeForward.at(-1)} → ${homeFlipped[0]}…${homeFlipped.at(-1)}, remembered ${remembered}`);
-    await page.$eval('[role=radiogroup][aria-label="정렬"] button:nth-child(1)', button => button.click());   // back to 최근 대화
+    ok('the sort in use, pressed once more, turns the order upside down (its arrow shows which way) and is remembered; there is no separate button for it', homeForward.length === 10 && homeForward[0] === 'Bot 0010'
+        && homeFlipped.join() === [...homeForward].reverse().join() && remembered && (await homeNames()).join() === homeForward.join() && forwardLabel === '이름 ▲' && flippedLabel === '이름 ▼' && !(await page.$('[data-easy-home-flip]')),
+        `${homeForward[0]}…${homeForward.at(-1)} → ${homeFlipped[0]}…${homeFlipped.at(-1)}, ${forwardLabel} → ${flippedLabel}, remembered ${remembered}`);
+    await page.$eval('[data-easy-sort="recent"]', button => button.click());   // back to 최근 대화
     await typeInto('input[type=search]', '');
 
     // one work's tags, from its own page
@@ -503,7 +518,8 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('with "빼기" the tag leaves the work as it becomes its Realm id (saved by the app)', droppedSaid === '태그 "단독" → Realm 아이디: 바뀐 작품 1개. 그 태그는 뺐습니다.' && !!afterDrop && Object.keys(afterDrop).join() === 'Bot 0011',
         `${droppedSaid} / ${JSON.stringify(afterDrop)}`);
     await closeSheet();
-    const sortChip = async label => { await page.$$eval('[role=radiogroup][aria-label="정렬"] button', (items, wanted) => items.find(item => item.textContent.trim() === wanted).click(), label); await sleep(400); };
+    // (pressed only when it is not the sort in use: pressing that one again would turn it over)
+    const sortChip = async label => { await page.$$eval('[data-easy-sort]', (items, wanted) => { const hit = items.find(item => item.textContent.trim().replace(/ [▲▼]$/, '') === wanted); if (hit && hit.getAttribute('aria-pressed') !== 'true') hit.click(); }, label); await sleep(400); };
     await sortChip('Realm별');
     const byRealm = await homeNames();
     const cardLine = await page.$eval('[data-easy-card-makers]', item => item.textContent.trim()).catch(() => '');
