@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "방주 그림 찾기",
+  "version": "0.1.0",
+  "description": "웹 페이지의 그림을 여러 장 골라, 방주 보관함의 '그림·카드로 봇 찾기'에 한 번에 넣습니다.",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "방주에서 찾을 그림 고르기" },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
+}

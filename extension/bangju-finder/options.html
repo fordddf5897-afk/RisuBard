@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>방주 그림 찾기 — 설정</title>
+<style>
+  body { font: 15px/1.6 system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif; color: #e8eaf2; background: #1c1e2e; margin: 0; }
+  main { max-width: 640px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  p, li { color: #c5c9de; }
+  label { display: block; font-weight: 600; margin-top: 18px; }
+  input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; font: inherit; color: inherit; background: #262a40; border: 1px solid #4a4f6b; border-radius: 10px; }
+  button { margin-top: 12px; padding: 9px 18px; font: inherit; font-weight: 700; color: #fff; background: #5b8cff; border: 0; border-radius: 999px; cursor: pointer; }
+  #state { margin-top: 12px; min-height: 1.6em; color: #ffd98a; }
+  code { background: #262a40; padding: 1px 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>방주 그림 찾기</h1>
+  <p>웹 페이지의 그림을 여러 장 골라, 방주 보관함의 "그림·카드로 봇 찾기"에 한 번에 넣습니다.</p>
+
+  <label for="base">방주 주소</label>
+  <input id="base" type="url" placeholder="예: http://(NAS 주소):(포트)" autocomplete="off" spellcheck="false">
+  <p style="margin: 6px 0 0; font-size: 13px">방주를 여는 주소의 앞부분입니다. 보관함 화면의 주소에서 <code>/bangju/archive</code> 앞까지입니다. 원본과 시험용 사본은 포트가 다르니, 그림을 넣을 쪽의 주소를 적습니다.</p>
+  <button type="button" id="save">저장</button>
+  <div id="state" role="status"></div>
+
+  <h2>쓰는 법</h2>
+  <ol>
+    <li>그림이 있는 페이지에서 브라우저 위쪽의 확장 단추(방주 그림 찾기)를 누릅니다.</li>
+    <li>그림을 눌러 고릅니다(다시 누르면 풀립니다). "이 페이지 전부"도 있습니다.</li>
+    <li>아래 줄의 "방주에서 찾기"를 누릅니다. 보관함 화면에 찾기 창이 열립니다.</li>
+  </ol>
+
+  <h2>이 확장이 하는 일과 하지 않는 일</h2>
+  <ul>
+    <li>고른 그림을 이 브라우저가 직접 받아서, 열려 있는 방주 보관함 화면에 "파일을 끌어다 놓은 것"처럼 넣습니다.</li>
+    <li>방주의 비밀번호나 로그인 정보를 갖지 않습니다. 방주 서버에 직접 요청하지 않습니다.</li>
+    <li>그림과 주소를 방주 말고 다른 곳으로 보내지 않습니다.</li>
+    <li>위의 주소는 이 브라우저 안에만 저장됩니다.</li>
+  </ul>
+</main>
+<script src="options.js"></script>
+</body>
+</html>
