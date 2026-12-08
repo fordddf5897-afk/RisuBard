@@ -283,3 +283,31 @@ export function matchesUse(use: PluginUse, filter: '' | 'home' | 'chat' | 'other
     if (filter === 'chat') return use === 'chat' || use === 'both'
     return use === 'none' || use === 'unknown'
 }
+
+// ---- 플러그인 보관함 ----
+
+/** Is what the archive holds exactly what was sent? (compared as the text both are written as) */
+export function sameRecord(a: unknown, b: unknown): boolean {
+    if (a === undefined || b === undefined || a === null || b === null) return false
+    try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
+}
+
+/** Asked before plugins go to the archive. */
+export function archivePluginsQuestion(names: readonly string[], on: number): string {
+    const lines = [
+        `플러그인 ${names.length}개를 보관함으로 옮깁니다: ${namesLine(names)}`,
+        '',
+        '앱에서는 빠집니다. 코드와 설정값, 켜짐 여부는 그대로 NAS의 보관함에 남고, 이 창의 "보관함"에서 다시 불러올 수 있습니다.',
+    ]
+    if (on) lines.push(`이 가운데 ${on}개는 지금 켜져 있습니다. 옮기면 바로 내려갑니다(불러오면 켜진 채로 돌아옵니다).`)
+    lines.push('', '옮길까요?')
+    return lines.join('\n')
+}
+
+/** "12KB", "1.4MB". */
+export function sizeText(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes < 0) return ''
+    if (bytes < 1024) return `${bytes}B`
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}KB`
+    return `${(bytes / 1024 / 1024).toFixed(1)}MB`
+}

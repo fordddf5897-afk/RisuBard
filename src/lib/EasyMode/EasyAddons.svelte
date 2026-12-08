@@ -8,7 +8,7 @@
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
     //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 단추를 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
-    import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
@@ -19,11 +19,14 @@
     import {
         apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
+        archivePluginsQuestion, sizeText,
     } from 'src/ts/easyMode/addons'
     import {
         deleteModules, deletePlugins, folderState, makeBotFromModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
         toggleModuleEverywhere, toggleModuleForBot, togglePlugin,
     } from 'src/ts/easyMode/addonsApply'
+    import { archivePlugins, listKeptPlugins, purgeKeptPlugin, restorePlugin, type KeptPlugin } from 'src/ts/easyMode/addonArchive'
+    import { archiveAvailable } from 'src/ts/easyMode/state.svelte'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
     interface Props {
@@ -327,6 +330,55 @@
             updating = ''
         }
     }
+    // ---- 플러그인 보관함: 앱에서 빼서 서버에 맡겨 두고, 다시 불러온다(addonArchive.ts). 서버로 쓸 때만 있다. ----
+    let kept = $state<KeptPlugin[] | null>([])
+    let keptBroken = $state(0)
+    let showKept = $state(false)
+    let archiving = $state(false)
+    let restoring = $state('')
+    async function refreshKept() {
+        if (!archiveAvailable) return
+        const got = await listKeptPlugins()
+        kept = got ? got.items : null
+        keptBroken = got?.broken ?? 0
+    }
+    $effect(() => { if (tab === 'plugins' && archiveAvailable) void refreshKept() })
+    async function bulkArchive() {
+        if (archiving || !pickedNow.length) return
+        const keys = [...pickedNow]
+        const rows = pluginRows.filter((row) => keys.includes(row.plugin.name))
+        if (!await alertConfirm(archivePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length))) return
+        archiving = true
+        try {
+            const outcome = await archivePlugins(keys)
+            if (outcome.done.length) notifySuccess(`플러그인 ${outcome.done.length}개를 보관함으로 옮겼습니다.`)
+            if (outcome.failed.length) notifyError(`옮기지 못한 것 ${outcome.failed.length}개: ${outcome.failed.map((item) => `${item.name} (${item.why})`).join(', ')}`)
+        } finally {
+            archiving = false
+        }
+        unpick()
+        opened = ''
+        await refreshKept()
+    }
+    async function restore(item: KeptPlugin) {
+        if (restoring) return
+        restoring = item.key
+        try {
+            const outcome = await restorePlugin(item.key)
+            if (outcome.ok) notifySuccess(outcome.message)
+            else notifyError(outcome.message)
+        } finally {
+            restoring = ''
+        }
+        await refreshKept()
+    }
+    async function purge(item: KeptPlugin) {
+        if (!await alertConfirm(`보관함의 플러그인 "${item.displayName || item.name}"을(를) 영구히 지웁니다.\n\n되돌릴 수 없습니다. 앱에도 보관함에도 남지 않습니다.\n\n지울까요?`)) return
+        if (await purgeKeptPlugin(item.key)) notifySuccess('보관함에서 지웠습니다.')
+        else notifyError('보관함에서 지우지 못했습니다.')
+        await refreshKept()
+    }
+
     // A button a plugin put into the classic home's side menu or the settings menu: pressed here, since easy mode has no such menu.
     function run(menu: MenuDef) {
         onClose()
@@ -338,6 +390,7 @@
         opened = ''
         limit = STEP
         folder = ''
+        showKept = false
         unpick()
     }
 
@@ -417,6 +470,12 @@
     {:else}
         <div class="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>
             <span class="min-w-0 flex-1">끄면 그 플러그인을 바로 내리고, 켜면 다시 올립니다. 줄을 누르면 단추와 업데이트가 펼쳐집니다.</span>
+            {#if archiveAvailable}
+                <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor" class:is-kept-open={showKept} aria-pressed={showKept}
+                    title="앱에서 빼서 NAS에 맡겨 둔 플러그인" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
+                    <ArchiveIcon size={12} />{showKept ? '목록으로' : `보관함 ${kept ? kept.length : '?'}`}
+                </button>
+            {/if}
             <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={checking || !updatable.length}
                 title={updatable.length ? `업데이트 주소가 있는 플러그인 ${updatable.length}개를 확인합니다` : '업데이트 주소가 있는 플러그인이 없습니다'} data-easy-addons-check-updates onclick={checkUpdates}>
                 <RefreshCwIcon size={12} class={checking ? 'animate-spin' : ''} />{checking ? '확인하는 중' : '업데이트 확인'}
@@ -476,6 +535,32 @@
         {/each}
         {#if shownModules.length > limit}
             <button type="button" class="easy-addon-more-button" data-easy-addons-more onclick={() => { limit += STEP }}>더 보기 ({shownModules.length - limit}개 남음)</button>
+        {/if}
+    {:else if showKept}
+        <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-kept-note>
+            보관함의 플러그인은 앱에 없어서 돌지 않습니다. 불러오면 코드, 설정값, 켜짐 여부가 그대로 돌아옵니다.
+        </p>
+        {#if kept === null}
+            <p class="p-6 text-center text-sm text-textcolor2" data-easy-kept-failed>보관함을 읽지 못했습니다. 잠시 뒤에 다시 열어 주세요.</p>
+        {:else}
+            {#each kept as item (item.key)}
+                {@const api = apiLabel(item.api)}
+                <div class="easy-addon" data-easy-kept={item.name}>
+                    <span class="min-w-0 flex-1">
+                        <span class="block truncate text-sm font-semibold">{item.displayName || item.name}</span>
+                        <span class="block truncate text-xs text-textcolor2" data-easy-kept-facts>
+                            {api}{api && item.versionOfPlugin ? ' · ' : ''}{item.versionOfPlugin ? `v${item.versionOfPlugin}` : ''} · 보관 {shortDate(item.archivedAt)} · {sizeText(item.bytes)} · {item.enabled ? '켜져 있던 것' : '꺼져 있던 것'}{item.folder ? ` · 폴더: ${item.folder}` : ''}
+                        </span>
+                    </span>
+                    <button type="button" class="easy-addon-action shrink-0" disabled={Boolean(restoring)} data-easy-kept-restore onclick={() => restore(item)}>{restoring === item.key ? '불러오는 중' : '불러오기'}</button>
+                    <button type="button" class="easy-addon-action is-danger shrink-0" disabled={Boolean(restoring)} data-easy-kept-purge onclick={() => purge(item)}>영구 삭제</button>
+                </div>
+            {:else}
+                <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>보관함에 플러그인이 없습니다. 목록에서 고른 뒤 아래의 "보관함으로"를 누르면 여기로 옵니다.</p>
+            {/each}
+            {#if keptBroken}
+                <p class="p-3 text-xs text-textcolor2" data-easy-kept-broken>읽을 수 없는 파일 {keptBroken}개가 보관함 폴더에 있습니다. 그대로 두었습니다.</p>
+            {/if}
         {/if}
     {:else}
         {#each shownPlugins.slice(0, limit) as row (row.plugin.name)}
@@ -569,6 +654,11 @@
             {:else}
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-on" onclick={() => bulkPlugins(true)}>켜기</button>
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-off" onclick={() => bulkPlugins(false)}>끄기</button>
+                {#if archiveAvailable}
+                    <button type="button" class="easy-addon-action" disabled={archiving} data-easy-bulk="archive" onclick={bulkArchive}>
+                        <ArchiveIcon size={13} class="-mt-0.5 mr-1 inline" />{archiving ? '옮기는 중' : '보관함으로'}
+                    </button>
+                {/if}
             {/if}
             <button type="button" class="easy-addon-action" data-easy-bulk="folder" onclick={bulkFolder}>
                 <FolderIcon size={13} class="-mt-0.5 mr-1 inline" />폴더로
@@ -608,6 +698,10 @@
         background: var(--color-selected);
         color: var(--color-textcolor);
         font-weight: 600;
+    }
+    .is-kept-open {
+        border-color: var(--color-primary);
+        color: var(--color-textcolor);
     }
     .easy-addon-select {
         max-width: 11rem;

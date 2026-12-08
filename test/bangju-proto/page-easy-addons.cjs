@@ -12,6 +12,8 @@
 //   · 작품 화면: "모듈 묶기" → "이 봇" 스위치가 그 봇의 모듈 목록(character.modules)을 바꾸는지, 단추에 "묶인 모듈 N개"가 적히는지
 //   · "모듈로 만들기": 물어본 뒤 모듈이 하나 늘고(설명·첫 메시지는 표시된 로어북 항목으로), 봇은 그대로인지
 //   · "작품으로 만들기": 물어본 뒤 작품이 하나 늘고, 모듈은 그대로인지. 표시가 없는 모듈이면 설명·첫 메시지는 비어 있는지
+//   · 플러그인 보관함: "보관함으로"가 물어본 뒤 앱에서 빼고 서버에 맡기는지, 창의 "보관함"에 나오는지, "불러오기"가 글자 하나까지
+//     그대로 돌려놓고 그 뒤에야 보관함에서 지우는지, 돌아온 플러그인이 다시 도는지, "영구 삭제"
 //   · 간편 모드 설정의 "윗줄 단추 자리 → 왼쪽": 대화 화면·작품 화면·홈의 단추와 손잡이가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
 // 사용: node page-easy-addons.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const http = require('node:http');
@@ -309,7 +311,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-addons-unpick]');
     await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
     const backToOne = await until(async () => { const now = await db(); return now.plugins.map(item => Boolean(item.enabled)).join() === 'true,false' ? now : null; }, 15000);
-    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 폴더로 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
+    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 보관함으로 | 폴더로 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
     await press('[data-easy-addons-manage]');
     const manage = await until(async () => !(await page.$('[data-easy-shell]')) && !!(await page.$('.settings-page')), 10000);
     ok('"자세한 관리 열기" goes to the app\'s own management screen', manage === true);
@@ -458,6 +460,42 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the choice is remembered, and on the home 작품 추가 and the settings button sit next to the title', homeLeft.kept === 'left' && homeLeft.side === 'left' && homeLeft.title < homeLeft.left && homeLeft.right < homeLeft.window / 2, JSON.stringify(homeLeft));
     ok('the new work made from the module is on the home', (await page.$$eval('[data-easy-work-card] p.font-semibold', list => list.map(item => item.textContent.trim()))).includes('세계관 모듈'));
 
+    // --- 플러그인 보관함: 맡겼다가 그대로 돌려받기
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await press('[data-easy-addons-tab="plugins"]');
+    await sleep(400);
+    const keptToggle = () => page.$eval('[data-easy-addons-kept-toggle]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const toggleBefore = await until(async () => ((await keptToggle()) === '보관함 0' ? '보관함 0' : ''), 8000);
+    const original = (await db()).plugins.find(item => item.name === 'test-plugin-a');
+    const spotA = await boxOf('[data-easy-plugin="test-plugin-a"]');
+    await page.mouse.click(spotA.x, spotA.y);
+    await sleep(150);
+    const barWithArchive = await bulkText();
+    await press('[data-easy-bulk="archive"]');
+    const archiveAsk = await asked();
+    await answerYes();
+    const archived = await until(async () => { const now = await db(); return now.plugins.length === 1 && now.plugins[0].name === 'test-plugin-b' ? now : null; }, 20000);
+    const keptOnServer = await api.get('/api/bangju/addons?kind=plugins');
+    ok('"보관함으로" asks first; then the plugin leaves the app (saved on the server) and is kept in the archive, with its state', barWithArchive === '1개 고름 / 켜기 | 끄기 | 보관함으로 | 폴더로 | 지우기' && archiveAsk.includes('플러그인 1개를 보관함으로 옮깁니다') && archiveAsk.includes('1개는 지금 켜져 있습니다')
+        && !!archived && keptOnServer.json.items.length === 1 && keptOnServer.json.items[0].name === 'test-plugin-a' && keptOnServer.json.items[0].enabled === true, `${barWithArchive} / ${archiveAsk.replace(/\s+/g, ' ').slice(0, 120)} / ${keptOnServer.text.slice(0, 160)}`);
+    const toggleAfter = await until(async () => ((await keptToggle()) === '보관함 1' ? '보관함 1' : ''), 8000);
+    await press('[data-easy-addons-kept-toggle]');
+    await sleep(300);
+    const keptRows = await page.$$eval('[data-easy-kept]', list => list.map(item => item.querySelector('.font-semibold').textContent.trim() + ' / ' + item.querySelector('[data-easy-kept-facts]').textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    ok('the panel counts what is kept, and its 보관함 lists the plugin with its API, version, the day it was kept, its size and that it was on', toggleBefore === '보관함 0' && toggleAfter === '보관함 1' && keptRows.startsWith('시험 플러그인 A / API V3.0 · v1.2.0 · 보관 ') && keptRows.includes('켜져 있던 것') && !(await page.$('[data-easy-plugin]')), keptRows);
+    await press('[data-easy-kept-restore]');
+    const restored = await until(async () => { const now = await db(); return now.plugins.length === 2 ? now : null; }, 20000);
+    const backRecord = restored && restored.plugins.find(item => item.name === 'test-plugin-a');
+    const keptAfter = await until(async () => { const list = await api.get('/api/bangju/addons?kind=plugins'); return list.json.items.length === 0 ? list : null; }, 10000);
+    ok('"불러오기" puts the plugin back exactly as it was (code, settings, on, version, update address), and the archive lets go of it only after that', !!backRecord && JSON.stringify(backRecord) === JSON.stringify(original) && !!keptAfter, backRecord ? JSON.stringify(backRecord).slice(0, 200) + ' /// ' + JSON.stringify(original).slice(0, 200) : 'not back');
+    await press('[data-easy-addons-kept-toggle]');
+    await sleep(300);
+    const usedAgain = await until(async () => { const text = await page.$eval('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-use]', item => item.textContent.trim()).catch(() => ''); return text === '홈에서 씀' ? text : ''; }, 10000);
+    ok('back in the app it runs again (its home button is there), and the other plugin was never touched', usedAgain === '홈에서 씀' && restored.plugins.find(item => item.name === 'test-plugin-b').enabled === false);
+    await press('[data-easy-addons-close]');
+    await sleep(250);
+
     // --- 좁은 창(폰): 옆에 설 자리가 없으면 화면 위에 덮이고, 바깥을 누르면 닫힌다
     await page.setViewport({ width: 600, height: 800, deviceScaleFactor: 1 });
     await sleep(300);
@@ -505,10 +543,26 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await answerYes();
     const onePlugin = await until(async () => { const now = await db(); return now.plugins.length === 1 ? now : null; }, 15000);
     ok('a picked plugin is deleted the same way (asked first); the other plugin stays on', pluginAsk.includes('플러그인 1개를 지웁니다') && !!onePlugin && onePlugin.plugins[0].name === 'test-plugin-a' && onePlugin.plugins[0].enabled === true && (await page.$$eval('[data-easy-plugin]', list => list.length)) === 1, pluginAsk.replace(/\s+/g, ' ').slice(0, 160));
+    // a kept plugin can be thrown away for good (asked first)
+    const spotLast = await boxOf('[data-easy-plugin="test-plugin-a"]');
+    await page.mouse.click(spotLast.x, spotLast.y);
+    await sleep(150);
+    await press('[data-easy-bulk="archive"]');
+    await asked();
+    await answerYes();
+    await until(async () => (await db()).plugins.length === 0, 20000);
+    await until(async () => ((await keptToggle()) === '보관함 1' ? true : false), 8000);
+    await press('[data-easy-addons-kept-toggle]');
+    await sleep(300);
+    await press('[data-easy-kept-purge]');
+    const purgeAsk = await asked();
+    await answerYes();
+    const emptied = await until(async () => { const list = await api.get('/api/bangju/addons?kind=plugins'); return list.json.items.length === 0 ? list : null; }, 10000);
+    ok('"영구 삭제" asks first and then the kept plugin is gone for good (not in the app, not in the archive)', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('되돌릴 수 없습니다') && !!emptied && (await db()).plugins.length === 0 && (await until(async () => (await page.$$eval('[data-easy-kept]', list => list.length)) === 0, 6000)) === true, purgeAsk.replace(/\s+/g, ' ').slice(0, 120));
     await press('[data-easy-addons-close]');
 
     const last = await db();
-    ok('at the end the app\'s values are what was chosen on the screen, and nothing else changed', last.enabledModules.join() === 'm-world' && last.plugins.map(p => p.enabled).join() === 'true' && (last.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' && last.modules.length === 2,
+    ok('at the end the app\'s values are what was chosen on the screen, and nothing else changed', last.enabledModules.join() === 'm-world' && last.plugins.length === 0 && (last.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' && last.modules.length === 2,
         JSON.stringify({ enabled: last.enabledModules, plugins: last.plugins.map(p => p.enabled), tied: last.characters.find(c => c.name === 'Bot 0001').modules, modules: last.modules.length }));
     ok('no script errors', errors.length === 0, errors.join(' | '));
     await browser.close();

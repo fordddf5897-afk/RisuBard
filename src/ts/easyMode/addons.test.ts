@@ -9,6 +9,7 @@ import {
     botToModuleQuestion, countBotToModule, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion,
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
     apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
+    archivePluginsQuestion, sameRecord, sizeText,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { clampHandleY, parseEasyPrefs } from './state.svelte'
@@ -244,5 +245,32 @@ describe('what a plugin row says', () => {
         expect(matchesUse('unknown', 'other')).toBe(true)
         expect(matchesUse('none', 'other')).toBe(true)
         expect(matchesUse('chat', '')).toBe(true)
+    })
+})
+
+describe('the plugin archive', () => {
+    test('what came back is trusted only when it is the same letter for letter', () => {
+        const record = { name: 'a', script: '//x\n한글', realArg: { level: 3 }, enabled: true }
+        expect(sameRecord(JSON.parse(JSON.stringify(record)), record)).toBe(true)
+        expect(sameRecord({ ...record, script: '//x\n한글 ' }, record)).toBe(false)
+        expect(sameRecord({ ...record, enabled: false }, record)).toBe(false)
+        expect(sameRecord(undefined, record)).toBe(false)
+        expect(sameRecord(null, null)).toBe(false)
+    })
+
+    test('the question says the plugins leave the app and can come back as they were', () => {
+        const text = archivePluginsQuestion(['번역 도우미', '모듈 매니저'], 1)
+        expect(text).toContain('플러그인 2개를 보관함으로 옮깁니다: "번역 도우미", "모듈 매니저"')
+        expect(text).toContain('앱에서는 빠집니다')
+        expect(text).toContain('다시 불러올 수 있습니다')
+        expect(text).toContain('1개는 지금 켜져 있습니다')
+        expect(archivePluginsQuestion(['a'], 0)).not.toContain('켜져 있습니다')
+    })
+
+    test('a size is written short', () => {
+        expect(sizeText(512)).toBe('512B')
+        expect(sizeText(12 * 1024)).toBe('12KB')
+        expect(sizeText(1.4 * 1024 * 1024)).toBe('1.4MB')
+        expect(sizeText(-1)).toBe('')
     })
 })

@@ -24,6 +24,7 @@ const makersEdit = require('./makers.cjs');
 const catalog = require('./catalog.cjs');
 const looks = require('./looks.cjs');
 const { createNames } = require('./names.cjs');
+const { createAddonArchive, AddonArchiveError } = require('./addon-archive.cjs');
 const { measureCard } = require('./measure.cjs');
 const appFolders = require('./app-folders.cjs');
 
@@ -360,7 +361,7 @@ function registerBangjuArchiveRoutes(app, {
     let codeMark = '';
     try {
         const mark = crypto.createHash('sha256');
-        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs', 'looks.cjs', 'names.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
+        for (const name of ['archive.cjs', 'archive-routes.cjs', 'archive-page.html', 'tag-edit.cjs', 'twins.cjs', 'measure.cjs', 'app-folders.cjs', 'makers.cjs', 'catalog.cjs', 'looks.cjs', 'names.cjs', 'addon-archive.cjs']) mark.update(fs.readFileSync(path.join(__dirname, name)));
         codeMark = mark.digest('hex').slice(0, 7);
     } catch { /* shown without it */ }
     app.get('/api/bangju/version', (req, res) => {
@@ -1077,6 +1078,35 @@ function registerBangjuArchiveRoutes(app, {
     // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 bangju/names.json)에 따로 적는다.
     // 쓰는 봇과 보관된 봇에 똑같이 쓴다(봇 아이디로 적는다). 봇 파일과 앱의 자료는 읽지도 쓰지도 않는다.
     const names = createNames({ file: path.join(dataRoot, 'bangju', 'names.json'), logger });
+    // --- 플러그인 보관함(addon-archive.cjs): 앱에서 뺀 플러그인의 기록을 맡아 둔다. 앱에서 빼고 다시 넣는 일은 앱이 한다.
+    const addons = createAddonArchive({ directory: path.join(dataRoot, 'bangju', 'addons'), logger });
+    const addonAnswer = (res, work) => {
+        try { res.set('Cache-Control', 'no-store').json(work()); }
+        catch (error) {
+            if (error instanceof AddonArchiveError) return res.status(error.status).json({ error: error.code, message: error.message });
+            logger?.error?.('[Bangju addons] failed', error);
+            res.status(500).json({ error: 'BANGJU_ADDON_FAILED', message: String(error?.message || error) });
+        }
+    };
+    app.get('/api/bangju/addons', async (req, res) => {
+        if (!await auth(req, res)) return;
+        addonAnswer(res, () => addons.list(String(req.query.kind || '')));
+    });
+    app.get('/api/bangju/addons/record', async (req, res) => {
+        if (!await auth(req, res)) return;
+        addonAnswer(res, () => addons.read(String(req.query.kind || ''), String(req.query.key || '')));
+    });
+    app.post('/api/bangju/addons/keep', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const body = req.body || {};
+        addonAnswer(res, () => addons.keep(String(body.kind || ''), { name: body.name, record: body.record, folder: body.folder, replace: body.replace === true }));
+    });
+    app.post('/api/bangju/addons/drop', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const body = req.body || {};
+        addonAnswer(res, () => addons.drop(String(body.kind || ''), String(body.key || '')));
+    });
+
     app.get('/api/bangju/names', async (req, res) => {
         if (!await auth(req, res)) return;
         try { res.set('Cache-Control', 'no-store').json({ names: names.all(), undo: names.lastChange() }); }
