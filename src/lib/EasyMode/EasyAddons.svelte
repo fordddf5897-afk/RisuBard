@@ -1,14 +1,19 @@
 <script lang="ts">
-    // 방주: 옆 창 안의 모듈·플러그인 목록. 여기서는 켜고 끄기, 봇에 묶기, 모듈로 작품 만들기만 한다.
-    // 새로 넣기·지우기·고치기는 RisuBard의 원래 관리 화면이 한다(아래의 "자세한 관리 열기").
-    import { ArrowLeftIcon, ChevronDownIcon, ExternalLinkIcon, SearchIcon, XIcon } from '@lucide/svelte'
+    // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 모듈로 작품 만들기, 지우기.
+    //   여러 개를 한꺼번에: 줄 앞의 네모를 눌러 고른다. Shift를 누른 채 누르면 그 사이가 다 골라지고,
+    //   마우스로 네모를 누른 채 다른 줄로 끌면 지나간 줄이 골라진다(또는 풀린다). 고른 것은 아래 줄의 단추로 다룬다.
+    // 새로 넣기·내용 고치기·플러그인 설정값은 RisuBard의 원래 관리 화면이 한다(아래의 "자세한 관리 열기").
+    import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, notifyError, notifySuccess } from 'src/ts/alert'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { checkPersonaBinded } from 'src/ts/util'
-    import { countModuleToBot, matchesQuery, moduleToBotQuestion, moduleWays, splitIds, waysText } from 'src/ts/easyMode/addons'
-    import { makeBotFromModule, toggleModuleEverywhere, toggleModuleForBot, togglePlugin } from 'src/ts/easyMode/addonsApply'
+    import { countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion, moduleWays, rangeBetween, splitIds, waysText } from 'src/ts/easyMode/addons'
+    import {
+        deleteModules, deletePlugins, makeBotFromModule, moduleUse, setModulesEverywhere, setModulesForBot, setPlugins,
+        toggleModuleEverywhere, toggleModuleForBot, togglePlugin,
+    } from 'src/ts/easyMode/addonsApply'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
     interface Props {
@@ -51,10 +56,90 @@
     const total = $derived(tab === 'modules' ? moduleRows.length : pluginRows.length)
     const shown = $derived(tab === 'modules' ? shownModules.length : shownPlugins.length)
 
+    // ---- 여러 개 고르기. 모듈은 아이디로, 플러그인은 이름으로 기억한다(앱이 플러그인을 이름으로 가린다). ----
+    let picked = $state<string[]>([])
+    const shownKeys = $derived(tab === 'modules' ? shownModules.map((row) => row.module.id) : shownPlugins.map((row) => row.plugin.name))
+    const allKeys = $derived(tab === 'modules' ? moduleRows.map((row) => row.module.id) : pluginRows.map((row) => row.plugin.name))
+    // what was picked and is gone since (deleted here or elsewhere) no longer counts
+    const pickedNow = $derived(picked.filter((key) => allKeys.includes(key)))
+    const isPicked = (key: string) => pickedNow.includes(key)
+    let lastKey = ''
+    // While the mouse button is held on a box, every row the pointer passes takes the same state.
+    let paint: { on: boolean } | null = null
+
+    function setPicked(keys: readonly string[], on: boolean) {
+        const wanted = new Set(keys)
+        picked = on ? [...pickedNow, ...keys.filter((key) => !pickedNow.includes(key))] : pickedNow.filter((key) => !wanted.has(key))
+    }
+    function boxDown(event: PointerEvent, key: string) {
+        if (event.pointerType === 'mouse' && event.button !== 0) return
+        if (event.shiftKey && lastKey && shownKeys.includes(lastKey)) {
+            setPicked(rangeBetween(shownKeys, shownKeys.indexOf(lastKey), shownKeys.indexOf(key)), true)
+            lastKey = key
+            return
+        }
+        const on = !isPicked(key)
+        setPicked([key], on)
+        lastKey = key
+        if (event.pointerType === 'mouse') {
+            paint = { on }
+            event.preventDefault()   // no text gets selected while the pointer is dragged over the rows
+        }
+    }
+    function rowEnter(key: string) {
+        if (!paint) return
+        setPicked([key], paint.on)
+        lastKey = key
+    }
+    // A box pressed with the keyboard (Space, Enter) arrives as a click that no pointer made.
+    function boxClick(event: MouseEvent, key: string) {
+        if (event.detail !== 0) return
+        setPicked([key], !isPicked(key))
+        lastKey = key
+    }
+    function pickAllShown() {
+        const every = shownKeys.length > 0 && shownKeys.every((key) => pickedNow.includes(key))
+        setPicked(shownKeys, !every)
+    }
+    function unpick() {
+        picked = []
+        lastKey = ''
+    }
+
+    function bulkEverywhere(on: boolean) { setModulesEverywhere(pickedNow, on) }
+    function bulkForBot(on: boolean) { if (bot) setModulesForBot(chaId, pickedNow, on) }
+    function bulkPlugins(on: boolean) { setPlugins(pickedNow, on) }
+    let deleting = $state(false)
+    async function bulkDelete() {
+        if (deleting || !pickedNow.length) return
+        const keys = [...pickedNow]
+        if (tab === 'modules') {
+            const names = keys.map((id) => moduleRows.find((row) => row.module.id === id)?.module.name ?? '')
+            if (!await alertConfirm(deleteModulesQuestion(names, moduleUse(keys)))) return
+            deleteModules(keys)
+            notifySuccess(`모듈 ${keys.length}개를 지웠습니다.`)
+        } else {
+            const rows = pluginRows.filter((row) => keys.includes(row.plugin.name))
+            if (!await alertConfirm(deletePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length))) return
+            deleting = true
+            try {
+                const count = await deletePlugins(keys)
+                notifySuccess(`플러그인 ${count}개를 지웠습니다.`)
+            } catch (error) {
+                notifyError(`플러그인을 지우다가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`)
+            } finally {
+                deleting = false
+            }
+        }
+        unpick()
+        opened = ''
+    }
+
     function choose(next: 'modules' | 'plugins') {
         tab = next
         opened = ''
         limit = STEP
+        unpick()
     }
 
     function manage() {
@@ -72,6 +157,8 @@
         else notifyError('작품으로 만들지 못했습니다.')
     }
 </script>
+
+<svelte:window onpointerup={() => { paint = null }} onpointercancel={() => { paint = null }} />
 
 <div class="flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={tab}>
     {#if onBack}
@@ -99,6 +186,9 @@
         <label class="inline-flex cursor-pointer items-center gap-1.5">
             <input type="checkbox" bind:checked={onlyOn} data-easy-addons-only-on />켜진 것만
         </label>
+        <button type="button" class="rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={!shownKeys.length} data-easy-addons-pick-all onclick={pickAllShown}>
+            {shownKeys.length > 0 && shownKeys.every((key) => pickedNow.includes(key)) ? '보이는 것 모두 풀기' : '보이는 것 모두 고르기'}
+        </button>
         <span class="flex-1"></span>
         <span data-easy-addons-count>{shown === total ? `${total}개` : `${total}개 중 ${shown}개`}</span>
     </div>
@@ -119,7 +209,12 @@
     {#if tab === 'modules'}
         {#each shownModules.slice(0, limit) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
-            <div class="easy-addon" data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0}>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)} onpointerenter={() => rowEnter(row.module.id)}>
+                <button type="button" role="checkbox" aria-checked={isPicked(row.module.id)} aria-label={`${name} 고르기`} class="easy-addon-box" data-easy-addon-box
+                    onpointerdown={(event) => boxDown(event, row.module.id)} onclick={(event) => boxClick(event, row.module.id)}>
+                    {#if isPicked(row.module.id)}<CheckIcon size={13} />{/if}
+                </button>
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-start" aria-expanded={opened === row.module.id} data-easy-module-open onclick={() => { opened = opened === row.module.id ? '' : row.module.id }}>
                     <span class="min-w-0 flex-1">
                         <span class="block truncate text-sm font-semibold">{name}</span>
@@ -162,7 +257,12 @@
     {:else}
         {#each shownPlugins.slice(0, limit) as row (row.index)}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
-            <div class="easy-addon" data-easy-plugin={row.plugin.name} data-easy-plugin-on={Boolean(row.plugin.enabled)}>
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <div class="easy-addon" class:is-picked={isPicked(row.plugin.name)} data-easy-plugin={row.plugin.name} data-easy-plugin-on={Boolean(row.plugin.enabled)} data-easy-addon-picked={isPicked(row.plugin.name)} onpointerenter={() => rowEnter(row.plugin.name)}>
+                <button type="button" role="checkbox" aria-checked={isPicked(row.plugin.name)} aria-label={`${name} 고르기`} class="easy-addon-box" data-easy-addon-box
+                    onpointerdown={(event) => boxDown(event, row.plugin.name)} onclick={(event) => boxClick(event, row.plugin.name)}>
+                    {#if isPicked(row.plugin.name)}<CheckIcon size={13} />{/if}
+                </button>
                 <span class="min-w-0 flex-1">
                     <span class="block truncate text-sm font-semibold">{name}</span>
                     <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state>
@@ -184,12 +284,38 @@
     {/if}
 </div>
 
+{#if pickedNow.length}
+    <div class="shrink-0 border-t border-darkborderc bg-darkbg px-3 py-2" data-easy-addons-bulk>
+        <div class="flex items-center gap-2 text-sm">
+            <strong class="font-semibold" data-easy-addons-picked>{pickedNow.length}개 고름</strong>
+            <span class="flex-1"></span>
+            <button type="button" class="text-xs text-textcolor2 hover:text-textcolor" data-easy-addons-unpick onclick={unpick}>고르기 풀기</button>
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+            {#if tab === 'modules'}
+                <button type="button" class="easy-addon-action" data-easy-bulk="everywhere-on" onclick={() => bulkEverywhere(true)}>전체 켜기</button>
+                <button type="button" class="easy-addon-action" data-easy-bulk="everywhere-off" onclick={() => bulkEverywhere(false)}>전체 끄기</button>
+                {#if bot}
+                    <button type="button" class="easy-addon-action" data-easy-bulk="bot-on" onclick={() => bulkForBot(true)}>이 봇에 묶기</button>
+                    <button type="button" class="easy-addon-action" data-easy-bulk="bot-off" onclick={() => bulkForBot(false)}>이 봇에서 풀기</button>
+                {/if}
+            {:else}
+                <button type="button" class="easy-addon-action" data-easy-bulk="plugins-on" onclick={() => bulkPlugins(true)}>켜기</button>
+                <button type="button" class="easy-addon-action" data-easy-bulk="plugins-off" onclick={() => bulkPlugins(false)}>끄기</button>
+            {/if}
+            <button type="button" class="easy-addon-action is-danger" disabled={deleting} data-easy-bulk="delete" onclick={bulkDelete}>
+                <Trash2Icon size={13} class="-mt-0.5 mr-1 inline" />지우기
+            </button>
+        </div>
+    </div>
+{/if}
+
 <div class="shrink-0 border-t border-darkborderc p-2" style:padding-bottom="calc(0.5rem + env(safe-area-inset-bottom))">
     <button type="button" class="easy-addon-manage" data-easy-addons-manage onclick={manage}>
         <ExternalLinkIcon size={16} class="shrink-0" />
         <span class="min-w-0 flex-1">
             자세한 관리 열기
-            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '새로 넣기 · 지우기 · 내용 고치기' : '새로 넣기 · 지우기 · 설정값 바꾸기'}</span>
+            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '새로 넣기 · 내용 고치기 · 내보내기' : '새로 넣기 · 설정값 바꾸기 · 업데이트'}</span>
         </span>
     </button>
 </div>
@@ -220,6 +346,37 @@
         min-height: 3.25rem;
         padding: 0.5rem 0.75rem;
         border-bottom: 1px solid var(--color-darkborderc);
+    }
+    .easy-addon.is-picked {
+        background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+    }
+    .easy-addon-box {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 1.25rem;
+        height: 1.25rem;
+        border: 1px solid var(--color-borderc);
+        border-radius: calc(var(--risu-radius-md) * 0.6);
+        color: var(--color-accenttext);
+        cursor: pointer;
+        /* a bigger place to press than it looks */
+        box-sizing: content-box;
+        padding: 0;
+        margin: -0.4rem;
+        background-clip: content-box;
+        border-width: 0.4rem;
+        border-color: transparent;
+        outline: 1px solid var(--color-borderc);
+        outline-offset: -0.4rem;
+    }
+    .easy-addon-box[aria-checked='true'] {
+        background-color: var(--color-primary);
+        outline-color: var(--color-primary);
+    }
+    .easy-addon-action.is-danger {
+        color: var(--color-draculared);
     }
     .easy-addon-switch {
         display: inline-flex;

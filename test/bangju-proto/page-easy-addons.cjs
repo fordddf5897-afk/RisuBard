@@ -1,15 +1,18 @@
 'use strict';
-// 간편 모드의 옆 창(모듈 · 플러그인), 봇에 모듈 묶기, 봇 ↔ 모듈 만들기, 윗줄 단추 자리 — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
-//   · 홈의 옵션 → 모듈·플러그인: 설정 화면으로 넘어가지 않고 옆 창이 열리는지. 홈에서는 "전체" 스위치만 있는지
+// 간편 모드의 옆 창(모듈 · 플러그인), 가장자리의 손잡이, 여러 개 고르기와 지우기, 봇에 모듈 묶기, 봇 ↔ 모듈 만들기, 윗줄 단추 자리
+// — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
+//   · 손잡이: 화면 가장자리 가운데에 있고, 누르면 옆 창이 밀려 나오는지. 위아래로 끌면 옮겨지고(창은 안 열림) 자리를 기억하는지.
+//     홈·작품 화면·대화 화면 모두에 있는지. 홈의 옵션과 대화 메뉴에는 이제 모듈·플러그인이 없는지
 //   · 모듈 "전체" 스위치: 앱의 전체 켜짐 목록(enabledModules)이 바뀌고 서버에 저장되는지, 줄에 "켜짐 · 전체"가 적히는지
+//   · 여러 개 고르기: 네모를 누르면 골라지고, Shift로 사이가 다 골라지고, 마우스로 누른 채 끌면 지나간 줄이 골라지는지(풀리는지).
+//     아래 줄의 "전체 켜기/끄기", "이 봇에 묶기/풀기", 플러그인 "켜기/끄기"가 한꺼번에 되는지. "지우기"가 물어본 뒤 지우는지
 //   · 검색, 켜진 것만, 줄을 펼치면 설명과 "작품으로 만들기"(MCP 모듈은 못 만든다고 나오는지)
 //   · 플러그인 스위치: 앱의 켜짐 값(plugin.enabled)이 바뀌고 서버에 저장되는지
 //   · "자세한 관리 열기": 앱의 원래 관리 화면이 열리는지
 //   · 작품 화면: "모듈 묶기" → "이 봇" 스위치가 그 봇의 모듈 목록(character.modules)을 바꾸는지, 단추에 "묶인 모듈 N개"가 적히는지
 //   · "모듈로 만들기": 물어본 뒤 모듈이 하나 늘고(설명·첫 메시지는 표시된 로어북 항목으로), 봇은 그대로인지
 //   · "작품으로 만들기": 물어본 뒤 작품이 하나 늘고, 모듈은 그대로인지. 표시가 없는 모듈이면 설명·첫 메시지는 비어 있는지
-//   · 대화 화면의 ☰ 메뉴: 모듈·플러그인 줄이 있고, 누르면 같은 옆 창이 목록으로 바뀌고(넓어지고), 돌아가기가 되는지
-//   · 간편 모드 설정의 "윗줄 단추 자리 → 왼쪽": 대화 화면·작품 화면·홈의 단추가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
+//   · 간편 모드 설정의 "윗줄 단추 자리 → 왼쪽": 대화 화면·작품 화면·홈의 단추와 손잡이가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
 // 사용: node page-easy-addons.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const puppeteer = require('puppeteer-core');
 const { client, serverHash } = require('./h.cjs');
@@ -68,18 +71,78 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the app opens in easy mode', await open());
     await sleep(800);
 
-    // --- 홈: 옵션 → 모듈
+    // --- 홈: 가장자리의 손잡이
     await press('[data-easy-menu="tools"]');
     await sleep(250);
-    await press('[data-easy-home-modules]');
+    const tools = await page.$$eval('[data-easy-tools] > *', list => list.map(item => item.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    ok('the home\'s options no longer hold 모듈 and 플러그인 (the handle at the screen edge opens them)', !tools.includes('모듈') && !tools.includes('플러그인') && !(await page.$('[data-easy-home-modules]')), tools);
+    const handleBox = () => page.$eval('[data-easy-addons-handle]', item => { const box = item.getBoundingClientRect(); return { side: item.dataset.easyAddonsHandle, left: Math.round(box.left), right: Math.round(box.right), middle: Math.round(box.top + box.height / 2), window: window.innerWidth, height: window.innerHeight }; });
+    const handle = await handleBox();
+    ok('a handle sits at the right edge of the screen, half way down', handle.side === 'right' && handle.right === handle.window && Math.abs(handle.middle - handle.height / 2) <= 2, JSON.stringify(handle));
+    // dragging it up or down moves it (and does not open the panel); the place is remembered
+    await page.mouse.move(handle.right - 8, handle.middle);
+    await page.mouse.down();
+    for (let step = 1; step <= 5; step++) await page.mouse.move(handle.right - 8, handle.middle + 40 * step);
+    await page.mouse.up();
+    await sleep(250);
+    const moved = await handleBox();
+    const keptY = await page.evaluate(() => JSON.parse(localStorage.getItem('risu-easy-mode:prefs:v1') || '{}').handleY);
+    ok('the handle can be dragged up and down: it moves, the panel stays shut, and the place is remembered', Math.abs(moved.middle - (handle.middle + 200)) <= 3 && !(await page.$('[data-easy-side]')) && Math.abs(keptY - moved.middle / moved.height) < 0.01, JSON.stringify({ moved, keptY }));
+    await page.mouse.click(moved.right - 8, moved.middle);
     await until(() => page.$('[data-easy-addons="modules"]'), 6000);
+    await sleep(350);   // (it slides in)
     const homeSide = await side();
     const tabs = await page.$$eval('[data-easy-addons-tab]', list => list.map(item => item.textContent.trim() + (item.getAttribute('aria-selected') === 'true' ? '*' : '')).join(' | '));
-    ok('"모듈" in the options opens a side panel on the right; the easy home stays (no settings screen)', !!homeSide && homeSide.side === 'right' && homeSide.right === homeSide.window && homeSide.width > 380 && !!(await page.$('[data-easy-shell]')) && !(await page.$('.settings-page')), JSON.stringify(homeSide));
+    ok('pressing the handle slides the panel out of the right; the easy home stays (no settings screen), and the handle hides while the panel is open', !!homeSide && homeSide.side === 'right' && homeSide.right === homeSide.window && homeSide.width > 380 && !!(await page.$('[data-easy-shell]')) && !(await page.$('.settings-page')) && !(await page.$('[data-easy-addons-handle]')), JSON.stringify(homeSide));
     ok('the panel has two tabs with their counts', tabs === '모듈 3* | 플러그인 2', tabs);
     const homeRows = await page.$$eval('[data-easy-module]', list => list.map(item => item.querySelector('.font-semibold').textContent.trim() + ':' + item.querySelector('[data-easy-module-ways]').textContent.trim() + ':' + (item.querySelector('[data-easy-module-bot]') ? 'bot' : 'nobot')).join(' | '));
     ok('on the home every module has only the "전체" switch (no bot is chosen), and all are off', homeRows === '세계관 모듈:꺼짐:nobot | 문체 모듈:꺼짐:nobot | 도구 모듈:꺼짐:nobot'
         && (await page.$eval('[data-easy-addons-note]', item => item.textContent)).includes('봇 하나에만 켜려면'), homeRows);
+
+    // --- 여러 개 고르기: 네모, Shift, 끌기
+    const pickedKeys = () => page.$$eval('[data-easy-addon-picked="true"]', list => list.map(item => item.dataset.easyModule || item.dataset.easyPlugin).join());
+    const boxOf = selector => page.$eval(`${selector} [data-easy-addon-box]`, item => { const box = item.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    const boxAt = id => boxOf(row(id));
+    const bulkText = () => page.evaluate(() => { const bar = document.querySelector('[data-easy-addons-bulk]'); return bar ? bar.querySelector('[data-easy-addons-picked]').textContent.trim() + ' / ' + [...bar.querySelectorAll('[data-easy-bulk]')].map(button => button.textContent.trim()).join(' | ') : ''; });
+    ok('nothing is picked at first, and there is no bar of actions', (await pickedKeys()) === '' && (await bulkText()) === '');
+    let spotAt = await boxAt('m-world');
+    await page.mouse.click(spotAt.x, spotAt.y);
+    await sleep(150);
+    ok('pressing the box of a row picks it: a bar appears with the count and what can be done (on the home: for every bot, and delete)', (await pickedKeys()) === 'm-world' && (await bulkText()) === '1개 고름 / 전체 켜기 | 전체 끄기 | 지우기', await bulkText());
+    spotAt = await boxAt('m-mcp');
+    await page.keyboard.down('Shift');
+    await page.mouse.click(spotAt.x, spotAt.y);
+    await page.keyboard.up('Shift');
+    await sleep(150);
+    ok('Shift and a press picks everything between the last pressed row and this one', (await pickedKeys()) === 'm-world,m-style,m-mcp' && (await bulkText()).startsWith('3개 고름'), await pickedKeys());
+    await press('[data-easy-addons-unpick]');
+    await sleep(150);
+    // dragging: hold the button on a box and pass over other rows
+    const from = await boxAt('m-world'); const mid = await boxAt('m-style'); const to = await boxAt('m-mcp');
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(mid.x + 60, mid.y, { steps: 4 });
+    await page.mouse.move(to.x + 60, to.y, { steps: 4 });
+    await page.mouse.up();
+    await sleep(150);
+    const dragged = await pickedKeys();
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(mid.x + 60, mid.y, { steps: 4 });
+    await page.mouse.up();
+    await sleep(150);
+    ok('holding the mouse button on a box and dragging over other rows picks them all; starting on a picked box unpicks the rows passed', dragged === 'm-world,m-style,m-mcp' && (await pickedKeys()) === 'm-mcp', `${dragged} -> ${await pickedKeys()}`);
+    ok('dragging over the rows did not flip any switch or unfold any row', (await page.$$eval('[data-easy-module-on="true"]', list => list.length)) === 0 && !(await page.$('[data-easy-module-more]')));
+    // the bar's buttons
+    await press('[data-easy-addons-pick-all]');
+    await sleep(150);
+    await press('[data-easy-bulk="everywhere-on"]');
+    const allOn = await until(async () => { const now = await db(); return (now.enabledModules || []).slice().sort().join() === 'm-mcp,m-style,m-world' ? now : null; }, 15000);
+    await press('[data-easy-bulk="everywhere-off"]');
+    const allOff = await until(async () => { const now = await db(); return (now.enabledModules || []).length === 0 ? now : null; }, 15000);
+    ok('"보이는 것 모두 고르기" then "전체 켜기" turns them all on in one go, and "전체 끄기" off again (saved on the server)', !!allOn && !!allOff && (await pickedKeys()) === 'm-world,m-style,m-mcp');
+    await press('[data-easy-addons-unpick]');
+    await sleep(150);
 
     await flip(`${row('m-world')} [data-easy-module-everywhere]`);
     const onEverywhere = await ways('m-world');
@@ -122,10 +185,22 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
 
     await page.keyboard.press('Escape');
     await sleep(250);
-    ok('Esc closes the side panel', !(await page.$('[data-easy-side]')));
-    await press('[data-easy-home-plugins]');
+    ok('Esc closes the side panel, and the handle is back', !(await page.$('[data-easy-side]')) && !!(await page.$('[data-easy-addons-handle]')));
+    await press('[data-easy-addons-handle]');
     await until(() => page.$('[data-easy-addons="plugins"]'), 6000);
-    ok('"플러그인" in the options opens the same panel on the plugin tab', (await page.$$eval('[data-easy-addons-tab]', list => list.find(item => item.getAttribute('aria-selected') === 'true').dataset.easyAddonsTab)) === 'plugins');
+    ok('the handle opens the panel on the tab that was looked at last', (await page.$$eval('[data-easy-addons-tab]', list => list.find(item => item.getAttribute('aria-selected') === 'true').dataset.easyAddonsTab)) === 'plugins');
+    // several plugins at once
+    await press('[data-easy-addons-pick-all]');
+    await sleep(150);
+    const pluginBar = await bulkText();
+    await press('[data-easy-bulk="plugins-off"]');
+    const bothOff = await until(async () => { const now = await db(); return now.plugins.every(item => !item.enabled) ? now : null; }, 15000);
+    await press('[data-easy-bulk="plugins-on"]');
+    const bothOn = await until(async () => { const now = await db(); return now.plugins.every(item => item.enabled === true) ? now : null; }, 15000);
+    await press('[data-easy-addons-unpick]');
+    await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
+    const backToOne = await until(async () => { const now = await db(); return now.plugins.map(item => Boolean(item.enabled)).join() === 'true,false' ? now : null; }, 15000);
+    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
     await press('[data-easy-addons-manage]');
     const manage = await until(async () => !(await page.$('[data-easy-shell]')) && !!(await page.$('.settings-page')), 10000);
     ok('"자세한 관리 열기" goes to the app\'s own management screen', manage === true);
@@ -153,6 +228,21 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(250);
     const chipAfter = await page.$eval('[data-easy-work-modules]', item => item.textContent.replace(/\s+/g, ' ').trim());
     ok('the work\'s page counts the modules tied to it', chipAfter === '묶인 모듈 1개', chipAfter);
+    ok('the handle is on the work\'s page too', !!(await page.$('[data-easy-addons-handle]')));
+    // several at once for this bot
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await press('[data-easy-addons-tab="modules"]');
+    await sleep(350);
+    for (const id of ['m-world', 'm-mcp']) { const spot = await boxAt(id); await page.mouse.click(spot.x, spot.y); await sleep(120); }
+    const botBar = await bulkText();
+    await press('[data-easy-bulk="bot-on"]');
+    const tiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style,m-world,m-mcp' ? now : null; }, 15000);
+    await press('[data-easy-bulk="bot-off"]');
+    const untiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' ? now : null; }, 15000);
+    ok('on a work\'s page the handle\'s panel is about that bot: the picked modules are tied to it, or untied, in one go', botBar === '2개 고름 / 전체 켜기 | 전체 끄기 | 이 봇에 묶기 | 이 봇에서 풀기 | 지우기' && !!tiedMany && !!untiedMany, botBar);
+    await press('[data-easy-addons-close]');
+    await sleep(250);
 
     // --- 모듈로 만들기
     const before = await db();
@@ -194,26 +284,23 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const chatTop = await page.evaluate(() => { const box = document.querySelector('[data-easy-chat] [data-easy-top-actions]'); const rect = box.getBoundingClientRect(); return { side: box.dataset.easyTopActions, right: Math.round(rect.right), window: window.innerWidth }; });
     ok('in the chat the buttons of the top row are at the right end (as before)', chatTop.side === 'right' && chatTop.right > chatTop.window - 20, JSON.stringify(chatTop));
     await press('[data-easy-chat-menu]');
-    await until(() => page.$('[data-easy-menu-modules]'), 6000);
+    await until(() => page.$('[data-easy-side]'), 6000);
+    await sleep(350);
     const menuSide = await side();
-    const menuLines = await page.evaluate(() => ['modules', 'plugins'].map(name => document.querySelector(`[data-easy-menu-${name}]`).textContent.replace(/\s+/g, ' ').trim()).join(' | '));
-    ok('the chat menu has the lines 모듈 and 플러그인, each with how many are on', menuLines === '모듈2개 켬 | 플러그인1개 켬' && menuSide.width <= 330, `${menuLines} ${JSON.stringify(menuSide)}`);
-    await press('[data-easy-menu-modules]');
-    await until(() => page.$('[data-easy-addons="modules"]'), 6000);
-    const inMenu = await side();
-    const chatWays = [await ways('m-style'), await ways('m-world')].join(' | ');
-    ok('pressing 모듈 turns the same side panel into the list (wider), with the switches for this bot', inMenu.side === 'right' && inMenu.width > 380 && !!(await page.$('[data-easy-addons-back]')) && chatWays === '켜짐 · 이 봇 | 켜짐 · 전체' && !!(await page.$(`${row('m-style')} [data-easy-module-bot]`)), `${JSON.stringify(inMenu)} ${chatWays}`);
-    await press('[data-easy-addons-back]');
+    ok('the chat menu has no lines for 모듈 and 플러그인 any more (a plain menu again)', !(await page.$('[data-easy-menu-modules]')) && !(await page.$('[data-easy-menu-plugins]')) && !(await page.$('[data-easy-addons]')) && menuSide.width <= 330, JSON.stringify(menuSide));
+    await page.keyboard.press('Escape');
     await sleep(250);
-    ok('the arrow goes back to the menu', !!(await page.$('[data-easy-menu-modules]')) && !(await page.$('[data-easy-addons]')) && (await side()).width <= 330);
-    await press('[data-easy-menu-plugins]');
-    await until(() => page.$('[data-easy-addons="plugins"]'), 6000);
-    ok('pressing 플러그인 opens the list on the plugin tab', (await page.$$eval('[data-easy-plugin]', list => list.length)) === 2);
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await press('[data-easy-addons-tab="modules"]');
+    await sleep(350);
+    const inChat = await side();
+    const chatWays = [await ways('m-style'), await ways('m-world')].join(' | ');
+    ok('in the chat the handle opens the same panel, with the switches for this bot', inChat.side === 'right' && inChat.width > 380 && chatWays === '켜짐 · 이 봇 | 켜짐 · 전체' && !!(await page.$(`${row('m-style')} [data-easy-module-bot]`)) && !(await page.$('[data-easy-addons-back]')), `${JSON.stringify(inChat)} ${chatWays}`);
     await press('[data-easy-addons-close]');
     await sleep(250);
-    ok('closing the list closes the side panel, and the menu starts from its first page next time', !(await page.$('[data-easy-side]')));
     await press('[data-easy-chat-menu]');
-    await until(() => page.$('[data-easy-menu-modules]'), 6000);
+    await until(() => page.$('[data-easy-side]'), 6000);
 
     // --- 윗줄 단추 자리: 왼쪽
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-side] button')].find(button => button.textContent.includes('간편 모드 설정')).click());
@@ -235,10 +322,19 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     });
     ok('with 왼쪽, the chat\'s save and menu buttons sit right after the back button, before the name; nothing to press is left in the top right corner', chatLeft.side === 'left' && chatLeft.back < chatLeft.menu && chatLeft.menu < 120 && chatLeft.menu < chatLeft.name && !chatLeft.cornerIsButton, JSON.stringify(chatLeft));
     await press('[data-easy-chat-menu]');
-    await until(() => page.$('[data-easy-menu-modules]'), 6000);
+    await until(() => page.$('[data-easy-side]'), 6000);
+    await sleep(350);
     const leftSide = await side();
     ok('the side panel comes out of the left too', leftSide.side === 'left' && leftSide.left === 0, JSON.stringify(leftSide));
     await page.keyboard.press('Escape');
+    await sleep(200);
+    const handleLeft = await handleBox();
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await sleep(350);
+    const addonsLeft = await side();
+    ok('the handle moves to the left edge too (at the height it was dragged to), and its panel slides out of the left', handleLeft.side === 'left' && handleLeft.left === 0 && Math.abs(handleLeft.middle - moved.middle) <= 3 && addonsLeft.side === 'left' && addonsLeft.left === 0, JSON.stringify({ handleLeft, addonsLeft }));
+    await press('[data-easy-addons-close]');
     await sleep(200);
 
     // back to the work's page and the home
@@ -253,8 +349,44 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the choice is remembered, and on the home 작품 추가 and the settings button sit next to the title', homeLeft.kept === 'left' && homeLeft.side === 'left' && homeLeft.title < homeLeft.left && homeLeft.right < homeLeft.window / 2, JSON.stringify(homeLeft));
     ok('the new work made from the module is on the home', (await page.$$eval('[data-easy-work-card] p.font-semibold', list => list.map(item => item.textContent.trim()))).includes('세계관 모듈'));
 
+    // --- 지우기: 물어본 뒤에, 앱의 지우기 그대로
+    await press('[data-easy-addons-handle]');
+    await until(() => page.$('[data-easy-addons]'), 6000);
+    await press('[data-easy-addons-tab="modules"]');
+    await sleep(350);
+    const madeId = await page.$$eval('[data-easy-module]', list => list.find(item => item.querySelector('.font-semibold').textContent.trim() === 'Bot 0001').dataset.easyModule);
+    for (const id of [madeId, 'm-mcp']) { const spot = await boxAt(id); await page.mouse.click(spot.x, spot.y); await sleep(120); }
+    await press('[data-easy-bulk="delete"]');
+    const deleteAsk = await asked();
+    await answerYes();
+    const fewer = await until(async () => { const now = await db(); return now.modules.length === 2 ? now : null; }, 15000);
+    ok('"지우기" first says how many and which, and that it cannot be undone', deleteAsk.includes('모듈 2개를 지웁니다') && deleteAsk.includes('"Bot 0001"') && deleteAsk.includes('"도구 모듈"') && deleteAsk.includes('되돌릴 수 없습니다'), deleteAsk.replace(/\s+/g, ' ').slice(0, 200));
+    ok('the picked modules are deleted from the app (saved on the server), the others and what is on stay, and nothing is picked any more', !!fewer && fewer.modules.map(m => m.id).join() === 'm-world,m-style' && fewer.enabledModules.join() === 'm-world' && (await pickedKeys()) === '' && (await page.$$eval('[data-easy-module]', list => list.length)) === 2,
+        fewer ? JSON.stringify(fewer.modules.map(m => m.id)) : 'not saved');
+    // a delete that is answered with "no" deletes nothing
+    const spotStyle = await boxAt('m-style');
+    await page.mouse.click(spotStyle.x, spotStyle.y);
+    await sleep(120);
+    await press('[data-easy-bulk="delete"]');
+    const tiedAsk = await asked();
+    await page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find(button => /^(no|아니오|아니요)$/i.test(button.textContent.trim()))?.click());
+    await sleep(600);
+    ok('before a module tied to a bot is deleted the question says so; answering no deletes nothing', tiedAsk.includes('묶어 둔 작품이 1개') && (await db()).modules.length === 2 && (await pickedKeys()) === 'm-style', tiedAsk.replace(/\s+/g, ' ').slice(0, 200));
+    await press('[data-easy-addons-unpick]');
+    await press('[data-easy-addons-tab="plugins"]');
+    await sleep(250);
+    const spotPlugin = await boxOf('[data-easy-plugin="test-plugin-b"]');
+    await page.mouse.click(spotPlugin.x, spotPlugin.y);
+    await sleep(120);
+    await press('[data-easy-bulk="delete"]');
+    const pluginAsk = await asked();
+    await answerYes();
+    const onePlugin = await until(async () => { const now = await db(); return now.plugins.length === 1 ? now : null; }, 15000);
+    ok('a picked plugin is deleted the same way (asked first); the other plugin stays on', pluginAsk.includes('플러그인 1개를 지웁니다') && !!onePlugin && onePlugin.plugins[0].name === 'test-plugin-a' && onePlugin.plugins[0].enabled === true && (await page.$$eval('[data-easy-plugin]', list => list.length)) === 1, pluginAsk.replace(/\s+/g, ' ').slice(0, 160));
+    await press('[data-easy-addons-close]');
+
     const last = await db();
-    ok('at the end the app\'s values are what was chosen on the screen, and nothing else changed', last.enabledModules.join() === 'm-world' && last.plugins.map(p => p.enabled).join() === 'true,false' && (last.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' && last.modules.length === 4,
+    ok('at the end the app\'s values are what was chosen on the screen, and nothing else changed', last.enabledModules.join() === 'm-world' && last.plugins.map(p => p.enabled).join() === 'true' && (last.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' && last.modules.length === 2,
         JSON.stringify({ enabled: last.enabledModules, plugins: last.plugins.map(p => p.enabled), tied: last.characters.find(c => c.name === 'Bot 0001').modules, modules: last.modules.length }));
     ok('no script errors', errors.length === 0, errors.join(' | '));
     await browser.close();

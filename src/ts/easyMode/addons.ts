@@ -66,6 +66,45 @@ export function toggleId(ids: readonly string[] | null | undefined, id: string):
     return list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
 }
 
+/** The list with all of these ids in it (on) or none of them (off). Keeps the order it had; new ids go to the end. */
+export function withIds(ids: readonly string[] | null | undefined, changed: readonly string[], on: boolean): string[] {
+    const list = (ids ?? []).filter((item) => typeof item === 'string' && item.length > 0)
+    const wanted = new Set(changed.filter(Boolean))
+    if (!on) return list.filter((item) => !wanted.has(item))
+    const have = new Set(list)
+    return [...list, ...[...wanted].filter((item) => !have.has(item))]
+}
+
+/** The keys from one place of the shown list to another, both ends included (a Shift click). */
+export function rangeBetween<T>(keys: readonly T[], from: number, to: number): T[] {
+    if (!keys.length) return []
+    const first = Math.max(0, Math.min(from, to))
+    const last = Math.min(keys.length - 1, Math.max(from, to))
+    return keys.slice(first, last + 1)
+}
+
+function namesLine(names: readonly string[]): string {
+    const shown = names.slice(0, 5).map((name) => `"${name || '(이름 없음)'}"`).join(', ')
+    return names.length > 5 ? `${shown} 외 ${names.length - 5}개` : shown
+}
+
+/** Asked before modules are deleted: how many, which, and what leans on them. */
+export function deleteModulesQuestion(names: readonly string[], use: { on: number; tiedBots: number }): string {
+    const lines = [`모듈 ${names.length}개를 지웁니다: ${namesLine(names)}`, '', '지우면 되돌릴 수 없습니다.']
+    if (use.on) lines.push(`이 가운데 ${use.on}개는 지금 "전체"로 켜져 있습니다.`)
+    if (use.tiedBots) lines.push(`이 모듈을 "이 봇"으로 묶어 둔 작품이 ${use.tiedBots}개 있습니다. 그 작품들에서는 이 모듈이 더는 작동하지 않습니다.`)
+    lines.push('', '지울까요?')
+    return lines.join('\n')
+}
+
+/** Asked before plugins are deleted. */
+export function deletePluginsQuestion(names: readonly string[], on: number): string {
+    const lines = [`플러그인 ${names.length}개를 지웁니다: ${namesLine(names)}`, '', '지우면 되돌릴 수 없습니다. 플러그인이 저장해 둔 자기 설정값은 앱에 남습니다.']
+    if (on) lines.push(`이 가운데 ${on}개는 지금 켜져 있습니다. 지우면 바로 내려갑니다.`)
+    lines.push('', '지울까요?')
+    return lines.join('\n')
+}
+
 /** Every word of the search is somewhere in one of the texts (capital letters do not matter). An empty search matches. */
 export function matchesQuery(texts: readonly (string | null | undefined)[], query: string): boolean {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

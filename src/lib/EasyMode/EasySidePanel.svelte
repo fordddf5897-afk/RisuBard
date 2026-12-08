@@ -24,7 +24,8 @@
 <div class="fixed inset-0 z-40 flex bg-overlay/60" class:justify-end={!left} class:justify-start={left} role="presentation" data-easy-side={left ? 'left' : 'right'}>
     <button type="button" class="absolute inset-0 cursor-default" aria-label="닫기" onclick={onClose}></button>
     <nav
-        class="relative flex h-full flex-col overflow-hidden border-darkborderc bg-bgcolor text-textcolor shadow-xl"
+        class="easy-side-nav relative flex h-full flex-col overflow-hidden border-darkborderc bg-bgcolor text-textcolor shadow-xl"
+        class:from-left={left}
         class:border-l={!left}
         class:border-r={left}
         style:width={wide ? 'min(27rem, 94vw)' : 'min(20rem, 88vw)'}
@@ -33,3 +34,24 @@
         {@render children()}
     </nav>
 </div>
+
+<style>
+    /* 옆에서 밀려 나온다. 움직임을 줄이도록 해 둔 기기에서는 바로 나타난다. */
+    .easy-side-nav {
+        animation: easy-side-in 0.18s ease-out;
+    }
+    .easy-side-nav.from-left {
+        animation-name: easy-side-in-left;
+    }
+    @keyframes easy-side-in {
+        from { transform: translateX(100%); }
+        to { transform: translateX(0); }
+    }
+    @keyframes easy-side-in-left {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .easy-side-nav { animation: none; }
+    }
+</style>

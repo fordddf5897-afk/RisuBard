@@ -6,10 +6,11 @@ vi.mock('src/ts/characters', () => ({
 }))
 
 import {
-    botToModuleQuestion, countBotToModule, countModuleToBot, matchesQuery, moduleToBotQuestion, moduleWays, splitIds, toggleId, waysText,
+    botToModuleQuestion, countBotToModule, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion,
+    moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
-import { parseEasyPrefs } from './state.svelte'
+import { clampHandleY, parseEasyPrefs } from './state.svelte'
 
 describe('through which ways a module is on', () => {
     const module = { id: 'm1', namespace: 'space' }
@@ -144,5 +145,57 @@ describe('the top row buttons setting', () => {
         expect(parseEasyPrefs('{"topButtons":"left"}').topButtons).toBe('left')
         expect(parseEasyPrefs('{"topButtons":"up"}').topButtons).toBe('right')
         expect(parseEasyPrefs(null).topButtons).toBe('right')
+    })
+})
+
+describe('several at once', () => {
+    test('a list takes all of the ids, or loses all of them, and keeps its order', () => {
+        const before = ['a', 'b']
+        expect(withIds(before, ['c', 'a', 'd'], true)).toEqual(['a', 'b', 'c', 'd'])
+        expect(withIds(before, ['a', 'x'], false)).toEqual(['b'])
+        expect(before).toEqual(['a', 'b'])
+        expect(withIds(null, ['a', '', 'a'], true)).toEqual(['a'])
+        expect(withIds(undefined, [], false)).toEqual([])
+    })
+
+    test('a Shift press takes everything between two places, whichever came first', () => {
+        const keys = ['a', 'b', 'c', 'd', 'e']
+        expect(rangeBetween(keys, 1, 3)).toEqual(['b', 'c', 'd'])
+        expect(rangeBetween(keys, 3, 1)).toEqual(['b', 'c', 'd'])
+        expect(rangeBetween(keys, 2, 2)).toEqual(['c'])
+        expect(rangeBetween(keys, -4, 99)).toEqual(keys)
+        expect(rangeBetween([], 0, 3)).toEqual([])
+    })
+
+    test('the question before modules are deleted names them and says what leans on them', () => {
+        const plain = deleteModulesQuestion(['세계관'], { on: 0, tiedBots: 0 })
+        expect(plain).toContain('모듈 1개를 지웁니다: "세계관"')
+        expect(plain).toContain('되돌릴 수 없습니다')
+        expect(plain).not.toContain('켜져 있습니다')
+        expect(plain).not.toContain('묶어 둔')
+        const used = deleteModulesQuestion(['a', 'b', 'c', 'd', 'e', 'f', ''], { on: 2, tiedBots: 3 })
+        expect(used).toContain('모듈 7개를 지웁니다: "a", "b", "c", "d", "e" 외 2개')
+        expect(used).toContain('2개는 지금 "전체"로 켜져 있습니다')
+        expect(used).toContain('묶어 둔 작품이 3개')
+    })
+
+    test('the question before plugins are deleted says their saved values stay', () => {
+        const text = deletePluginsQuestion(['번역 도우미', ''], 1)
+        expect(text).toContain('플러그인 2개를 지웁니다: "번역 도우미", "(이름 없음)"')
+        expect(text).toContain('자기 설정값은 앱에 남습니다')
+        expect(text).toContain('1개는 지금 켜져 있습니다')
+        expect(deletePluginsQuestion(['a'], 0)).not.toContain('켜져 있습니다')
+    })
+})
+
+describe('where the handle sits', () => {
+    test('stays on the screen, and a broken value means the middle', () => {
+        expect(clampHandleY(0.3)).toBe(0.3)
+        expect(clampHandleY(0)).toBe(0.12)
+        expect(clampHandleY(5)).toBe(0.88)
+        expect(clampHandleY('x')).toBe(0.5)
+        expect(clampHandleY(undefined)).toBe(0.5)
+        expect(parseEasyPrefs('{"handleY":0.7}').handleY).toBe(0.7)
+        expect(parseEasyPrefs('{}').handleY).toBe(0.5)
     })
 })

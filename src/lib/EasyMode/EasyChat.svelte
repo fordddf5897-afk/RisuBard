@@ -5,7 +5,7 @@
     import { untrack } from 'svelte'
     import {
         ArrowLeftIcon, BookMarkedIcon, BookOpenIcon, BrushIcon, FolderOpenIcon, ListIcon, LoaderCircleIcon,
-        MenuIcon, PaletteIcon, PlugIcon, PlusIcon, PuzzleIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
+        MenuIcon, PaletteIcon, PlusIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
     } from '@lucide/svelte'
     import { DBState, openPersonaManager, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { doingChat } from 'src/ts/process/generationState'
@@ -19,7 +19,6 @@
     import EasyImage from './EasyImage.svelte'
     import EasyNoteSwitches from './EasyNoteSwitches.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
-    import EasyAddons from './EasyAddons.svelte'
 
     interface Props {
         onBack: () => void
@@ -35,25 +34,15 @@
     const chat = $derived(chara?.chats?.[chara.chatPage])
 
     let menuOpen = $state(false)
-    // 방주: the menu, or the list of modules and plugins inside the same side panel.
-    let menuView = $state<'menu' | 'addons'>('menu')
-    let addonsTab = $state<'modules' | 'plugins'>('modules')
     // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
-    const modulesOn = $derived((DBState.db.enabledModules ?? []).length + (chara?.modules ?? []).length)
-    const pluginsOn = $derived((DBState.db.plugins ?? []).filter((plugin) => plugin.enabled).length)
 
-    function openAddons(tab: 'modules' | 'plugins') {
-        addonsTab = tab
-        menuView = 'addons'
-    }
     let illustrating = $state(false)
     // Replies already handled in this visit, so a re-render never draws twice.
     const illustrated = new Set<string>()
 
     function close(after?: () => void) {
         menuOpen = false
-        menuView = 'menu'
         after?.()
     }
 
@@ -143,10 +132,7 @@
 </div>
 
 {#if menuOpen}
-    <EasySidePanel label="채팅 메뉴" wide={menuView === 'addons'} onClose={() => close()}>
-        {#if menuView === 'addons'}
-            <EasyAddons bind:tab={addonsTab} chaId={chara?.chaId ?? ''} inChat onBack={() => { menuView = 'menu' }} onClose={() => close()} />
-        {:else}
+    <EasySidePanel label="채팅 메뉴" onClose={() => close()}>
             <div class="flex h-14 shrink-0 items-center gap-2 border-b border-darkborderc px-4">
                 <span class="flex-1 text-base font-semibold">메뉴</span>
                 <button type="button" class="flex h-9 w-9 items-center justify-center rounded-full hover:bg-selected" aria-label="닫기" onclick={() => close()}>
@@ -175,17 +161,6 @@
                     <button type="button" class="easy-menu-item" onclick={() => close(() => openPersonaManager.set(true))}><UserRoundIcon size={18} />페르소나</button>
                 </div>
 
-                <!-- 방주: 모듈·플러그인. 누르면 이 옆 창 안에서 목록으로 바뀐다(켜고 끄기, 이 봇에 묶기). -->
-                <div class="easy-menu-group">
-                    <p class="easy-menu-label">모듈 · 플러그인</p>
-                    <button type="button" class="easy-menu-item" data-easy-menu-modules onclick={() => openAddons('modules')}>
-                        <PuzzleIcon size={18} /><span class="min-w-0 flex-1">모듈</span><span class="text-xs text-textcolor2">{modulesOn ? `${modulesOn}개 켬` : '켠 것 없음'}</span>
-                    </button>
-                    <button type="button" class="easy-menu-item" data-easy-menu-plugins onclick={() => openAddons('plugins')}>
-                        <PlugIcon size={18} /><span class="min-w-0 flex-1">플러그인</span><span class="text-xs text-textcolor2">{pluginsOn ? `${pluginsOn}개 켬` : '켠 것 없음'}</span>
-                    </button>
-                </div>
-
                 <div class="easy-menu-group">
                     <p class="easy-menu-label">삽화 (NovelAI)</p>
                     <div class="easy-menu-item">
@@ -205,7 +180,6 @@
                     <button type="button" class="easy-menu-item" onclick={() => close(() => settingsOpen.set(true))}><SettingsIcon size={18} />전체 설정</button>
                 </div>
             </div>
-        {/if}
     </EasySidePanel>
 {/if}
 

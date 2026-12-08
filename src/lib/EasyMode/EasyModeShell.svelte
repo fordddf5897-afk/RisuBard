@@ -16,6 +16,7 @@
     import EasyWorkEditor from './EasyWorkEditor.svelte'
     import EasySettings from './EasySettings.svelte'
     import EasySiteEditor from './EasySiteEditor.svelte'
+    import EasyAddonsDock from './EasyAddonsDock.svelte'
     import SideChatList from '../SideBars/SideChatList.svelte'
 
     type Sheet = null | 'settings' | 'editor' | 'chats' | 'site'
@@ -173,6 +174,8 @@
             onOpenSettings={() => { sheet = 'settings' }}
         />
     {/if}
+    <!-- 방주: 화면 가장자리의 손잡이(모듈 · 플러그인). 세 화면 모두에 있다. -->
+    <EasyAddonsDock />
 </div>
 
 {#if sheet === 'settings'}

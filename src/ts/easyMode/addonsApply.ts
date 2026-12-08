@@ -8,8 +8,11 @@ import { getDatabase, type character } from 'src/ts/storage/database.svelte'
 import { checkCharOrder, requestImmediateSave, trackCharacterForSave } from 'src/ts/globalApi.svelte'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { pinCharacterVaultQuickAccess } from 'src/ts/characterVault'
-import { loadPlugins } from 'src/ts/plugins/plugins.svelte'
-import { toggleId } from './addons'
+import { customProviderStore, loadPlugins, pluginProviderOwners, pluginV2 } from 'src/ts/plugins/plugins.svelte'
+import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
+import { removeModules } from 'src/ts/process/moduleRemoval'
+import { normalizeCollectionOrganizerState } from 'src/ts/collectionOrganizer'
+import { toggleId, withIds } from './addons'
 
 function changed() {
     ReloadGUIPointer.update((value) => value + 1)
@@ -68,4 +71,87 @@ export function makeBotFromModule(moduleId: string): { chaId: string; name: stri
     trackCharacterForSave(bot.chaId)
     changed()
     return { chaId: bot.chaId, name: bot.name }
+}
+
+// ---- 여러 개를 한꺼번에 ----
+
+/** Several modules on or off for every bot. */
+export function setModulesEverywhere(moduleIds: readonly string[], on: boolean) {
+    DBState.db.enabledModules = withIds(DBState.db.enabledModules, moduleIds, on)
+    changed()
+}
+
+/** Several modules tied to this bot, or untied. False when there is no such bot. */
+export function setModulesForBot(chaId: string, moduleIds: readonly string[], on: boolean): boolean {
+    const bot = DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined
+    if (!bot) return false
+    bot.modules = withIds(bot.modules, moduleIds, on)
+    trackCharacterForSave(chaId)
+    changed()
+    return true
+}
+
+/** Several plugins on or off; the app loads them once. Returns how many changed. */
+export function setPlugins(pluginNames: readonly string[], on: boolean): number {
+    const wanted = new Set(pluginNames)
+    let count = 0
+    for (const [index, plugin] of (DBState.db.plugins ?? []).entries()) {
+        if (!wanted.has(plugin.name) || Boolean(plugin.enabled) === on) continue
+        plugin.enabled = on
+        DBState.db.plugins[index] = plugin
+        count++
+    }
+    if (count) {
+        void loadPlugins()
+        void requestImmediateSave()
+    }
+    return count
+}
+
+/** How the modules about to be deleted are in use: on for every bot, and tied to how many bots. */
+export function moduleUse(moduleIds: readonly string[]): { on: number; tiedBots: number } {
+    const wanted = new Set(moduleIds)
+    const enabled = new Set(DBState.db.enabledModules ?? [])
+    return {
+        on: moduleIds.filter((id) => enabled.has(id)).length,
+        tiedBots: DBState.db.characters.filter((item) => ((item as character)?.modules ?? []).some((id) => wanted.has(id))).length,
+    }
+}
+
+/** Deletes modules with the app's own function (the module settings page and the chat's module list use the same one). */
+export function deleteModules(moduleIds: readonly string[]) {
+    removeModules(moduleIds)
+    ReloadGUIPointer.update((value) => value + 1)
+}
+
+/**
+ * Deletes plugins. The app keeps this in its plugin settings page (`removePlugins` in PluginSettings.svelte, not
+ * exported), so the same steps are done here in the same order: the providers the plugins registered are
+ * taken out, then the plugins, then their place in the organizer; saved, and the plugins are loaded again.
+ */
+export async function deletePlugins(pluginNames: readonly string[]): Promise<number> {
+    const wanted = new Set(pluginNames)
+    const before = (DBState.db.plugins ?? []).length
+    const providers = new Set([...pluginProviderOwners.entries()].filter(([, pluginName]) => wanted.has(pluginName)).map(([providerName]) => providerName))
+    for (const providerName of providers) {
+        pluginV2.providers.delete(providerName)
+        pluginV2.providerOptions.delete(providerName)
+        pluginProviderOwners.delete(providerName)
+    }
+    customProviderStore.update((providerNames) => providerNames.filter((providerName) => !providers.has(providerName)))
+    for (let index = customV3ProviderMetaStore.length - 1; index >= 0; index--) {
+        const providerName = customV3ProviderMetaStore[index].id.replace(/^pluginmodel:::/, '')
+        if (providers.has(providerName)) customV3ProviderMetaStore.splice(index, 1)
+    }
+    if (providers.has(DBState.db.currentPluginProvider)) DBState.db.currentPluginProvider = ''
+    DBState.db.plugins = (DBState.db.plugins ?? []).filter((plugin) => !wanted.has(plugin.name))
+    if (DBState.db.collectionOrganizers) {
+        DBState.db.collectionOrganizers = {
+            ...DBState.db.collectionOrganizers,
+            plugins: normalizeCollectionOrganizerState(DBState.db.collectionOrganizers.plugins, DBState.db.plugins.map((plugin) => plugin.name)),
+        }
+    }
+    await requestImmediateSave()
+    await loadPlugins()
+    return before - DBState.db.plugins.length
 }

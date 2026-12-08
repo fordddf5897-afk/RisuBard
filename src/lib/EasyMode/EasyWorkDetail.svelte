@@ -14,11 +14,9 @@
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
     import { makersLine } from 'src/ts/easyMode/makers'
-    import { easyPrefs } from 'src/ts/easyMode/state.svelte'
+    import { easyPrefs, openEasyAddons } from 'src/ts/easyMode/state.svelte'
     import { botToModuleQuestion, countBotToModule } from 'src/ts/easyMode/addons'
     import { makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
-    import EasySidePanel from './EasySidePanel.svelte'
-    import EasyAddons from './EasyAddons.svelte'
 
     interface Props {
         chaId: string
@@ -34,9 +32,6 @@
     // 방주: this work's tags, edited in a sheet of their own.
     let editingTags = $state(false)
     let editingMakers = $state(false)
-    // 방주: this work's modules (RisuBard's own per-bot list), chosen in the side panel.
-    let addonsOpen = $state(false)
-    let addonsTab = $state<'modules' | 'plugins'>('modules')
     // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
 
@@ -218,7 +213,7 @@
 
                 <!-- 방주: 이 봇에 묶인 모듈(RisuBard의 봇별 모듈 목록)과, 이 작품으로 모듈 만들기. -->
                 <div class="mt-2 flex flex-wrap items-center gap-1.5" data-easy-work-addons>
-                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-work-modules onclick={() => { addonsTab = 'modules'; addonsOpen = true }}>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-work-modules onclick={() => openEasyAddons('modules')}>
                         <PuzzleIcon size={12} class="shrink-0" />
                         {tiedHere ? `묶인 모듈 ${tiedHere}개` : '모듈 묶기'}{tiedGone ? ` (없어진 모듈 ${tiedGone}개)` : ''}
                     </button>
@@ -346,12 +341,6 @@
         </div>
     </footer>
 </div>
-{#if addonsOpen}
-    <EasySidePanel label="모듈 · 플러그인" wide onClose={() => { addonsOpen = false }}>
-        <EasyAddons bind:tab={addonsTab} {chaId} onClose={() => { addonsOpen = false }} />
-    </EasySidePanel>
-{/if}
-
 {#if editingTags}
     <EasySheet title="태그 고치기 · {work.name}" onClose={() => { editingTags = false }}>
         <EasyTagManager only={chaId} />

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArchiveIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlugIcon, PlusIcon, PuzzleIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
     import { onMount, untrack } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { alertConfirm, alertInput, alertNormal } from 'src/ts/alert'
@@ -12,8 +12,6 @@
     import EasyWorkCard from './EasyWorkCard.svelte'
     import EasyImage from './EasyImage.svelte'
     import EasySheet from './EasySheet.svelte'
-    import EasySidePanel from './EasySidePanel.svelte'
-    import EasyAddons from './EasyAddons.svelte'
     import EasyFolderEditor from './EasyFolderEditor.svelte'
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
@@ -58,13 +56,6 @@
     let managingTags = $state(false)
     // 방주: tags that are really a community id or a Realm id are moved into the "who made it" values here.
     let managingMakers = $state(false)
-    // 방주: 모듈·플러그인 목록(옆 창). 홈에서는 봇이 정해지지 않아 "전체" 켜고 끄기만 있다.
-    let addonsOpen = $state(false)
-    let addonsTab = $state<'modules' | 'plugins'>('modules')
-    function openAddons(tab: 'modules' | 'plugins') {
-        addonsTab = tab
-        addonsOpen = true
-    }
     // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
     // 방주: bots downloaded from Realm inside the app get the entry's "by" name as their Realm id, where none is written.
@@ -327,12 +318,6 @@
                             <button type="button" class="easy-chip" class:is-active={siteOnly} aria-pressed={siteOnly} data-easy-site-only onclick={() => { siteOnly = !siteOnly }}>사이트 기반 {siteCount}</button>
                         {/if}
                     {/if}
-                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-modules onclick={() => openAddons('modules')}>
-                        <PuzzleIcon size={14} class="-mt-0.5 mr-1 inline" />모듈
-                    </button>
-                    <button type="button" class="easy-chip easy-chip--add" data-easy-home-plugins onclick={() => openAddons('plugins')}>
-                        <PlugIcon size={14} class="-mt-0.5 mr-1 inline" />플러그인
-                    </button>
                     {#if archiveAvailable}
                         {#if works.length}
                             <button type="button" class="easy-chip" class:is-active={picking} aria-pressed={picking} data-easy-archive-pick onclick={() => { if (picking) stopPicking(); else startPicking() }}>
@@ -435,12 +420,6 @@
             </button>
         </div>
     </div>
-{/if}
-
-{#if addonsOpen}
-    <EasySidePanel label="모듈 · 플러그인" wide onClose={() => { addonsOpen = false }}>
-        <EasyAddons bind:tab={addonsTab} onClose={() => { addonsOpen = false }} />
-    </EasySidePanel>
 {/if}
 
 {#if editingFolder}

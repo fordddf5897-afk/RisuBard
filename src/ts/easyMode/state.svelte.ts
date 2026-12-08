@@ -44,6 +44,8 @@ export interface EasyPrefs {
      * some plugins float a badge of their own. The side panel opens from the same side.
      */
     topButtons: 'right' | 'left'
+    /** 방주: how far down the screen edge the handle of the modules · plugins panel sits (0 top … 1 bottom). */
+    handleY: number
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -55,6 +57,14 @@ export const defaultEasyPrefs: EasyPrefs = {
     homeCardSize: 'm',
     homePanel: '',
     topButtons: 'right',
+    handleY: 0.5,
+}
+
+/** The handle stays on the screen: between 12% and 88% of its height (the middle when the kept value is broken). */
+export function clampHandleY(value: unknown): number {
+    const number = typeof value === 'number' ? value : Number.NaN
+    if (!Number.isFinite(number)) return 0.5
+    return Math.min(0.88, Math.max(0.12, number))
 }
 
 export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
@@ -71,6 +81,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             homeCardSize: value.homeCardSize === 's' || value.homeCardSize === 'l' ? value.homeCardSize : 'm',
             homePanel: value.homePanel === 'folder' || value.homePanel === 'tag' || value.homePanel === 'sort' || value.homePanel === 'tools' || value.homePanel === 'all' ? value.homePanel : '',
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
+            handleY: clampHandleY(value.handleY),
         }
     } catch {
         return { ...defaultEasyPrefs }
@@ -119,6 +130,17 @@ export function setEasyModeEnabled(enabled: boolean): void {
 }
 
 export type EasyPage = 'home' | 'detail' | 'chat'
+
+/**
+ * 방주: the side panel of modules and plugins. There is one for the whole easy shell: the handle at the
+ * screen edge opens it, and so does the work page's "모듈 묶기".
+ */
+export const easyAddons = $state({ open: false, tab: 'modules' as 'modules' | 'plugins' })
+
+export function openEasyAddons(tab: 'modules' | 'plugins' = 'modules'): void {
+    easyAddons.tab = tab
+    easyAddons.open = true
+}
 
 export const easyView = $state({
     page: 'home' as EasyPage,
