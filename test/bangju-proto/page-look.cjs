@@ -38,7 +38,7 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
     const page = await browser.newPage();
     // These checks were written for the plain list: the folder tiles and "picked on top" (on by default, checked in page-manage.cjs) are switched off here.
-    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); } catch {} });
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); } catch {} });
     const errors = [];
     const asked = [];
     const coverRequests = [];
@@ -69,7 +69,7 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     ok('the top (title and search) stays in place, the totals are one folded line, the page is dark like the easy mode', top.sticky === 'sticky' && top.search && !top.totalsOpen && top.dark === 'rgb(41, 45, 62)'
         && /^쓰는 것 글 데이터 .*MB · 한도의 \d+%$/.test(await text('totalsLine')), `${JSON.stringify(top)} / ${await text('totalsLine')}`);
     const grid = await page.evaluate(() => { const rows = [...document.querySelectorAll('#list .row')]; const tops = rows.map(row => Math.round(row.getBoundingClientRect().top)); return { columns: tops.filter(value => value === tops[0]).length, cover: getComputedStyle(rows[0].querySelector('.cover')).aspectRatio, rows: rows.length }; });
-    ok('bots are shown as cards with a cover on top, two in a row on a phone, covers on', (await listClass()) === 'list cards' && grid.columns === 2 && grid.cover === '3 / 4' && grid.rows === 8
+    ok('bots are shown as cards with a cover on top, two in a row on a phone, covers on', (await listClass()) === 'list cards size-m' && grid.columns === 2 && grid.cover === '3 / 4' && grid.rows === 8
         && await page.$eval('#showCovers', box => box.checked), `${await listClass()} ${JSON.stringify(grid)}`);
     ok('the tabs carry the counts', (await text('tabActive')) === '쓰는 것 8' && (await text('tabArchived')) === '보관함 4');
 
@@ -83,10 +83,10 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     await sleep(300);
     ok('"보관함": "new folder" comes first; the folder the archived bot was in is there', (await chips('folderChips')) === '+ 새 폴더 | 전체 4* | 자주 쓰는 것 1 | 폴더 없음 3', await chips('folderChips'));
     await chipOf('sortChips', '이름');
-    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '용량 | 오래 안 쓴 순 | 최근 대화 | 이름* | 폴더별 | 최근 추가 | 최근 수정 | 토큰 | 비슷한 것끼리 | Realm별 | 커뮤별' && (await text('sortFlip')) === '⇅ 가나다순', `${await names()} / ${await chips('sortChips')}`);
-    await press('#sortFlip');
-    ok('and upside down', (await names()) === 'Bot 0008,Bot 0007,Bot 0005,Bot 0003' && (await text('sortFlip')) === '⇅ 가나다 거꾸로', await names());
-    await press('#sortFlip');
+    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰' && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 가나다순.'), `${await names()} / ${await chips('sortChips')}`);
+    await press('#sortChips .chip.on');
+    ok('and upside down, by pressing the same sort once more', (await names()) === 'Bot 0008,Bot 0007,Bot 0005,Bot 0003' && (await page.$eval('#sortChips .chip.on', chip => chip.textContent + ' / ' + chip.title)).startsWith('이름 ▼ / 지금 가나다 거꾸로.'), await names());
+    await press('#sortChips .chip.on');
     ok('tag chips of the archived bots', (await chips('tagChips')) === '#판타지 2 | #일상 2' || (await chips('tagChips')) === '#일상 2 | #판타지 2', await chips('tagChips'));
     await chipOf('tagChips', '#판타지');
     ok('a tag chip shows only the bots with that tag; pressing it again shows all', (await names()) === 'Bot 0003,Bot 0007' && (await chips('tagChips')).includes('#판타지 2*'), await names());
@@ -108,14 +108,12 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     await press('#viewerClose');
     ok('closing it lets the picture go', !(await page.$eval('#viewer', item => item.open)) && !(await page.$('#viewerPicture img')));
 
-    // --- lines view, remembered
-    await press('#viewLines');
-    ok('the line view is still there', (await listClass()) === 'list lines' && await page.evaluate(() => { const rows = [...document.querySelectorAll('#list .row')]; return rows[0].getBoundingClientRect().top < rows[1].getBoundingClientRect().top; }));
-    await shot('look-lines');
+    // --- the views are cards and the table (the line view is gone); a browser that remembered "lines" opens with cards
+    ok('there is no line view to choose', !(await page.$('#viewLines')) && await page.$$eval('#menuBar .seg button', items => items.map(item => item.textContent).join('|')) === '카드|표|작게|중간|크게');
+    await page.evaluate(() => localStorage.setItem('bangju.view', 'lines'));
     await open();
     await press('#tabArchived');
-    ok('and is remembered when the page is opened again', (await listClass()) === 'list lines');
-    await press('#viewCards');
+    ok('a browser that remembered the line view opens with cards', (await listClass()).startsWith('list cards'), await listClass());
     await page.select('#sort', 'name');
 
     // --- folders made in the archive
@@ -197,7 +195,21 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
     await sleep(500);
     const wide = await page.evaluate(() => { const rows = [...document.querySelectorAll('#list .row')]; const tops = rows.map(row => Math.round(row.getBoundingClientRect().top)); return tops.filter(value => value === tops[0]).length; });
-    ok('on a wide screen there are six cards in a row', wide === 6, String(wide));
+    ok('on a wide screen there are five cards in a row (the middle size)', wide === 5, String(wide));
+    // the size beside the view switch: how many cards go in a row (wide screen: small 10, middle 5, large 2); remembered by the browser
+    const inRow = () => page.evaluate(() => { const rows = [...document.querySelectorAll('#list .row')]; const tops = rows.map(row => Math.round(row.getBoundingClientRect().top)); return tops.filter(value => value === tops[0]).length; });
+    const perRow = () => page.evaluate(() => getComputedStyle(document.getElementById('list')).gridTemplateColumns.split(' ').length);
+    await press('#picSize button[data-size="s"]');
+    await sleep(300);
+    const small = { columns: await perRow(), list: await listClass(), kept: await page.evaluate(() => localStorage.getItem('bangju.cardSize')), tags: await page.$eval('#list .row .tags', item => getComputedStyle(item).display) };
+    await press('#picSize button[data-size="l"]');
+    await sleep(300);
+    const large = { columns: await perRow(), inRow: await inRow(), list: await listClass() };
+    await press('#picSize button[data-size="m"]');
+    await sleep(300);
+    ok('"작게" puts ten cards in a row (picture and name only), "크게" two, "중간" five; the choice is remembered', small.columns === 10 && small.list === 'list cards size-s' && small.kept === 's' && small.tags === 'none'
+        && large.columns === 2 && large.inRow === 2 && large.list === 'list cards size-l' && (await perRow()) === 5 && await page.evaluate(() => localStorage.getItem('bangju.cardSize')) === 'm',
+        `${JSON.stringify(small)} ${JSON.stringify(large)} ${await perRow()}`);
     await shot('look-wide');
     ok('no script error on the page', errors.length === 0, errors.join(' / '));
     await browser.close();

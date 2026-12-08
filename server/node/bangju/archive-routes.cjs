@@ -12,6 +12,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const dns = require('node:dns').promises;
+const net = require('node:net');
 const { createBangjuArchive, STORE_DIRECTORY, END_OF_LIST } = require('./archive.cjs');
 const { createTwins } = require('./twins.cjs');
 const { stableId } = require('../user-data-repository.cjs');
@@ -641,12 +643,14 @@ function registerBangjuArchiveRoutes(app, {
     // 훨씬 가볍다. 처음 한 번만 줄여서 자료 폴더의 bangju/covers에 두고(지워도 다시 만들어지는 캐시), 못 줄이는 그림은
     // 404로 답해 화면이 글자 표지를 그대로 둔다. small이 없으면 원본을 준다("크게 보기").
     const SMALL_SIDE = 320;
+    // 카드를 크게(한 줄에 두 장) 볼 때 쓰는 더 큰 것. 320픽셀짜리를 늘리면 흐려서, 그때만 따로 만들어 둔다.
+    const LARGE_SIDE = 720;
     const SMALL_QUALITY = 72;
     const SMALL_SOURCE_LIMIT = 48 * 1024 * 1024;
     const smallDirectory = path.join(dataRoot, 'bangju', 'covers');
     let smallChain = Promise.resolve();
     const smallMaking = new Map();
-    function smallCover(file, readSource) {
+    function smallCover(file, readSource, side = SMALL_SIDE) {
         if (fs.existsSync(file)) return Promise.resolve(fs.readFileSync(file));
         const running = smallMaking.get(file);
         if (running) return running;
@@ -657,7 +661,7 @@ function registerBangjuArchiveRoutes(app, {
             const source = readSource();
             if (!source || !source.length || source.length > SMALL_SOURCE_LIMIT) return null;
             const library = await vips();
-            const image = library.Image.thumbnailBuffer(Buffer.from(source), SMALL_SIDE, { height: SMALL_SIDE, size: 'down' });
+            const image = library.Image.thumbnailBuffer(Buffer.from(source), side, { height: side, size: 'down' });
             let small;
             try { small = Buffer.from(image.writeToBuffer('.webp', { Q: SMALL_QUALITY })); }
             finally { image.delete(); }
@@ -688,14 +692,14 @@ function registerBangjuArchiveRoutes(app, {
         return { name: '', stamp: '', read: () => null };
     }
     // The small cover of a bot (WebP, made once and kept), or null when there is none or it cannot be made.
-    async function smallCoverOf(id, source = coverSource(id)) {
+    async function smallCoverOf(id, source = coverSource(id), side = SMALL_SIDE) {
         if (typeof vips !== 'function') return null;
         const { name, stamp, read } = source;
         if (!name) return null;
         // One small file per picture (not per bot): bots that share a cover share it.
         const key = crypto.createHash('sha256').update(name).digest('hex').slice(0, 32);
-        const file = path.join(smallDirectory, `a${SMALL_SIDE}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
-        try { return await smallCover(file, read); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); return null; }
+        const file = path.join(smallDirectory, `a${side}-${key}-${stamp.replace(/[^0-9a-zA-Z-]/g, '')}.webp`);
+        try { return await smallCover(file, read, side); } catch (error) { logger?.warn?.('[Bangju archive] Could not make a small cover', error?.message || error); return null; }
     }
     // --- 그림·카드로 봇 찾기 ---
     // 화면에 끌어다 놓은 그림(32x32로 줄인 것)과 표지가 비슷한 봇, 끌어다 놓은 봇 카드의 글과 겹치는 봇을 찾아 준다. 읽기만 한다.
@@ -898,6 +902,78 @@ function registerBangjuArchiveRoutes(app, {
         }
     });
 
+    // 다른 사이트의 그림을 화면에 끌어다 놓았을 때, 그 그림을 서버가 대신 받아다 준다(브라우저는 다른 사이트의 그림을 읽지 못하는 일이 많다).
+    // 받아서 그대로 화면에 돌려줄 뿐, 어디에도 적지 않는다. 화면이 그것을 파일처럼 다뤄 같은 봇을 찾는다.
+    //   { url } → 그림의 바이트(종류는 X-Picture-Type). http·https만, 25MB까지, 그림만. 집 안 주소(공유기, NAS 자신 등)로는 가지 않는다.
+    const LOOK_FETCH_LIMIT = 25 * 1024 * 1024;
+    const LOOK_FETCH_LOCAL = process.env.BANGJU_LOOK_FETCH_LOCAL === '1';   // 시험용: 이 컴퓨터의 가짜 사이트에서 받게 한다
+    function insideHost(host) {
+        const name = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+        return name === 'localhost' || name.endsWith('.localhost') || name.endsWith('.local') || name.endsWith('.lan') || name.endsWith('.internal')
+            || /^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(name) || /^172\.(1[6-9]|2\d|3[01])\./.test(name)
+            || name === '::1' || name === '::' || /^f[cd][0-9a-f]{2}:/.test(name) || /^fe[89ab][0-9a-f]:/.test(name) || !name.includes('.') && !name.includes(':');
+    }
+    function outsideUrl(value) {
+        let url;
+        try { url = new URL(String(value || '')); } catch { return null; }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+        if (!LOOK_FETCH_LOCAL && insideHost(url.hostname)) return null;
+        return url;
+    }
+    // 이름은 바깥 것인데 가리키는 곳이 집 안인 주소도 막는다: 이름이 가리키는 숫자 주소를 물어서 하나라도 집 안이면 가지 않는다.
+    function insideAddress(address) {
+        const text = String(address || '').toLowerCase();
+        const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+        if (mapped) return insideAddress(mapped[1]);
+        if (net.isIPv4(text)) return /^(127\.|10\.|0\.|169\.254\.|192\.168\.)/.test(text) || /^172\.(1[6-9]|2\d|3[01])\./.test(text) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(text);
+        return text === '::1' || text === '::' || text.startsWith('::ffff:') || /^f[cd][0-9a-f]{2}:/.test(text) || /^fe[89ab][0-9a-f]:/.test(text);
+    }
+    async function pointsInside(url) {
+        if (LOOK_FETCH_LOCAL) return false;
+        const host = url.hostname.replace(/^\[|\]$/g, '');
+        if (net.isIP(host)) return insideAddress(host);
+        const found = await dns.lookup(host, { all: true });   // 없는 이름이면 여기서 던져져 "받아 오지 못했다"로 알린다
+        return found.length === 0 || found.some(item => insideAddress(item.address));
+    }
+    const pictureHead = bytes => bytes.length > 12 && (
+        (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (bytes[0] === 0xff && bytes[1] === 0xd8)
+        || (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') || bytes.toString('latin1', 0, 4) === 'GIF8'
+        || bytes.toString('latin1', 4, 8) === 'ftyp' || (bytes[0] === 0x42 && bytes[1] === 0x4d));
+    app.post('/api/bangju/archive/look/fetch', async (req, res) => {
+        if (!await auth(req, res)) return;
+        let url = outsideUrl((req.body || {}).url);
+        if (!url) return res.status(400).json({ error: 'BANGJU_LOOK_URL' });
+        try {
+            let response = null;
+            // 다른 주소로 넘기는 답은 넘겨받은 주소도 다시 살핀다(집 안 주소로 넘기는 것을 막는다). 다섯 번까지.
+            for (let hop = 0; hop < 6; hop++) {
+                if (await pointsInside(url)) return res.status(hop ? 502 : 400).json(hop ? { error: 'BANGJU_LOOK_FETCH', detail: 'redirect' } : { error: 'BANGJU_LOOK_URL' });
+                response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; Bangju)', accept: 'image/*,*/*;q=0.5' } });
+                if (response.status < 300 || response.status >= 400) break;
+                const next = outsideUrl(new URL(response.headers.get('location') || '', url).href);
+                try { await response.body?.cancel(); } catch { /* nothing to cancel */ }
+                if (!next || hop === 5) return res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: 'redirect' });
+                url = next;
+            }
+            if (!response.ok) return res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: `status ${response.status}` });
+            if (Number(response.headers.get('content-length') || 0) > LOOK_FETCH_LIMIT) return res.status(413).json({ error: 'BANGJU_LOOK_TOO_BIG' });
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of response.body) {
+                size += chunk.length;
+                if (size > LOOK_FETCH_LIMIT) return res.status(413).json({ error: 'BANGJU_LOOK_TOO_BIG' });
+                chunks.push(Buffer.from(chunk));
+            }
+            const bytes = Buffer.concat(chunks);
+            const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+            if (!pictureHead(bytes)) return res.status(415).json({ error: 'BANGJU_LOOK_NOT_PICTURE' });
+            res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').set('X-Picture-Type', /^image\/[a-z0-9.+-]+$/.test(type) ? type : 'image/*')
+                .type('application/octet-stream').send(bytes);
+        } catch (error) {
+            res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: String(error?.name || error?.message || error).slice(0, 80) });
+        }
+    });
+
     // --- 번역 이름 ---
     // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 bangju/names.json)에 따로 적는다.
     // 쓰는 봇과 보관된 봇에 똑같이 쓴다(봇 아이디로 적는다). 봇 파일과 앱의 자료는 읽지도 쓰지도 않는다.
@@ -955,11 +1031,14 @@ function registerBangjuArchiveRoutes(app, {
         if (!await auth(req, res)) return;
         try {
             const id = String(req.params.id || '');
-            const wantSmall = req.query.small === '1' && typeof vips === 'function';
+            // small=1: 320픽셀로 줄인 것(카드, 표). small=2: 720픽셀로 줄인 것(카드를 크게 볼 때). 없으면 원본.
+            const side = req.query.small === '2' ? LARGE_SIDE : SMALL_SIDE;
+            const wantSmall = (req.query.small === '1' || req.query.small === '2') && typeof vips === 'function';
             let bytes = null;
-            const { name, read } = coverSource(id);
+            const source = coverSource(id);
+            const { name, read } = source;
             if (wantSmall && name) {
-                const small = await smallCoverOf(id);
+                const small = await smallCoverOf(id, source, side);
                 if (!small) return res.status(404).set('Cache-Control', 'no-store').json({ error: 'No small cover' });
                 return res.set('Cache-Control', 'private, max-age=604800').set('X-Content-Type-Options', 'nosniff').type('image/webp').send(small);
             }

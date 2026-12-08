@@ -55,7 +55,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
     await page.evaluateOnNewDocument(() => {
-        try { if (!localStorage.getItem('bangju.pickedTop')) localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); } catch {}
+        try { if (!localStorage.getItem('bangju.pickedTop')) localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); } catch {}
         // the name the page gives the file it hands to the browser (headless Chrome here saves it under a name of its own)
         window.savedAs = [];
         const click = HTMLAnchorElement.prototype.click;
@@ -103,8 +103,10 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#tabArchived');
     await until(async () => (await page.evaluate(() => document.querySelectorAll('#list .row').length)) > 0);
     // --- where things are
-    const chips = await page.$$eval('.chips-row.tools > *', items => items.filter(item => !item.classList.contains('hidden')).map(item => item.id));
-    ok('"태그 → 만든 사람" is the first chip of the row in the archive tab', chips[0] === 'moveTagChip', chips.join());
+    // (the four ways of filling in makers are gathered behind one button, "만든 사람 채우기": "태그 → 만든 사람" is the first of them)
+    const chips = await page.$$eval('#panelTools .opt-row:not(.hidden) > *', items => items.filter(item => !item.classList.contains('hidden') && item.id).map(item => item.id));
+    const ways = await page.$$eval('#fillList button', items => items.map(item => item.id));
+    ok('"만든 사람 채우기" is among the tools in the archive tab, and "태그 → 만든 사람" is the first way in it', chips.includes('fillChip') && ways[0] === 'moveTagChip', `${chips.join()} / ${ways.join()}`);
     await until(async () => (await visible('realmFillChip')), 20000);
     ok('bots that carry a Realm number and no Realm id are counted on a chip (a bot that has one already is not)', (await text('realmFillChip')) === 'Realm 아이디 채우기 2개', await text('realmFillChip'));
 
@@ -112,7 +114,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#viewTable');
     await page.waitForFunction(() => document.querySelectorAll('#list tr.row').length === 8, { timeout: 15000 });
     const heads = await page.$$eval('#list thead th', items => items.map(item => item.textContent.trim()).filter(Boolean).join(' | '));
-    ok('the table has one line per bot and a column per value; the column it is sorted by is marked', heads === '이름 | 번역 이름 | Realm 아이디 | 커뮤 아이디 | 폴더 | 태그 | 토큰 | 에셋 | 용량 ⇅ | 채팅 · 마지막 대화 | 추가한 날짜 | 수정 날짜'
+    ok('the table has one line per bot and a column per value; the column it is sorted by is marked', heads === '이름 | 번역 이름 | Realm 아이디 | 커뮤 아이디 | 폴더 | 태그 | 토큰 | 에셋 | 용량 ▼ | 채팅 · 마지막 대화 | 추가한 날짜 | 수정 날짜'
         && await page.$eval('#viewTable', b => b.getAttribute('aria-pressed')) === 'true', heads);
     ok('it lists the bots of every folder (no folder tiles; the folder is a column) and the folder screen switch steps aside', (await page.$$eval('#list .tile', items => items.length)) === 0
         && (await cellText('Bot 0003', 5)).startsWith('모음') && !(await visible('folderViewToggle')) && await page.evaluate(() => localStorage.getItem('bangju.view')) === 'table', await cellText('Bot 0003', 5));
@@ -159,7 +161,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#list thead button[data-column="changed"]');
     // (the server reads a changed file again within a few seconds; the table follows when the values arrive)
     await until(async () => (await rows()).startsWith('Bot 0005,Bot 0006'), 12000);
-    ok('"수정 날짜" puts the bot whose file changed last on top', (await rows()).startsWith('Bot 0005,Bot 0006') && await page.$eval('#sort', box => box.value) === 'changed' && (await text('sortFlip')) === '⇅ 최근에 바뀐 것부터', `${await rows()} / ${await text('sortFlip')}`);
+    ok('"수정 날짜" puts the bot whose file changed last on top', (await rows()).startsWith('Bot 0005,Bot 0006') && await page.$eval('#sort', box => box.value) === 'changed' && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 최근에 바뀐 것부터.'), `${await rows()}`);
     await press('#list thead button[data-column="name"]');
     await press('#list thead button[data-column="name"]');
     await sleep(200);

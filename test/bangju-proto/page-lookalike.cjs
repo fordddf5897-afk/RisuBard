@@ -1,15 +1,17 @@
 'use strict';
 // 보관함 화면의 "그림·카드로 봇 찾기", 실제 브라우저:
 //   그림 파일(크기·형식이 달라도) → 그 표지의 봇, 봇 카드 PNG(그림 + 카드 글) / CHARX(압축 안의 카드와 아이콘) / JSON → 내용이 같은·비슷한 봇,
-//   비슷한 것이 없을 때의 안내, 읽을 수 없는 파일, 화면에 끌어다 놓기, "목록에서 보기".
+//   비슷한 것이 없을 때의 안내, 읽을 수 없는 파일, 화면에 끌어다 놓기, "목록에서 보기",
+//   다른 탭의 웹 그림을 끌어다 놓기(주소만 온다: 브라우저가 직접, 안 되면 서버가 받아 온다), 찾은 봇을 목록에서 자동으로 고르기.
 //   그리고 스크롤 막대를 누른 것으로 끌어서 고르기가 시작되지 않는지(파이어폭스에서 생기던 일).
-// 사용: node page-lookalike.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
+// 사용: node page-lookalike.cjs <base> <root> [가짜 사이트 포트]   (서버는 BANGJU_ARCHIVE_SETTLE=now BANGJU_LOOK_FETCH_LOCAL=1, seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path'); const os = require('node:os');
 const puppeteer = require('puppeteer-core');
 const fflate = require('fflate');
 const { client, serverHash } = require('./h.cjs');
 const { pattern, cardPng } = require('./pictures.cjs');
-const [base] = process.argv.slice(2);
+const http = require('node:http');
+const [base, , sitePort = '7993'] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const until = async (check, ms = 30000) => { const end = Date.now() + ms; for (;;) { const got = await check(); if (got) return got; if (Date.now() > end) return got; await sleep(150); } };
@@ -58,7 +60,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
+    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
     await page.setViewport({ width: 1300, height: 1000, deviceScaleFactor: 1 });
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
     await page.type('#password', 'test1234');
@@ -154,6 +156,130 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
         && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음 | Bot 0006 @ 쓰는 것 — 그림이 거의 같음', `${await text('lookStatus')} / ${(await heads()).join(' | ')} / ${(await found()).join(' | ')}`);
     await press('#lookCancel');
     await sleep(300);
+
+    // --- the bots found are picked in the list (the box in the window is ticked at first). Picks belong to one tab:
+    // those of the tab in view are picked; the other tab's get a button.
+    const pickedNow = () => page.$$eval('#list .row.picked .name', items => items.map(item => item.textContent).sort().join(','));
+    const tabNow = () => page.$eval('.tabs [aria-selected="true"], .tabs .on, .tabs [aria-pressed="true"]', item => item.id).catch(() => '');
+    const pickNote = () => page.$eval('#lookPickNote', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const dropFiles = files => page.evaluate(list => {
+        const bytes = encoded => Uint8Array.from(atob(encoded), letter => letter.charCodeAt(0));
+        const carried = new DataTransfer();
+        for (const [name, type, encoded] of list) carried.items.add(new File([bytes(encoded)], name, { type }));
+        document.body.dispatchEvent(new DragEvent('dragover', { dataTransfer: carried, bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried, bubbles: true, cancelable: true }));
+    }, files);
+    const twoPng = (await pattern(2, 200, 200)).toString('base64');
+    await press('#tabArchived');
+    await sleep(400);
+    await press('#selectNone');
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')], ['two.png', 'image/png', twoPng]]);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서'));
+    ok('found bots of the tab in view are picked in the list; the other tab\'s get a button', (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 쓰는 것 탭의 1개 고르기'
+        && (await pickedNow()) === 'Bot 0003' && await page.$eval('#lookAuto', box => box.checked), `${await pickNote()} / ${await pickedNow()}`);
+    await press('#lookPickNote button[data-pick-tab="active"]');
+    await sleep(400);
+    ok('the button goes to the other tab and picks its found bots', (await pickedNow()) === 'Bot 0006' && (await pickNote()) === '쓰는 것 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다. 보관함 탭의 1개 고르기'
+        && await page.$eval('#tabActive', item => item.getAttribute('aria-selected') === 'true' || item.classList.contains('on') || item.getAttribute('aria-pressed') === 'true'), `${await pickedNow()} / ${await pickNote()}`);
+    await press('#lookCancel');
+    await sleep(300);
+    // from the tab that has none of them: the page goes to the tab that has, and picks there
+    await press('#selectNone');
+    await dropFiles([['one.jpg', 'image/jpeg', sameJpg.toString('base64')]]);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await pickNote()).startsWith('보관함 탭에서'));
+    ok('when the found bots are all in the other tab, the page goes there and picks them', (await pickedNow()) === 'Bot 0003' && (await pickNote()) === '보관함 탭에서 1개를 골랐습니다. 창을 닫으면 목록에 골라져 있습니다.', `${await pickedNow()} / ${await pickNote()}`);
+    await press('#lookCancel');
+    await sleep(300);
+    // with the box unticked nothing is picked; the buttons are still offered
+    await press('#selectNone');
+    await press('#lookChip');
+    await page.waitForFunction(() => document.getElementById('lookDialog').open);
+    await press('#lookAuto');
+    await (await page.$('#lookFile')).uploadFile(paths.same);
+    await until(async () => (await text('lookStatus')).startsWith('"same.jpg" (그림)와 같거나') && (await pickNote()) !== '');
+    ok('with "자동으로 고르기" unticked nothing is picked, and the choice is remembered', (await pickedNow()) === '' && (await pickNote()) === '보관함 탭의 1개 고르기' && await page.evaluate(() => localStorage.getItem('bangju.lookAuto')) === '0',
+        `${await pickedNow()} / ${await pickNote()}`);
+    await press('#lookAuto');
+    await press('#lookCancel');
+    await sleep(300);
+
+    // --- a picture dragged over from a web page in another tab: no file comes, only its address
+    const asked = [];
+    const site = http.createServer((req, res) => {
+        asked.push(req.url);
+        if (req.url.startsWith('/open.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg', 'access-control-allow-origin': '*' }); res.end(sameJpg); }
+        else if (req.url.startsWith('/closed.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end(sameJpg); }   // other sites' pages may not read it: the server has to fetch it
+        else if (req.url.startsWith('/moved.jpg')) { res.writeHead(302, { location: '/closed.jpg?moved=1' }); res.end(); }
+        else if (req.url.startsWith('/page.png')) { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>not a picture</html>'); }
+        else { res.writeHead(404); res.end('no'); }
+    });
+    await new Promise(resolve => site.listen(Number(sitePort), '127.0.0.1', resolve));
+    const from = `http://127.0.0.1:${sitePort}`;
+    const dropWeb = (html, list) => page.evaluate((markup, addresses) => {
+        const carried = new DataTransfer();
+        if (markup) carried.setData('text/html', markup);
+        if (addresses) carried.setData('text/uri-list', addresses);
+        const over = new DragEvent('dragover', { dataTransfer: carried, bubbles: true, cancelable: true });
+        document.body.dispatchEvent(over);
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried, bubbles: true, cancelable: true }));
+        return over.defaultPrevented;
+    }, html, list);
+    await press('#selectNone');
+    const accepted = await dropWeb(`<a href="${from}/some/page"><img alt="x" src="${from}/closed.jpg?a=1&amp;b=2"></a>`, `${from}/some/page`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'));
+    ok('a picture dragged from a web page is fetched (through the server when its site does not let the browser read it) and looked for; the found bot is picked', accepted === true
+        && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.' && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && (await pickedNow()) === 'Bot 0003'
+        && asked.includes('/closed.jpg?a=1&b=2'), `${await text('lookStatus')} / ${(await found()).join(' | ')} / ${await pickedNow()} / ${asked.join(' ')}`);
+    await press('#lookCancel');
+    await sleep(300);
+    asked.length = 0;
+    await dropWeb('', `${from}/open.jpg`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"open.jpg" (그림)와 같거나'));
+    ok('where the site lets the browser read the picture, the browser fetches it itself (only the address ends in a picture\'s name)', (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && asked.join() === '/open.jpg', asked.join(' '));
+    await press('#lookCancel');
+    await sleep(300);
+    await dropWeb(`<img src="${from}/moved.jpg">`, `${from}/moved.jpg`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"moved.jpg" (그림)와 같거나'));
+    ok('a picture that the site hands on to another address is followed', (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && asked.includes('/closed.jpg?moved=1'), asked.join(' '));
+    await press('#lookCancel');
+    await sleep(300);
+    await dropWeb(`<img src="${from}/page.png">`, `${from}/page.png`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('끌어다 놓은 그림을 받아 오지 못했습니다'));
+    ok('what is at the address is no picture: said so, with what to do instead', (await text('lookStatus')) === '끌어다 놓은 그림을 받아 오지 못했습니다: 그 주소에 있는 것이 그림이 아닙니다. 그림을 저장한 뒤 그 파일을 넣어 주세요.', await text('lookStatus'));
+    await press('#lookCancel');
+    await sleep(300);
+    await dropWeb(`<img src="${from}/gone.jpg">`, `${from}/gone.jpg`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('끌어다 놓은 그림을 받아 오지 못했습니다'));
+    ok('a picture the site does not give: said so', (await text('lookStatus')).startsWith('끌어다 놓은 그림을 받아 오지 못했습니다: 그 사이트가 그림을 내주지 않았습니다'), await text('lookStatus'));
+    await press('#lookCancel');
+    await sleep(300);
+    await dropWeb('<a href="x">a link, no picture</a>', `${from}/some/page`);
+    await sleep(600);
+    ok('a link that is no picture dragged onto the page opens nothing', !(await page.$eval('#lookDialog', dialog => dialog.open)));
+    // something of this very page dragged about (one of its own pictures or links) is not a picture brought from elsewhere
+    const own = await page.evaluate(address => {
+        const carried = () => { const data = new DataTransfer(); data.setData('text/uri-list', address); data.setData('text/html', `<img src="${address}">`); return data; };
+        const source = document.querySelector('#list .row') || document.body;
+        source.dispatchEvent(new DragEvent('dragstart', { dataTransfer: carried(), bubbles: true, cancelable: true }));
+        const during = new DragEvent('dragover', { dataTransfer: carried(), bubbles: true, cancelable: true });
+        document.body.dispatchEvent(during);
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: carried(), bubbles: true, cancelable: true }));
+        const opened = document.getElementById('lookDialog').open;
+        source.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+        const after = new DragEvent('dragover', { dataTransfer: carried(), bubbles: true, cancelable: true });
+        document.body.dispatchEvent(after);
+        return { during: during.defaultPrevented, opened, after: after.defaultPrevented };
+    }, `${from}/open.jpg`);
+    ok('a drag that began inside this page is left alone (only what is brought over from elsewhere is looked for)', own.during === false && own.opened === false && own.after === true, JSON.stringify(own));
+    await new Promise(resolve => site.close(resolve));
+    await press('#selectNone');
 
     // --- from bots one already has (no file): pick bots, "비슷한 봇 찾기". A bot in use gets the text of a kept bot first,
     // another one a text nobody else has (the other seeded bots share most of their text).

@@ -32,7 +32,7 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); } catch {} });
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('bangju.folderView', '0'); localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); } catch {} });
     await page.setViewport({ width: 1280, height: 1500, deviceScaleFactor: 1 });
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
     await page.type('#password', 'test1234');
@@ -91,7 +91,7 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await page.$eval('#search', box => { box.value = ''; box.dispatchEvent(new Event('input')); });
     await sortBy('realm');
     ok('"Realm별" brings the bots of one Realm id together, the ones without it last', (await rows()) === 'Bot 0001,Bot 0004,Bot 0002,Bot 0003,Bot 0005,Bot 0006' && (await heads()) === 'kimR · 2개 | Realm 아이디 없음 · 4개'
-        && (await text('sortFlip')) === '⇅ 가나다순', `${await rows()} / ${await heads()}`);
+        && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 가나다순.'), `${await rows()} / ${await heads()}`);
     await sortBy('community');
     ok('"커뮤별" does the same for the community id', (await rows()) === 'Bot 0001,Bot 0002,Bot 0003,Bot 0004,Bot 0005,Bot 0006' && (await heads()) === 'gildong · 2개 | 커뮤 아이디 없음 · 4개', `${await rows()} / ${await heads()}`);
     await sortBy('name');

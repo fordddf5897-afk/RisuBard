@@ -296,10 +296,10 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('with the folder screen off the list is whole again and the folder chips are back', (await pressed('folderViewToggle')) === 'false' && (await tiles()) === '' && (await names()).split(',').length === 6
         && await visible('folderChips') && await page.evaluate(() => localStorage.getItem('bangju.folderView')) === '0', `${await names()}`);
     await sortBy('added');
-    ok('"최근 추가" goes by the date the card was made, newest first', (await names()) === 'Bot 0010,Bot 0008,Bot 0009,Bot 0007,Bot 0006,Bot 0005' && (await text('sortFlip')) === '⇅ 최근에 추가한 것부터', `${await names()} / ${await text('sortFlip')}`);
-    await press('#sortFlip'); await sleep(150);
+    ok('"최근 추가" goes by the date the card was made, newest first', (await names()) === 'Bot 0010,Bot 0008,Bot 0009,Bot 0007,Bot 0006,Bot 0005' && (await page.$eval('#sortChips .chip.on', chip => chip.textContent + ' / ' + chip.title)).startsWith('최근 추가 ▼ / 지금 최근에 추가한 것부터.'), `${await names()}`);
+    await press('#sortChips .chip.on'); await sleep(150);
     ok('and can be turned round', (await names()) === 'Bot 0005,Bot 0006,Bot 0007,Bot 0009,Bot 0008,Bot 0010', await names());
-    await press('#sortFlip');
+    await press('#sortChips .chip.on');
     await sortBy('tokens');
     const extras = await page.$$eval('#list .row', rows => Object.fromEntries(rows.map(row => [row.querySelector('.name').textContent, row.querySelector('.extra').textContent])));
     const tokens = name => { const found = /^([\d.]+)(k?) 토큰/.exec(extras[name] || ''); return found ? Number(found[1]) * (found[2] ? 1000 : 1) : -1; };

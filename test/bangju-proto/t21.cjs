@@ -53,6 +53,12 @@ const appFolders = () => settingsOnDisk().characterOrder.filter(item => item && 
     ok('covers are only given to a signed-in page', guest.status === 401 || guest.status === 400 || guest.status === 403, `status ${guest.status}`);
     const smallFiles = () => fs.readdirSync(path.join(root, 'bangju/covers')).filter(name => name.startsWith('a320-'));
     ok('the small cover is kept on disk once, apart from the easy mode\'s', smallFiles().length === 1, smallFiles().join(','));
+    // the larger one, for cards shown two to a row (the 320-pixel one would be blurred there)
+    const liveLarge = await tab.image(`/api/bangju/archive/cover/${encodeURIComponent(b8)}?small=2`, { header: true });
+    const largeSize = liveLarge.status === 200 ? sizeOf(liveLarge.buffer) : {};
+    const largeFiles = () => fs.readdirSync(path.join(root, 'bangju/covers')).filter(name => name.startsWith('a720-'));
+    ok('"small=2" gives a 720-pixel WebP of the same shape, kept on disk beside the small one', liveLarge.status === 200 && liveLarge.type === 'image/webp' && largeSize.height === 720 && largeSize.width === 540
+        && liveLarge.bytes > liveSmall.bytes && liveLarge.bytes < tall.length && largeFiles().length === 1 && smallFiles().length === 1, `status ${liveLarge.status} ${largeSize.width}x${largeSize.height} ${liveLarge.bytes} / files ${largeFiles().length}+${smallFiles().length}`);
 
     const moved = await tab.post('/api/bangju/archive/move', { ids: [b3, b5, b7, b9], direction: 'archive' });
     tab = await client(base).login(); read = await tab.readDb();

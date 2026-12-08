@@ -44,7 +44,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('dialog', dialog => dialog.accept());
-    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('tos2', 'true'); } } catch {} });
+    await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); localStorage.setItem('tos2', 'true'); } } catch {} });
     await page.setRequestInterception(true);
     page.on('request', request => {
         const hit = request.url().match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
@@ -189,8 +189,8 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await press('#viewCards');
     await page.waitForFunction(() => document.querySelectorAll('#list .tile').length > 0 && !document.querySelector('#list table'), { timeout: 15000 });
     const outside = await rows();
-    ok('the folder screen shows the bots outside folders, and a button for all of them; the picture size control is the table\'s', (await text('allTile')) === '전체 보기 · 모든 폴더의 봇 11개' && !outside.includes('Bot 0001') && outside.split(',').length === 9
-        && !(await visible('picSize')), `${await text('allTile')} / ${outside}`);
+    ok('the folder screen shows the bots outside folders, and a button for all of them; with cards the size control sets how many go in a row', (await text('allTile')) === '전체 보기 · 모든 폴더의 봇 11개' && !outside.includes('Bot 0001') && outside.split(',').length === 9
+        && await visible('picSize') && await page.$eval('#list', box => box.className.includes('size-m')), `${await text('allTile')} / ${outside}`);
     await press('#allTile');
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 11, { timeout: 15000 });
     const crumbs = await page.$eval('#list .crumbs', box => box.textContent.replace(/\s+/g, ' ').trim());

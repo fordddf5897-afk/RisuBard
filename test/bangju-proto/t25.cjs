@@ -79,4 +79,15 @@ function snapshot(folder) {
     const bad = [await tab.post('/api/bangju/archive/look', {}), await tab.post('/api/bangju/archive/look', { pixels: Buffer.alloc(100).toString('base64') }), await tab.post('/api/bangju/archive/look', { sigs: 'x' })];
     const noLogin = await fetch(`${base}/api/bangju/archive/look`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'x' }) });
     ok('a request with nothing to look for, a picture of the wrong size, or no login is refused', bad.every(answer => answer.status === 400) && noLogin.status >= 400 && noLogin.status < 500, `${bad.map(answer => answer.status).join()} ${noLogin.status}`);
+    // --- fetching a picture by its address (a picture dragged over from a web page): only pictures out on the web, never addresses inside the house
+    const fetched = url => tab.post('/api/bangju/archive/look/fetch', { url });
+    const inside = [await fetched('http://127.0.0.1:9/a.png'), await fetched('http://localhost/a.png'), await fetched('http://192.168.250.250/a.png'), await fetched('http://10.0.0.1/a.png'),
+        await fetched('http://172.20.1.1/a.png'), await fetched('http://nas.local/a.png'), await fetched('http://[::1]/a.png'), await fetched('http://router/a.png'),
+        await fetched('http://[::ffff:127.0.0.1]/a.png'), await fetched('http://2130706433/a.png'), await fetched('http://100.64.0.1/a.png')];
+    const notWeb = [await fetched('file:///etc/passwd'), await fetched('ftp://example.com/a.png'), await fetched('not an address'), await tab.post('/api/bangju/archive/look/fetch', {})];
+    const guest = await fetch(`${base}/api/bangju/archive/look/fetch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://example.com/a.png' }) });
+    ok('fetching a picture by address: addresses inside the house, other kinds of address, and requests without a login are refused', inside.every(answer => answer.status === 400 && answer.json.error === 'BANGJU_LOOK_URL')
+        && notWeb.every(answer => answer.status === 400) && guest.status >= 400 && guest.status < 500, `${inside.map(answer => answer.status).join()} / ${notWeb.map(answer => answer.status).join()} / ${guest.status}`);
+    const unreachable = await fetched('https://no-such-site.invalid/a.png');
+    ok('a site that cannot be reached is reported as such (nothing is made up)', unreachable.status === 502 && unreachable.json.error === 'BANGJU_LOOK_FETCH', `${unreachable.status} ${JSON.stringify(unreachable.json)}`);
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

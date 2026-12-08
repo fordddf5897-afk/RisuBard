@@ -59,16 +59,27 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
 
     // --- the four buttons
     ok('at first the four buttons are there and nothing is unfolded: no folder, tag, sort or option chips in sight', (await seen('.menu-button')) === 4 && (await panels()) === '' && (await expanded()) === ''
-        && (await seen('#sortChips .chip')) === 0 && (await seen('.chips-row.tools .chip')) === 0 && (await seen('#viewTable')) === 1,
+        && (await seen('#sortChips .chip')) === 0 && (await seen('#panelTools .chip')) === 0 && (await seen('#viewTable')) === 1,
         `${await seen('.menu-button')} / ${await panels()} / ${await seen('#sortChips .chip')}`);
-    ok('the buttons read 폴더, 태그, 정렬(with the sort in use), 옵션', (await label('menuFolder')) === '폴더' && (await label('menuTag')) === '태그' && (await label('menuSort')) === '정렬용량' && (await label('menuTools')) === '옵션',
-        [await label('menuFolder'), await label('menuTag'), await label('menuSort'), await label('menuTools')].join(' | '));
+    ok('the buttons read 폴더, 태그, 정렬(with the sort in use and its direction), 옵션; the list opens sorted by name', (await label('menuFolder')) === '폴더' && (await label('menuTag')) === '태그' && (await label('menuSort')) === '정렬이름 ▲' && (await label('menuTools')) === '옵션'
+        && (await names()) === 'Bot 0007,Bot 0008,Bot 0009,Bot 0010,Bot 0011,Bot 0012', [await label('menuFolder'), await label('menuTag'), await label('menuSort'), await label('menuTools'), await names()].join(' | '));
     await page.click('#menuSort');
     ok('pressing 정렬 unfolds the sort chips', (await panels()) === 'sort' && (await expanded()) === 'sort' && (await seen('#sortChips .chip')) >= 9, `${await panels()} / ${await seen('#sortChips .chip')}`);
+    const sortChips = () => page.$$eval('#sortChips .chip', items => items.map(item => item.textContent + (item.classList.contains('on') ? '*' : '')).join(' | '));
+    ok('the sorts come in the order they are used most, the one in use wears an arrow, and there is no separate button to flip', (await sortChips()) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰'
+        && !(await page.$('#sortFlip')), await sortChips());
     await page.click('#sortChips .chip[data-sort="name"]');
     await sleep(300);
-    ok('choosing a sort sorts the list, shows on the button, and leaves the chips open', (await names()) === 'Bot 0007,Bot 0008,Bot 0009,Bot 0010,Bot 0011,Bot 0012' && (await label('menuSort')) === '정렬이름' && (await panels()) === 'sort',
-        `${await names()} / ${await label('menuSort')}`);
+    ok('pressing the sort in use once more turns it upside down; the arrow and the button show it; the chips stay open', (await names()) === 'Bot 0012,Bot 0011,Bot 0010,Bot 0009,Bot 0008,Bot 0007' && (await label('menuSort')) === '정렬이름 ▼'
+        && (await sortChips()).startsWith('이름 ▼* | ') && (await panels()) === 'sort', `${await names()} / ${await label('menuSort')}`);
+    await page.click('#sortChips .chip[data-sort="name"]');
+    await sleep(300);
+    ok('and once more turns it back', (await names()) === 'Bot 0007,Bot 0008,Bot 0009,Bot 0010,Bot 0011,Bot 0012' && (await label('menuSort')) === '정렬이름 ▲', `${await names()} / ${await label('menuSort')}`);
+    await page.click('#sortChips .chip[data-sort="size"]');
+    await sleep(300);
+    ok('another sort starts with its usual end first (size: the largest)', (await label('menuSort')) === '정렬용량 ▼' && (await sortChips()).includes('| 용량 ▼* |') && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 큰 것부터.'), await label('menuSort'));
+    await page.click('#sortChips .chip[data-sort="size"]');
+    await sleep(300);
     await page.click('#tabArchived');
     await sleep(400);
     await page.click('#menuFolder');
@@ -94,8 +105,19 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await sleep(300);
     // the options: the tools are inside
     await page.click('#menuTools');
-    ok('옵션 holds the tools: filling in makers, picking, finding by picture, the list to save', (await panels()) === 'tools' && (await seen('#moveTagChip')) === 1 && (await seen('#selectAll')) === 1 && (await seen('#lookChip')) === 1 && (await seen('#catalogChip')) === 1 && (await seen('#showCovers')) === 1,
-        `${await panels()} / ${await seen('#moveTagChip')}${await seen('#selectAll')}${await seen('#lookChip')}${await seen('#catalogChip')}`);
+    const optionRows = () => page.$$eval('#panelTools .opt-row', rows => rows.filter(row => row.getClientRects().length > 0).map(row => row.querySelector('.opt-label').textContent + ': ' + [...row.children].filter(item => !item.classList.contains('opt-label') && item.getClientRects().length > 0).map(item => (item.id || item.querySelector('[id]')?.id || '')).join(',')).join(' / '));
+    ok('옵션 holds the tools in rows by kind; the four ways of filling in makers are behind one button', (await panels()) === 'tools'
+        && (await optionRows()) === '고르기: selectAll,selectNone,topCount / 도구: fillChip,lookChip,catalogChip / 보기: showCovers' && (await seen('#moveTagChip')) === 0,
+        `${await panels()} / ${await optionRows()}`);
+    await page.click('#fillChip');
+    await page.waitForFunction(() => document.getElementById('fillDialog').open, { timeout: 8000 });
+    const ways = await page.$$eval('#fillList .fill-row', rows => rows.filter(row => row.getClientRects().length > 0).map(row => row.querySelector('button').id + ':' + (row.querySelector('.note').textContent.length > 10 ? '설명' : '')).join(','));
+    ok('"만든 사람 채우기" opens a window with the ways that can be used now, each with a line of explanation', ways === 'moveTagChip:설명,nameFindChip:설명', ways);
+    await page.click('#moveTagChip');
+    await page.waitForFunction(() => document.getElementById('moveTagDialog').open, { timeout: 8000 });
+    ok('choosing a way closes that window and opens the way\'s own', !(await page.$eval('#fillDialog', dialog => dialog.open)) && await page.$eval('#moveTagDialog', dialog => dialog.open));
+    await page.$eval('#moveTagDialog', dialog => dialog.close());
+    await sleep(300);
     await page.click('#selectAll');
     await sleep(300);
     ok('a tool pressed there works (찾은 것 모두 고르기)', (await pickedCount()) === 5, String(await pickedCount()));
@@ -130,8 +152,47 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await page.click('#groupEdit .group-button');
     ok('in the table, 고치기 also holds 이름 번역', (await dock()).startsWith('고치기 ▾ | 태그 고치기 | 만든 사람 | 폴더 바꾸기 | 이름 번역 | '), await dock());
     await page.keyboard.press('Escape');
+    // the table uses the whole width of the window; "칸 고르기" leaves columns out; what does not fit can be slid sideways
+    const sheet = () => page.evaluate(() => {
+        const wrap = document.querySelector('#list .sheet-wrap');
+        const bar = document.getElementById('sheetBar');
+        const shownHeads = [...document.querySelectorAll('#list thead th[data-col]')].filter(cell => cell.getClientRects().length > 0).map(cell => cell.dataset.col);
+        const name = document.querySelector('#list tr.row td.title').getBoundingClientRect();
+        return { wrap: wrap.clientWidth, table: wrap.scrollWidth, bar: Boolean(bar) && bar.getClientRects().length > 0, heads: shownHeads.join(','), nameLeft: Math.round(name.left - wrap.getBoundingClientRect().left), scrolled: wrap.scrollLeft, window: innerWidth };
+    });
+    await page.setViewport({ width: 1700, height: 900, deviceScaleFactor: 1 });
+    await sleep(400);
+    const wideSheet = await sheet();
+    ok('on a wide window the table takes the whole width, every column is in sight, and there is nothing to slide', wideSheet.wrap > 1500 && wideSheet.table <= wideSheet.wrap + 1 && !wideSheet.bar
+        && wideSheet.heads === 'name,alias,realm,community,folder,tags,tokens,assets,size,chats,added,changed', JSON.stringify(wideSheet));
+    await page.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1 });
+    await sleep(400);
+    const narrow = await sheet();
+    await page.evaluate(() => { const bar = document.getElementById('sheetBar'); bar.scrollLeft = 300; bar.dispatchEvent(new Event('scroll')); });
+    await sleep(300);
+    const slid = await sheet();
+    ok('on a narrow window a bar to slide the table sits in sight above the bottom bar; sliding it moves the table, and the name stays at the left', narrow.table > narrow.wrap + 50 && narrow.bar && slid.scrolled > 100 && slid.nameLeft === 0
+        && await page.evaluate(() => { const bar = document.getElementById('sheetBar').getBoundingClientRect(); return bar.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 && bar.top > 0; }), `${JSON.stringify(narrow)} → ${JSON.stringify(slid)}`);
+    await page.click('#columnsButton');
+    await page.click('#columnsMenu input[data-col="assets"]');
+    await page.click('#columnsMenu input[data-col="added"]');
+    await page.click('#columnsMenu input[data-col="chats"]');
+    await sleep(300);
+    const fewer = await sheet();
+    ok('"칸 고르기" leaves the unticked columns out (the name cannot be left out), says how many, and the browser remembers', fewer.heads === 'name,alias,realm,community,folder,tags,tokens,size,changed' && fewer.table < narrow.table
+        && (await page.$eval('#columnsButton', button => button.textContent)) === '칸 고르기 · 3개 뺌' && !(await page.$('#columnsMenu input[data-col="name"]'))
+        && await page.evaluate(() => localStorage.getItem('bangju.sheetHide')) === 'assets,added,chats', `${JSON.stringify(fewer)}`);
+    await page.mouse.click(300, 600);
+    await sleep(200);
+    ok('pressing elsewhere closes the chooser', (await seen('#columnsMenu')) === 0);
+    await page.click('#columnsButton');
+    for (const key of ['assets', 'added', 'chats']) await page.click(`#columnsMenu input[data-col="${key}"]`);
+    await page.keyboard.press('Escape');
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    await sleep(300);
     await page.click('#viewCards');
     await sleep(400);
+    ok('with cards the column chooser is away and the page is its usual width', (await seen('#columnsButton')) === 0 && await page.evaluate(() => document.querySelector('.page').getBoundingClientRect().width <= 1152));
     await page.$eval('#selectNone', button => button.click());
     await sleep(200);
     ok('with nothing picked the buttons wait', (await dock()) === '고치기 ▾(잠김) | 비슷한 봇 찾기(잠김) | 휴지통으로(잠김) | 고른 것 불러오기(잠김)', await dock());
@@ -167,7 +228,8 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     // --- what was unfolded is remembered by the browser
     await page.click('#menuSort');
     await enter();
-    ok('the box that was open is open again the next time the page is opened', (await panels()) === 'sort' && (await expanded()) === 'sort' && (await label('menuSort')) === '정렬용량', `${await panels()} / ${await label('menuSort')}`);
+    ok('the box that was open is open again the next time the page is opened, and so are the sort and its direction', (await panels()) === 'sort' && (await expanded()) === 'sort' && (await label('menuSort')) === '정렬용량 ▲'
+        && await page.evaluate(() => localStorage.getItem('bangju.sort')) === 'size-', `${await panels()} / ${await label('menuSort')}`);
 
     // --- a phone: the bar at the bottom stays low
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
