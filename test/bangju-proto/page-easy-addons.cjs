@@ -153,6 +153,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(150);
     ok('holding the mouse button on a box and dragging over other rows picks them all; starting on a picked box unpicks the rows passed', dragged === 'm-world,m-style,m-mcp' && (await pickedKeys()) === 'm-mcp', `${dragged} -> ${await pickedKeys()}`);
     ok('dragging over the rows did not flip any switch or unfold any row', (await page.$$eval('[data-easy-module-on="true"]', list => list.length)) === 0 && !(await page.$('[data-easy-module-more]')));
+
     // --- 고른 것 놓기: 목록이 아닌 곳을 누르거나 Esc
     const spotOf = selector => page.$eval(selector, item => { const box = item.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
     let away = await spotOf('[data-easy-addons-note]');
@@ -252,6 +253,17 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const plugins = () => page.$$eval('[data-easy-plugin]', list => list.map(item => item.querySelector('.font-semibold').textContent.trim() + ':' + item.querySelector('[data-easy-plugin-state]').textContent.replace(/\s+/g, ' ').trim()).join(' | '));
     const pluginsBefore = await plugins();
     const usesBefore = await page.$$eval('[data-easy-plugin-use]', list => list.map(item => item.textContent.trim()).join(' | '));
+    // the same order chooser works for the plugins: the one put in last first; the biggest first with the size of its code after the version
+    await page.select('[data-easy-addons-order]', 'new');
+    await sleep(250);
+    const pluginsNew = await plugins();
+    await page.select('[data-easy-addons-order]', 'size');
+    await sleep(250);
+    const pluginsBySize = await plugins();
+    await page.select('[data-easy-addons-order]', '');
+    await sleep(250);
+    ok('the plugins are put in order the same way; in order of size each row names the size of its code after the version', pluginsNew.startsWith('test-plugin-b:') && /^시험 플러그인 A:꺼짐 · API V3\.0 · v1\.2\.0 · \d+B \| test-plugin-b:꺼짐 · API V3\.0 · v1\.2\.0 · \d+B$/.test(pluginsBySize) && (await plugins()) === pluginsBefore,
+        `${pluginsNew} / ${pluginsBySize}`);
     await flip('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-switch]');
     const pluginsOn = await plugins();
     const savedPlugin = await until(async () => { const now = await db(); return now.plugins?.[0]?.enabled === true && now.plugins?.[1]?.enabled === false ? now : null; }, 15000);
@@ -385,6 +397,59 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const newBot = born && born.characters.find(c => c.name === '세계관 모듈');
     ok('a new work is made out of the module: its lore goes over, the description and first message are empty (nothing is made up)', !!newBot && newBot.globalLore.length === 2 && newBot.desc === '' && newBot.firstMessage === '' && newBot.creatorNotes.startsWith('숲과 탑의 세계.') && !!newBot.chaId, newBot ? JSON.stringify({ lore: newBot.globalLore.length, desc: newBot.desc, first: newBot.firstMessage }) : 'no bot');
     ok('the module itself is as it was, and the modules are still four', !!born && born.modules.length === 4 && born.modules.find(m => m.id === 'm-world').lorebook.map(entry => entry.content).join() === '깊은 숲,높은 탑', born ? JSON.stringify(born.modules.map(m => m.id + ':' + (m.lorebook || []).length)) : '');
+
+    // --- 정렬: 기본(앱의 순서) · 이름 · 최근 추가 · 용량 큰 것. 모듈이 넷인 지금은 네 순서가 서로 다르다
+    const bornModule = born.modules[3].id;
+    const moduleOrder = () => page.$$eval('[data-easy-module]', list => list.map(item => item.dataset.easyModule).join());
+    const sizesShown = () => page.$$eval('[data-easy-addon-size]', list => list.map(item => item.textContent.trim()));
+    const inBytes = text => { const found = /^(\d+(?:\.\d)?)(B|KB|MB)$/.exec(text); return found ? Number(found[1]) * { B: 1, KB: 1024, MB: 1048576 }[found[2]] : NaN; };
+    if (await page.$('[data-easy-addons-unpick]')) { await press('[data-easy-addons-unpick]'); await sleep(150); }
+    const orderOptions = await page.$$eval('[data-easy-addons-order] option', list => list.map(item => item.textContent.trim()).join(' | '));
+    const orderApp = await moduleOrder();
+    const noSizesYet = (await sizesShown()).length;
+    await page.select('[data-easy-addons-order]', 'new');
+    await sleep(250);
+    const orderNew = await moduleOrder();
+    await page.select('[data-easy-addons-order]', 'size');
+    await sleep(300);
+    const orderSize = await moduleOrder();
+    const sizeTexts = await sizesShown();
+    const sizeNumbers = sizeTexts.map(inBytes);
+    await page.select('[data-easy-addons-order]', 'name');
+    await sleep(250);
+    const orderName = await moduleOrder();
+    ok('the list can be put in order: the app\'s own (as it was), by name, the one put in last first', orderOptions === '정렬: 기본 | 이름 | 최근 추가 | 용량 큰 것'
+        && orderApp === `m-world,m-style,m-mcp,${bornModule}` && orderName === `m-mcp,m-style,m-world,${bornModule}` && orderNew === `${bornModule},m-mcp,m-style,m-world`,
+        `${orderOptions} / ${orderApp} / ${orderName} / ${orderNew}`);
+    ok('the biggest first: each row then names its size, the sizes go down the list, and it is not just the app\'s order', noSizesYet === 0 && sizeTexts.length === 4 && sizeNumbers.every((size, at) => size > 0 && (at === 0 || size <= sizeNumbers[at - 1]))
+        && orderSize !== orderApp && orderSize.split(',').sort().join() === orderApp.split(',').sort().join() && orderSize.split(',')[0] === bornModule,
+        `${orderSize} / ${sizeTexts.join()}`);
+    // with the list by name, Shift takes the rows between two presses as they are shown (in the app's order it would be all four)
+    let orderSpot = await boxAt('m-world');
+    await page.mouse.click(orderSpot.x, orderSpot.y);
+    await sleep(120);
+    orderSpot = await boxAt(bornModule);
+    await page.keyboard.down('Shift');
+    await page.mouse.click(orderSpot.x, orderSpot.y);
+    await page.keyboard.up('Shift');
+    await sleep(150);
+    const rangeInOrder = await pickedKeys();
+    await press('[data-easy-addons-unpick]');
+    await sleep(150);
+    ok('Shift takes the rows between two presses in the order they are shown', rangeInOrder === `m-world,${bornModule}`, rangeInOrder);
+    // the order chosen is remembered: the panel shut and opened again is still by name
+    await press('[data-easy-addons-close]');
+    await sleep(250);
+    await press('[data-easy-work-modules]');
+    await until(() => page.$('[data-easy-addons="modules"]'), 6000);
+    await sleep(200);
+    const orderKept = await page.$eval('[data-easy-addons-order]', item => item.value);
+    const orderKeptRows = await moduleOrder();
+    await page.select('[data-easy-addons-order]', '');
+    await sleep(250);
+    ok('the order chosen is remembered when the panel is opened again, and "기본" brings the app\'s order back', orderKept === 'name' && orderKeptRows === orderName && (await moduleOrder()) === orderApp
+        && (await page.evaluate(() => localStorage.getItem('bangju.easy.addonOrder'))) === null, `${orderKept} / ${orderKeptRows}`);
+
     await press('[data-easy-addons-close]');
     await sleep(200);
 

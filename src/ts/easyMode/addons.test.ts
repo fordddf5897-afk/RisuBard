@@ -9,7 +9,7 @@ import {
     botToModuleQuestion, countBotToModule, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion,
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
     apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
-    archivePluginsQuestion, sameRecord, sizeText,
+    archivePluginsQuestion, sameRecord, sizeText, orderRows,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { clampHandleY, parseEasyPrefs } from './state.svelte'
@@ -272,5 +272,34 @@ describe('the plugin archive', () => {
         expect(sizeText(12 * 1024)).toBe('12KB')
         expect(sizeText(1.4 * 1024 * 1024)).toBe('1.4MB')
         expect(sizeText(-1)).toBe('')
+    })
+})
+
+describe('the order of the list', () => {
+    const rows = [{ name: '나무', size: 5 }, { name: 'Zeta 10', size: 50 }, { name: '가람', size: 50 }, { name: 'zeta 2', size: 1 }]
+    type Row = { name: string; size: number }
+    const nameOf = (row: Row) => row.name
+    const sizeOf = (row: Row) => row.size
+
+    test('the app\'s own order is kept unless another is chosen, and the given list is never changed', () => {
+        const before = rows.map(nameOf).join()
+        expect(orderRows(rows, '', nameOf, sizeOf).map(nameOf).join()).toBe(before)
+        orderRows(rows, 'name', nameOf, sizeOf)
+        orderRows(rows, 'size', nameOf, sizeOf)
+        expect(rows.map(nameOf).join()).toBe(before)
+    })
+
+    test('by name: capital letters do not matter and numbers count as numbers', () => {
+        const names = orderRows(rows, 'name', nameOf, sizeOf).map(nameOf)
+        expect(names.indexOf('zeta 2')).toBeLessThan(names.indexOf('Zeta 10'))
+        expect(names.indexOf('가람')).toBeLessThan(names.indexOf('나무'))
+    })
+
+    test('the newest first is the app\'s list backwards (the app puts a new one at the end)', () => {
+        expect(orderRows(rows, 'new', nameOf, sizeOf).map(nameOf)).toEqual(['zeta 2', '가람', 'Zeta 10', '나무'])
+    })
+
+    test('the biggest first; of the same size, the one that came first in the app stays first', () => {
+        expect(orderRows(rows, 'size', nameOf, sizeOf).map(nameOf)).toEqual(['Zeta 10', '가람', '나무', 'zeta 2'])
     })
 })

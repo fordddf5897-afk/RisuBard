@@ -19,7 +19,7 @@
     import {
         apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
-        archivePluginsQuestion, sizeText,
+        archivePluginsQuestion, sizeText, orderRows, type AddonOrder,
     } from 'src/ts/easyMode/addons'
     import {
         deleteModules, deletePlugins, folderState, makeBotFromModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
@@ -27,6 +27,7 @@
     } from 'src/ts/easyMode/addonsApply'
     import { archivePlugins, listKeptPlugins, purgeKeptPlugin, restorePlugin, type KeptPlugin } from 'src/ts/easyMode/addonArchive'
     import { archiveAvailable } from 'src/ts/easyMode/state.svelte'
+    import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
     interface Props {
@@ -51,6 +52,35 @@
     let folder = $state('')
     /** Plugins only: where the plugin is used. */
     let use = $state<'' | 'home' | 'chat' | 'other'>('')
+    /** '' = the app's own order. The order chosen is remembered in this browser. */
+    const ORDER_KEY = 'bangju.easy.addonOrder'
+    function keptOrder(): AddonOrder {
+        try {
+            const kept = localStorage.getItem(ORDER_KEY)
+            return kept === 'name' || kept === 'new' || kept === 'size' ? kept : ''
+        } catch {
+            return ''
+        }
+    }
+    let order = $state<AddonOrder>(keptOrder())
+    $effect(() => {
+        const chosen = order
+        try {
+            if (chosen) localStorage.setItem(ORDER_KEY, chosen)
+            else localStorage.removeItem(ORDER_KEY)
+        } catch { /* 기억하지 못해도 정렬은 된다 */ }
+    })
+    // The size of a module (its text: lore, scripts; not its picture files) or a plugin (its code), as it takes room in the app's save file.
+    // Measured only when the list is put in order of size (many big modules take a moment), and remembered while the panel is open.
+    const sizes = new Map<string, number>()
+    function sizeOf(key: string, item: object): number {
+        const known = sizes.get(key)
+        if (known !== undefined) return known
+        let bytes = 0
+        try { bytes = utf8Length(JSON.stringify(item) ?? '') } catch { bytes = 0 }
+        sizes.set(key, bytes)
+        return bytes
+    }
 
     const bot = $derived(chaId ? DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined : undefined)
     const persona = $derived((inChat ? checkPersonaBinded() : null) ?? DBState.db.personas?.[DBState.db.selectedPersona ?? 0])
@@ -140,12 +170,22 @@
         }
     }))
     const shownPlugins = $derived(pluginRows.filter((row) => (!onlyOn || row.plugin.enabled) && inFolder(row.plugin.name) && matchesUse(row.use, use) && matchesQuery([row.plugin.displayName, row.plugin.name], query)))
+    const listModules = $derived.by(() => {
+        const rows = shownModules
+        const chosen = order
+        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeOf(`m:${row.module.id}`, row.module)))
+    })
+    const listPlugins = $derived.by(() => {
+        const rows = shownPlugins
+        const chosen = order
+        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeOf(`p:${row.plugin.name}`, row.plugin)))
+    })
     const total = $derived(tab === 'modules' ? moduleRows.length : pluginRows.length)
     const shown = $derived(tab === 'modules' ? shownModules.length : shownPlugins.length)
 
     // ---- 여러 개 고르기. 모듈은 아이디로, 플러그인은 이름으로 기억한다(앱이 플러그인을 이름으로 가린다). ----
     let picked = $state<string[]>([])
-    const shownKeys = $derived(tab === 'modules' ? shownModules.map((row) => row.module.id) : shownPlugins.map((row) => row.plugin.name))
+    const shownKeys = $derived(tab === 'modules' ? listModules.map((row) => row.module.id) : listPlugins.map((row) => row.plugin.name))
     const allKeys = $derived(tab === 'modules' ? moduleRows.map((row) => row.module.id) : pluginRows.map((row) => row.plugin.name))
     // what was picked and is gone since (deleted here or elsewhere) no longer counts
     const pickedNow = $derived(picked.filter((key) => allKeys.includes(key)))
@@ -445,6 +485,12 @@
                 <option value={item.id}>{item.name} ({folderCounts.byFolderId[item.id] ?? 0})</option>
             {/each}
         </select>
+        <select class="easy-addon-select" bind:value={order} aria-label="정렬" title="최근 추가: 앱 목록에 나중에 들어간 것부터(앱은 넣은 날짜를 적어 두지 않습니다). 용량: 글 데이터의 크기(그림 파일은 빼고)" data-easy-addons-order>
+            <option value="">정렬: 기본</option>
+            <option value="name">이름</option>
+            <option value="new">최근 추가</option>
+            <option value="size">용량 큰 것</option>
+        </select>
         {#if tab === 'plugins'}
             <select class="easy-addon-select" bind:value={use} aria-label="쓰는 곳" title="플러그인이 단추를 넣은 곳으로 가립니다(돌고 있는 플러그인만 압니다)" data-easy-addons-use>
                 <option value="">쓰는 곳: 전체</option>
@@ -486,7 +532,7 @@
 
 <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-addons-list>
     {#if tab === 'modules'}
-        {#each shownModules.slice(0, limit) as row (row.module.id)}
+        {#each listModules.slice(0, limit) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
             {@const inside = folderOf(row.module.id)}
             <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-addon-key={row.module.id} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)}>
@@ -500,6 +546,9 @@
                         <span class="block truncate text-xs" class:text-primary={row.ways.length > 0} class:text-textcolor2={row.ways.length === 0} data-easy-module-ways>
                             {row.ways.length ? `켜짐 · ${waysText(row.ways)}` : '꺼짐'}
                         </span>
+                        {#if order === 'size'}
+                            <span class="block truncate text-xs text-textcolor2" data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>
+                        {/if}
                         {#if inside}
                             <span class="flex items-center gap-1 truncate text-xs text-textcolor2" data-easy-addon-folder><FolderIcon size={11} class="shrink-0" />{inside.name}</span>
                         {/if}
@@ -563,7 +612,7 @@
             {/if}
         {/if}
     {:else}
-        {#each shownPlugins.slice(0, limit) as row (row.plugin.name)}
+        {#each listPlugins.slice(0, limit) as row (row.plugin.name)}
             {@const key = row.plugin.name}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
             {@const inside = folderOf(key)}
@@ -580,7 +629,7 @@
                         <span class="block truncate text-sm font-semibold">{name}</span>
                         <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state
                             title={since ? '날짜는 이 브라우저가 이 버전을 처음 본 날입니다(앱은 날짜를 적어 두지 않습니다)' : '이 버전이 언제 들어왔는지는 모릅니다(앱은 날짜를 적어 두지 않습니다). 버전이 바뀌면 그날부터 적습니다'}>
-                            {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}
+                            {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}{order === 'size' ? ` · ${formatBytes(sizeOf(`p:${key}`, row.plugin))}` : ''}
                         </span>
                         <span class="flex items-center gap-1 truncate text-xs text-textcolor2">
                             <span data-easy-plugin-use>{row.useLabel}</span>

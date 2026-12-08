@@ -311,3 +311,22 @@ export function sizeText(bytes: number): string {
     if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}KB`
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`
 }
+
+// ---- 목록의 순서 ----
+
+/** '' = the app's own order, 'name' = by name, 'new' = the one put in last first, 'size' = the biggest first. */
+export type AddonOrder = '' | 'name' | 'new' | 'size'
+
+/**
+ * The rows in the chosen order; the list given is left as it is.
+ * "new": the app keeps no date for a module or a plugin, but it puts each new one at the end of its list,
+ * so the list backwards is "the newest first".
+ */
+export function orderRows<T>(rows: readonly T[], order: AddonOrder, nameOf: (row: T) => string, sizeOf: (row: T) => number): T[] {
+    if (order === 'name') return [...rows].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true, sensitivity: 'base' }))
+    if (order === 'new') return [...rows].reverse()
+    if (order === 'size') {
+        return rows.map((row, at) => ({ row, at, size: sizeOf(row) })).sort((a, b) => b.size - a.size || a.at - b.at).map((item) => item.row)
+    }
+    return [...rows]
+}
