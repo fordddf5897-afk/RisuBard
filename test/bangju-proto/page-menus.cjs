@@ -152,34 +152,93 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await page.click('#groupEdit .group-button');
     ok('in the table, 고치기 also holds 이름 번역', (await dock()).startsWith('고치기 ▾ | 태그 고치기 | 만든 사람 | 폴더 바꾸기 | 이름 번역 | '), await dock());
     await page.keyboard.press('Escape');
-    // the table uses the whole width of the window; "칸 고르기" leaves columns out; what does not fit can be slid sideways
+    // the table fits the window: its columns narrow as the window narrows, so nothing is cut off. Only when the window is narrower than
+    // the table can get does a bar to slide it appear, and that bar floats just above the bottom bar. "칸 고르기" leaves columns out.
     const sheet = () => page.evaluate(() => {
         const wrap = document.querySelector('#list .sheet-wrap');
         const bar = document.getElementById('sheetBar');
-        const shownHeads = [...document.querySelectorAll('#list thead th[data-col]')].filter(cell => cell.getClientRects().length > 0).map(cell => cell.dataset.col);
-        const name = document.querySelector('#list tr.row td.title').getBoundingClientRect();
-        return { wrap: wrap.clientWidth, table: wrap.scrollWidth, bar: Boolean(bar) && bar.getClientRects().length > 0, heads: shownHeads.join(','), nameLeft: Math.round(name.left - wrap.getBoundingClientRect().left), scrolled: wrap.scrollLeft, window: innerWidth };
+        const edge = wrap.getBoundingClientRect().right;
+        const heads = [...document.querySelectorAll('#list thead th[data-col]')].filter(cell => cell.getClientRects().length > 0);
+        const row = document.querySelector('#list tr.row');
+        const cells = [...row.children].filter(cell => cell.getClientRects().length > 0);
+        const name = row.querySelector('td.title').getBoundingClientRect();
+        const width = key => { const cell = heads.find(head => head.dataset.col === key); return cell ? Math.round(cell.getBoundingClientRect().width) : 0; };
+        // cells whose words must be whole: numbers and dates (the others may wrap onto a second line)
+        const whole = cells.filter(cell => ['tokens', 'assets', 'size', 'added', 'changed'].includes(cell.dataset.col)).every(cell => cell.scrollWidth <= cell.clientWidth + 1);
+        const barBox = bar.getBoundingClientRect();
+        return { wrap: wrap.clientWidth, table: wrap.scrollWidth, bar: bar.getClientRects().length > 0, heads: heads.map(cell => cell.dataset.col).join(','),
+            inside: [...heads, ...cells].every(cell => cell.getBoundingClientRect().right <= edge + 1), whole, button: Boolean(row.querySelector('.zoom')) && row.querySelector('.zoom').getBoundingClientRect().right <= edge + 1,
+            nameWidth: width('name'), aliasWidth: width('alias'), nameLeft: Math.round(name.left - wrap.getBoundingClientRect().left), scrolled: wrap.scrollLeft, window: innerWidth,
+            gap: Math.round(document.querySelector('.dock').getBoundingClientRect().top - barBox.bottom), over: barBox.top < wrap.getBoundingClientRect().bottom - 20 };
     });
+    const ALL = 'name,alias,realm,community,folder,tags,tokens,assets,size,chats,added,changed';
     await page.setViewport({ width: 1700, height: 900, deviceScaleFactor: 1 });
     await sleep(400);
     const wideSheet = await sheet();
-    ok('on a wide window the table takes the whole width, every column is in sight, and there is nothing to slide', wideSheet.wrap > 1500 && wideSheet.table <= wideSheet.wrap + 1 && !wideSheet.bar
-        && wideSheet.heads === 'name,alias,realm,community,folder,tags,tokens,assets,size,chats,added,changed', JSON.stringify(wideSheet));
-    await page.setViewport({ width: 1000, height: 900, deviceScaleFactor: 1 });
+    ok('on a wide window the table takes the whole width, every column is in sight, and there is nothing to slide', wideSheet.wrap > 1500 && wideSheet.table === wideSheet.wrap && !wideSheet.bar && wideSheet.inside
+        && wideSheet.heads === ALL, JSON.stringify(wideSheet));
+    await page.setViewport({ width: 1117, height: 900, deviceScaleFactor: 1 });
     await sleep(400);
+    const smaller = await sheet();
+    ok('on a smaller window (1117 wide) the columns narrow with it: every column and the button at the end are still inside the window, numbers and dates are whole, nothing to slide', smaller.table === smaller.wrap && !smaller.bar
+        && smaller.inside && smaller.button && smaller.whole && smaller.heads === ALL && smaller.nameWidth < wideSheet.nameWidth && smaller.aliasWidth < wideSheet.aliasWidth, JSON.stringify(smaller));
+    await page.click('#picSize button[data-size="m"]');
+    await sleep(500);
+    const middle = await sheet();
+    ok('the same with middle-sized pictures', middle.table === middle.wrap && !middle.bar && middle.inside && middle.button && middle.whole, JSON.stringify(middle));
+    // without pictures ("표지 보기" off) the picture column is gone and the others still line up under their headings
+    await page.$eval('#showCovers', box => box.click());
+    await sleep(600);
+    const plain = await sheet();
+    const lined = await page.evaluate(() => {
+        const row = document.querySelector('#list tr.row');
+        return [...document.querySelectorAll('#list thead th[data-col]')].filter(cell => cell.getClientRects().length > 0)
+            .every(head => { const cell = row.querySelector(`td[data-col="${head.dataset.col}"]`); return cell && Math.abs(cell.getBoundingClientRect().left - head.getBoundingClientRect().left) < 1 && Math.abs(cell.getBoundingClientRect().width - head.getBoundingClientRect().width) < 1; })
+            && !document.querySelector('#list td.pic').getClientRects().length;
+    });
+    ok('without pictures the picture column is gone, the table still fits, and every cell sits under its heading', plain.table === plain.wrap && !plain.bar && plain.inside && lined && plain.nameWidth > middle.nameWidth, `${JSON.stringify(plain)} lined ${lined}`);
+    await page.$eval('#showCovers', box => box.click());
+    await sleep(500);
+    await page.click('#picSize button[data-size="s"]');
+    await page.setViewport({ width: 950, height: 900, deviceScaleFactor: 1 });
+    await sleep(500);
+    const small = await sheet();
+    ok('and still at 950 wide', small.table === small.wrap && !small.bar && small.inside && small.button && small.whole && small.heads === ALL, JSON.stringify(small));
+    // narrower than the table can get: the columns stay at their narrowest and a bar to slide appears. With a list longer than the window
+    // the bar is not at the far end of the table but floats just above the bottom bar.
+    await page.setViewport({ width: 800, height: 640, deviceScaleFactor: 1 });
+    await page.click('#picSize button[data-size="l"]');   // big pictures: tall rows, so the list is longer than the window
+    await sleep(600);
+    // (the head of the table near the top of the window, its end below the bottom bar)
+    await page.evaluate(() => scrollTo(0, scrollY + document.getElementById('list').getBoundingClientRect().top - 80));
+    await sleep(300);
     const narrow = await sheet();
     await page.evaluate(() => { const bar = document.getElementById('sheetBar'); bar.scrollLeft = 300; bar.dispatchEvent(new Event('scroll')); });
     await sleep(300);
     const slid = await sheet();
-    ok('on a narrow window a bar to slide the table sits in sight above the bottom bar; sliding it moves the table, and the name stays at the left', narrow.table > narrow.wrap + 50 && narrow.bar && slid.scrolled > 100 && slid.nameLeft === 0
-        && await page.evaluate(() => { const bar = document.getElementById('sheetBar').getBoundingClientRect(); return bar.bottom <= document.querySelector('.dock').getBoundingClientRect().top + 1 && bar.top > 0; }), `${JSON.stringify(narrow)} → ${JSON.stringify(slid)}`);
+    ok('on a window narrower than the table can get, a bar to slide the table floats just above the bottom bar (over the table, not at its far end); sliding it moves the table, and the name stays at the left',
+        narrow.table > narrow.wrap + 50 && narrow.bar && narrow.gap >= 0 && narrow.gap <= 12 && narrow.over && slid.scrolled > 50 && slid.nameLeft === 0, `${JSON.stringify(narrow)} → ${JSON.stringify(slid)}`);
+    // the bottom bar changes its height (a bot is picked: buttons take the place of the hint): the bar to slide follows
+    const dockBefore = await page.$eval('.dock', dock => dock.offsetHeight);
+    await page.$eval('#list tr.row input[type=checkbox]', box => box.click());
+    await sleep(500);
+    await page.evaluate(() => scrollTo(0, scrollY + document.getElementById('list').getBoundingClientRect().top - 80));
+    await sleep(300);
+    const followed = await sheet();
+    followed.dock = [dockBefore, await page.$eval('.dock', dock => dock.offsetHeight)];
+    await page.$eval('#selectNone', button => button.click());
+    await sleep(300);
+    ok('when the bottom bar changes its height the sliding bar keeps just above it', followed.bar && followed.gap >= 0 && followed.gap <= 12, JSON.stringify(followed));
+    await page.click('#picSize button[data-size="s"]');
+    await page.setViewport({ width: 800, height: 900, deviceScaleFactor: 1 });
+    await sleep(400);
     await page.click('#columnsButton');
     await page.click('#columnsMenu input[data-col="assets"]');
     await page.click('#columnsMenu input[data-col="added"]');
     await page.click('#columnsMenu input[data-col="chats"]');
     await sleep(300);
     const fewer = await sheet();
-    ok('"칸 고르기" leaves the unticked columns out (the name cannot be left out), says how many, and the browser remembers', fewer.heads === 'name,alias,realm,community,folder,tags,tokens,size,changed' && fewer.table < narrow.table
+    ok('"칸 고르기" leaves the unticked columns out (the name cannot be left out), says how many, and the browser remembers; with fewer columns the table fits this narrow window again', fewer.heads === 'name,alias,realm,community,folder,tags,tokens,size,changed' && fewer.table < narrow.table && fewer.table === fewer.wrap && !fewer.bar
         && (await page.$eval('#columnsButton', button => button.textContent)) === '칸 고르기 · 3개 뺌' && !(await page.$('#columnsMenu input[data-col="name"]'))
         && await page.evaluate(() => localStorage.getItem('bangju.sheetHide')) === 'assets,added,chats', `${JSON.stringify(fewer)}`);
     await page.mouse.click(300, 600);

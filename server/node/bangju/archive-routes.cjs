@@ -939,16 +939,65 @@ function registerBangjuArchiveRoutes(app, {
         (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) || (bytes[0] === 0xff && bytes[1] === 0xd8)
         || (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') || bytes.toString('latin1', 0, 4) === 'GIF8'
         || bytes.toString('latin1', 4, 8) === 'ftyp' || (bytes[0] === 0x42 && bytes[1] === 0x4d));
+    // 봇 카드(PNG)는 그림 뒤에 에셋과 카드 글을 붙여 두어서 수십 MB가 되기도 한다. 견주는 데는 그림(과, 있으면 카드 글)만 있으면 되므로:
+    //   - 그림 뒤에 붙은 것이 작으면(2MB까지) 통째로 받는다.
+    //   - 크면 그림이 끝나는 곳까지만 받고 그만 받는다(에셋은 받지 않는다). 카드 글은 파일의 맨 끝에 있으므로, 끝부분만 따로 조금 받아 본다.
+    //   답: 그림(+ 찾았으면 카드 글)만 든 작은 PNG. X-Picture-Cut: 1(잘라 받음), X-Picture-Total(원래 크기), X-Picture-Text: 1(카드 글도 넣음).
+    const LOOK_FETCH_REST = 2 * 1024 * 1024;
+    const LOOK_FETCH_TAILS = [1024 * 1024, 6 * 1024 * 1024];   // 끝부분을 먼저 1MB만 받아 보고, 카드 글이 그보다 길면 6MB를 받아 본다
+    const PNG_END = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+    const LOOK_FETCH_HEADERS = { 'user-agent': 'Mozilla/5.0 (compatible; Bangju)', accept: 'image/*,*/*;q=0.5' };
+    // 받은 조각들을 이어 붙이지 않고도 아무 자리의 몇 바이트를 읽는다(조각의 머리 8바이트를 읽는 데 쓴다).
+    function bytesAt(chunks, starts, offset, length) {
+        const out = Buffer.alloc(length);
+        let filled = 0;
+        for (let at = 0; at < chunks.length && filled < length; at++) {
+            const from = offset + filled - starts[at];
+            if (from < 0 || from >= chunks[at].length) continue;
+            filled += chunks[at].copy(out, filled, from, Math.min(chunks[at].length, from + length - filled));
+        }
+        return filled === length ? out : null;
+    }
+    // 파일의 끝부분에서 카드 글 조각(tEXt의 ccv3·chara)을 찾는다. 찾은 조각에서 끝(IEND)까지 조각이 빈틈없이 이어져야 진짜로 본다.
+    function cardChunksInTail(tail) {
+        const chain = at => {
+            while (at + 12 <= tail.length) {
+                const length = tail.readUInt32BE(at);
+                const type = tail.toString('latin1', at + 4, at + 8);
+                if (!/^[A-Za-z]{4}$/.test(type)) return false;
+                if (type === 'IEND') return length === 0 && at + 12 === tail.length;
+                at += 12 + length;
+            }
+            return false;
+        };
+        const found = [];
+        for (const key of ['ccv3', 'chara']) {
+            const mark = Buffer.from('tEXt' + key + '\0', 'latin1');
+            for (let from = tail.length; from > 4;) {
+                const at = tail.lastIndexOf(mark, from - 1);
+                if (at < 4) break;
+                from = at;
+                const start = at - 4;
+                const end = start + 12 + tail.readUInt32BE(start);
+                if (end <= tail.length - 12 && chain(end)) { found.push(tail.subarray(start, end)); break; }
+            }
+        }
+        return found;
+    }
     app.post('/api/bangju/archive/look/fetch', async (req, res) => {
         if (!await auth(req, res)) return;
         let url = outsideUrl((req.body || {}).url);
         if (!url) return res.status(400).json({ error: 'BANGJU_LOOK_URL' });
+        // 통틀어 30초. 화면이 기다리기를 그만두면(다른 그림을 넣었거나 브라우저가 직접 받았으면) 받던 것도 그만둔다.
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(new Error('timeout')), 30000);
+        res.on('close', () => { if (!res.writableEnded) stop.abort(new Error('closed')); });
         try {
             let response = null;
             // 다른 주소로 넘기는 답은 넘겨받은 주소도 다시 살핀다(집 안 주소로 넘기는 것을 막는다). 다섯 번까지.
             for (let hop = 0; hop < 6; hop++) {
                 if (await pointsInside(url)) return res.status(hop ? 502 : 400).json(hop ? { error: 'BANGJU_LOOK_FETCH', detail: 'redirect' } : { error: 'BANGJU_LOOK_URL' });
-                response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; Bangju)', accept: 'image/*,*/*;q=0.5' } });
+                response = await fetch(url, { redirect: 'manual', signal: stop.signal, headers: LOOK_FETCH_HEADERS });
                 if (response.status < 300 || response.status >= 400) break;
                 const next = outsideUrl(new URL(response.headers.get('location') || '', url).href);
                 try { await response.body?.cancel(); } catch { /* nothing to cancel */ }
@@ -956,21 +1005,71 @@ function registerBangjuArchiveRoutes(app, {
                 url = next;
             }
             if (!response.ok) return res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: `status ${response.status}` });
-            if (Number(response.headers.get('content-length') || 0) > LOOK_FETCH_LIMIT) return res.status(413).json({ error: 'BANGJU_LOOK_TOO_BIG' });
+            const total = Number(response.headers.get('content-length') || 0) || 0;
             const chunks = [];
+            const starts = [];
             let size = 0;
+            let png = null;          // 아직 모름 → true/false
+            let at = 8;              // 다음 조각의 머리가 있는 자리
+            let sawData = false;
+            let pictureEnd = -1;     // 그림 내용이 끝난 자리(그 뒤는 글 조각들과 끝 표시)
+            let cut = false;
             for await (const chunk of response.body) {
-                size += chunk.length;
-                if (size > LOOK_FETCH_LIMIT) return res.status(413).json({ error: 'BANGJU_LOOK_TOO_BIG' });
+                starts.push(size);
                 chunks.push(Buffer.from(chunk));
+                size += chunk.length;
+                if (png === null && size >= 8) {
+                    const head = bytesAt(chunks, starts, 0, 8);
+                    png = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+                }
+                while (png && pictureEnd < 0 && size >= at + 8) {
+                    const head = bytesAt(chunks, starts, at, 8);
+                    const type = head.toString('latin1', 4, 8);
+                    if (type === 'IEND') { png = false; break; }       // 그림 뒤에 아무것도 없는(또는 그림 내용이 없는) PNG: 자를 것이 없으니 통째로 받는다
+                    if (sawData && type !== 'IDAT') { pictureEnd = at; break; }
+                    if (type === 'IDAT') sawData = true;
+                    at += 12 + head.readUInt32BE(0);
+                }
+                // 그림은 다 받았다. 그 뒤에 붙은 것(에셋 등)이 크면 여기서 그만 받는다.
+                if (pictureEnd >= 0 && (total ? total : size) - pictureEnd > LOOK_FETCH_REST) { cut = true; break; }
+                if (size > LOOK_FETCH_LIMIT) return res.status(413).json({ error: 'BANGJU_LOOK_TOO_BIG' });
             }
-            const bytes = Buffer.concat(chunks);
+            let bytes = Buffer.concat(chunks);
+            let withText = false;
+            if (cut) {
+                try { await response.body.cancel(); } catch { /* already over */ }
+                const parts = [bytes.subarray(0, pictureEnd)];
+                // 카드 글은 파일의 맨 끝에 있다: 끝부분만 따로 받아 본다. 안 되면(그 사이트가 부분 받기를 안 하면) 그림만 견준다.
+                try {
+                    const tailStop = AbortSignal.any([stop.signal, AbortSignal.timeout(12000)]);
+                    for (const most of LOOK_FETCH_TAILS) {
+                        const tailResponse = await fetch(url, { redirect: 'manual', signal: tailStop, headers: { ...LOOK_FETCH_HEADERS, range: `bytes=-${most}` } });
+                        if (tailResponse.status !== 206) { try { await tailResponse.body?.cancel(); } catch { /* nothing to cancel */ } break; }
+                        const tailChunks = [];
+                        let tailSize = 0;
+                        for await (const chunk of tailResponse.body) {
+                            tailChunks.push(Buffer.from(chunk));
+                            tailSize += chunk.length;
+                            if (tailSize > most + 65536) { tailChunks.length = 0; break; }
+                        }
+                        const cards = tailChunks.length ? cardChunksInTail(Buffer.concat(tailChunks)) : [];
+                        if (cards.length) { parts.push(...cards); withText = true; break; }
+                        if (total && most >= total) break;   // 파일 전부를 이미 보았다
+                    }
+                } catch { /* 그림만 견준다 */ }
+                parts.push(PNG_END);
+                bytes = Buffer.concat(parts);
+            }
             const type = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
             if (!pictureHead(bytes)) return res.status(415).json({ error: 'BANGJU_LOOK_NOT_PICTURE' });
-            res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').set('X-Picture-Type', /^image\/[a-z0-9.+-]+$/.test(type) ? type : 'image/*')
-                .type('application/octet-stream').send(bytes);
+            res.set('Cache-Control', 'no-store').set('X-Content-Type-Options', 'nosniff').set('X-Picture-Type', /^image\/[a-z0-9.+-]+$/.test(type) ? type : 'image/*');
+            if (cut) res.set('X-Picture-Cut', '1').set('X-Picture-Text', withText ? '1' : '0');
+            if (total) res.set('X-Picture-Total', String(total));
+            res.type('application/octet-stream').send(bytes);
         } catch (error) {
-            res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: String(error?.name || error?.message || error).slice(0, 80) });
+            if (!res.headersSent) res.status(502).json({ error: 'BANGJU_LOOK_FETCH', detail: String(error?.name || error?.message || error).slice(0, 80) });
+        } finally {
+            clearTimeout(timer);
         }
     });
 

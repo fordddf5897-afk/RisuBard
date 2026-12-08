@@ -10,7 +10,9 @@ const puppeteer = require('puppeteer-core');
 const fflate = require('fflate');
 const { client, serverHash } = require('./h.cjs');
 const { pattern, cardPng } = require('./pictures.cjs');
-const http = require('node:http');
+const crypto = require('node:crypto');
+const { startPictureSite } = require('./picture-site.cjs');
+const { withText } = require('./pictures.cjs');
 const [base, , sitePort = '7993'] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -206,17 +208,27 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await sleep(300);
 
     // --- a picture dragged over from a web page in another tab: no file comes, only its address
-    const asked = [];
-    const site = http.createServer((req, res) => {
-        asked.push(req.url);
-        if (req.url.startsWith('/open.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg', 'access-control-allow-origin': '*' }); res.end(sameJpg); }
-        else if (req.url.startsWith('/closed.jpg')) { res.writeHead(200, { 'content-type': 'image/jpeg' }); res.end(sameJpg); }   // other sites' pages may not read it: the server has to fetch it
-        else if (req.url.startsWith('/moved.jpg')) { res.writeHead(302, { location: '/closed.jpg?moved=1' }); res.end(); }
-        else if (req.url.startsWith('/page.png')) { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<html>not a picture</html>'); }
-        else { res.writeHead(404); res.end('no'); }
+    // (the browser and the server both start fetching at once and the first whole answer is used; "byServer" tells the server's request apart)
+    const byServer = req => /Bangju/.test(req.headers['user-agent'] || '');
+    // a big bot card as the app writes it: the picture (Bot 0006's cover), then assets (9MB), then the card text (Bot 0002's) at the very end
+    const MB = 1024 * 1024;
+    const filler = bytes => crypto.randomBytes(Math.ceil(bytes * 3 / 4)).toString('base64').slice(0, bytes);
+    let bigCard = await pattern(2, 300, 300);
+    for (let n = 1; n <= 3; n++) bigCard = withText(bigCard, `chara-ext-asset_:${n}`, filler(3 * MB));
+    bigCard = withText(bigCard, 'ccv3', Buffer.from(JSON.stringify({ spec: 'chara_card_v3', spec_version: '3.0', data: cardData(stored('Bot 0002'), { name: '에셋이 많은 봇' }) }), 'utf8').toString('base64'));
+    const site = await startPictureSite(sitePort, {
+        '/open.jpg': { bytes: sameJpg, type: 'image/jpeg', cors: true, wait: req => byServer(req) ? 1500 : 0 },   // the browser may read it, and gets it first
+        '/closed.jpg': { bytes: sameJpg, type: 'image/jpeg' },                                                    // other sites' pages may not read it: the server has to fetch it
+        '/moved.jpg': { to: '/closed.jpg?moved=1' },
+        '/page.png': { bytes: Buffer.from('<html>not a picture</html>'), type: 'text/html' },
+        '/big.png': { bytes: bigCard },
+        '/big-open.png': { bytes: bigCard, cors: true, refuse: byServer },                                         // only the browser can get this one
+        '/slow.jpg': { bytes: await pattern(3, 200, 200, '.jpg'), type: 'image/jpeg', wait: () => 2500 },
     });
-    await new Promise(resolve => site.listen(Number(sitePort), '127.0.0.1', resolve));
-    const from = `http://127.0.0.1:${sitePort}`;
+    const asked = { get length() { return site.asked.length; }, set length(value) { site.asked.length = value; }, includes: url => site.asked.some(one => one.url === url), join: (by = ',') => site.asked.map(one => one.url).join(by) };
+    const sentOf = url => site.asked.filter(one => one.url === url).reduce((sum, one) => sum + one.sent, 0);
+    const took = () => text('lookTook');
+    const from = site.origin;
     const dropWeb = (html, list) => page.evaluate((markup, addresses) => {
         const carried = new DataTransfer();
         if (markup) carried.setData('text/html', markup);
@@ -232,14 +244,16 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await until(async () => (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'));
     ok('a picture dragged from a web page is fetched (through the server when its site does not let the browser read it) and looked for; the found bot is picked', accepted === true
         && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.' && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && (await pickedNow()) === 'Bot 0003'
-        && asked.includes('/closed.jpg?a=1&b=2'), `${await text('lookStatus')} / ${(await found()).join(' | ')} / ${await pickedNow()} / ${asked.join(' ')}`);
+        && asked.includes('/closed.jpg?a=1&b=2') && /^받는 데 \d+\.\d초\(서버가 받음, \d+KB\) · 견주는 데 \d+\.\d초\.$/.test(await took()),
+        `${await text('lookStatus')} / ${(await found()).join(' | ')} / ${await pickedNow()} / ${asked.join(' ')} / ${await took()}`);
     await press('#lookCancel');
     await sleep(300);
     asked.length = 0;
     await dropWeb('', `${from}/open.jpg`);
     await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
     await until(async () => (await text('lookStatus')).startsWith('"open.jpg" (그림)와 같거나'));
-    ok('where the site lets the browser read the picture, the browser fetches it itself (only the address ends in a picture\'s name)', (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && asked.join() === '/open.jpg', asked.join(' '));
+    ok('where the site lets the browser read the picture, the browser\'s own download is used when it is the first to finish (only the address ends in a picture\'s name)', (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음'
+        && (await took()).startsWith('받는 데 ') && (await took()).includes('(이 브라우저가 직접 받음, '), `${asked.join(' ')} / ${await took()}`);
     await press('#lookCancel');
     await sleep(300);
     await dropWeb(`<img src="${from}/moved.jpg">`, `${from}/moved.jpg`);
@@ -260,6 +274,41 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     ok('a picture the site does not give: said so', (await text('lookStatus')).startsWith('끌어다 놓은 그림을 받아 오지 못했습니다: 그 사이트가 그림을 내주지 않았습니다'), await text('lookStatus'));
     await press('#lookCancel');
     await sleep(300);
+    // a big bot card (assets inside): only the picture and the card text are fetched, not the assets, so it is over at once
+    asked.length = 0;
+    await press('#selectNone');
+    await dropWeb(`<img src="${from}/big.png">`, `${from}/big.png`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"big.png" (봇 카드(PNG))와 같거나') && (await took()) !== '');
+    const bigLines = (await found()).join(' | ');
+    ok('a big bot card dragged from a web page: its picture and its card text are both compared', bigLines.includes('Bot 0006 @ 쓰는 것 — 그림이 거의 같음') && bigLines.includes('Bot 0002 @ 보관함 — 내용이 거의 같음 100%'), `${await text('lookStatus')} / ${bigLines}`);
+    ok('and only a small part of the file was fetched (the picture, then the end of the file for the card text); the window says so', bigCard.length > 9 * MB && sentOf('/big.png') < 3 * MB
+        && (await took()).includes('(서버가 받음, ') && (await took()).endsWith(`파일이 커서(전체 ${(bigCard.length / MB).toFixed(2)}MB) 그림과 카드 글만 받았습니다(에셋은 받지 않음).`),
+        `sent ${(sentOf('/big.png') / MB).toFixed(2)}MB of ${(bigCard.length / MB).toFixed(2)}MB / ${await took()}`);
+    await press('#lookCancel');
+    await sleep(300);
+    // the same card where only the browser can fetch: the browser also stops once the picture is in; the card text (at the end of the file) is not fetched, and that is said
+    asked.length = 0;
+    await dropWeb(`<img src="${from}/big-open.png">`, `${from}/big-open.png`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await until(async () => (await text('lookStatus')).startsWith('"big-open.png" (그림)와 같거나') && (await took()) !== '');
+    ok('a big card that only the browser can fetch: the browser stops once the picture is in, the picture is compared, and the window says the card text was not', (await found()).join(' | ') === 'Bot 0006 @ 쓰는 것 — 그림이 거의 같음'
+        && sentOf('/big-open.png') < 3 * MB && (await took()).includes('(이 브라우저가 직접 받음, ') && (await took()).endsWith('그림 부분만 받았습니다. 카드 글은 받지 못해 그림만 견주었습니다(글까지 견주려면 파일을 내려받아 넣어 주세요).'),
+        `${(await found()).join(' | ')} / sent ${(sentOf('/big-open.png') / MB).toFixed(2)}MB / ${await took()}`);
+    await press('#lookCancel');
+    await sleep(300);
+    // another picture dropped while one is still being fetched: the first is given up, the second is shown
+    await dropWeb(`<img src="${from}/slow.jpg">`, `${from}/slow.jpg`);
+    await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
+    await sleep(1200);
+    const waiting = await text('lookStatus');
+    await dropWeb(`<img src="${from}/closed.jpg">`, `${from}/closed.jpg`);
+    await until(async () => (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'));
+    await sleep(2200);
+    ok('while a picture is being fetched the window counts the seconds; a picture dropped meanwhile takes its place', /^끌어다 놓은 그림을 받아 오는 중입니다… \d초$/.test(waiting)
+        && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.' && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음', `${waiting} → ${await text('lookStatus')}`);
+    await press('#lookCancel');
+    await sleep(300);
     await dropWeb('<a href="x">a link, no picture</a>', `${from}/some/page`);
     await sleep(600);
     ok('a link that is no picture dragged onto the page opens nothing', !(await page.$eval('#lookDialog', dialog => dialog.open)));
@@ -278,7 +327,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
         return { during: during.defaultPrevented, opened, after: after.defaultPrevented };
     }, `${from}/open.jpg`);
     ok('a drag that began inside this page is left alone (only what is brought over from elsewhere is looked for)', own.during === false && own.opened === false && own.after === true, JSON.stringify(own));
-    await new Promise(resolve => site.close(resolve));
+    await site.close();
     await press('#selectNone');
 
     // --- from bots one already has (no file): pick bots, "비슷한 봇 찾기". A bot in use gets the text of a kept bot first,
