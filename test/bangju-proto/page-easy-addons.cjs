@@ -1,5 +1,5 @@
 'use strict';
-// 간편 모드의 옆 창(모듈 · 플러그인), 가장자리의 손잡이, 여러 개 고르기와 지우기, 봇에 모듈 묶기, 봇 ↔ 모듈 만들기, 윗줄 단추 자리
+// 간편 모드의 옆 창(모듈 · 플러그인), 가장자리의 손잡이, 여러 개 고르기와 지우기, 봇에 모듈 묶기, 봇 ↔ 모듈 만들기, 윗줄 버튼 자리
 // — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
 //   · 손잡이: 화면 가장자리 가운데에 있고, 누르면 옆 창이 밀려 나오는지. 위아래로 끌면 옮겨지고(창은 안 열림) 자리를 기억하는지.
 //     홈·작품 화면·대화 화면 모두에 있는지. 홈의 옵션과 대화 메뉴에는 이제 모듈·플러그인이 없는지
@@ -9,12 +9,12 @@
 //   · 검색, 켜진 것만, 줄을 펼치면 설명과 "작품으로 만들기"(MCP 모듈은 못 만든다고 나오는지)
 //   · 플러그인 스위치: 앱의 켜짐 값(plugin.enabled)이 바뀌고 서버에 저장되는지
 //   · "자세한 관리 열기": 앱의 원래 관리 화면이 열리는지
-//   · 작품 화면: "모듈 묶기" → "이 봇" 스위치가 그 봇의 모듈 목록(character.modules)을 바꾸는지, 단추에 "묶인 모듈 N개"가 적히는지
+//   · 작품 화면: "모듈 묶기" → "이 봇" 스위치가 그 봇의 모듈 목록(character.modules)을 바꾸는지, 버튼에 "묶인 모듈 N개"가 적히는지
 //   · "모듈로 만들기": 물어본 뒤 모듈이 하나 늘고(설명·첫 메시지는 표시된 로어북 항목으로), 봇은 그대로인지
 //   · "작품으로 만들기": 물어본 뒤 작품이 하나 늘고, 모듈은 그대로인지. 표시가 없는 모듈이면 설명·첫 메시지는 비어 있는지
 //   · 플러그인 보관함: "보관함으로"가 물어본 뒤 앱에서 빼고 서버에 맡기는지, 창의 "보관함"에 나오는지, "불러오기"가 글자 하나까지
 //     그대로 돌려놓고 그 뒤에야 보관함에서 지우는지, 돌아온 플러그인이 다시 도는지, "영구 삭제"
-//   · 간편 모드 설정의 "윗줄 단추 자리 → 왼쪽": 대화 화면·작품 화면·홈의 단추와 손잡이가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
+//   · 간편 모드 설정의 "윗줄 버튼 자리 → 왼쪽": 대화 화면·작품 화면·홈의 버튼과 손잡이가 왼쪽으로 오고, 옆 창도 왼쪽에서 나오고, 기억되는지
 // 사용: node page-easy-addons.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const http = require('node:http');
 const puppeteer = require('puppeteer-core');
@@ -128,7 +128,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     let spotAt = await boxAt('m-world');
     await page.mouse.click(spotAt.x, spotAt.y);
     await sleep(150);
-    ok('pressing the box of a row picks it: a bar appears with the count and what can be done (on the home: for every bot, and delete)', (await pickedKeys()) === 'm-world' && (await bulkText()) === '1개 고름 / 전체 켜기 | 전체 끄기 | 폴더로 | 지우기', await bulkText());
+    ok('pressing the box of a row picks it: a bar appears with the count and what can be done (on the home: for every bot, and delete)', (await pickedKeys()) === 'm-world' && (await bulkText()) === '1개 고름 / 전체 켜기 | 전체 끄기 | 보관함으로 | 폴더로 | 지우기', await bulkText());
     spotAt = await boxAt('m-mcp');
     await page.keyboard.down('Shift');
     await page.mouse.click(spotAt.x, spotAt.y);
@@ -363,7 +363,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const tiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style,m-world,m-mcp' ? now : null; }, 15000);
     await press('[data-easy-bulk="bot-off"]');
     const untiedMany = await until(async () => { const now = await db(); return (now.characters.find(c => c.name === 'Bot 0001').modules || []).join() === 'm-style' ? now : null; }, 15000);
-    ok('on a work\'s page the handle\'s panel is about that bot: the picked modules are tied to it, or untied, in one go', botBar === '2개 고름 / 전체 켜기 | 전체 끄기 | 이 봇에 묶기 | 이 봇에서 풀기 | 폴더로 | 지우기' && !!tiedMany && !!untiedMany, botBar);
+    ok('on a work\'s page the handle\'s panel is about that bot: the picked modules are tied to it, or untied, in one go', botBar === '2개 고름 / 전체 켜기 | 전체 끄기 | 이 봇에 묶기 | 이 봇에서 풀기 | 보관함으로 | 폴더로 | 지우기' && !!tiedMany && !!untiedMany, botBar);
     await press('[data-easy-addons-close]');
     await sleep(250);
 
@@ -478,14 +478,14 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-chat-menu]');
     await until(() => page.$('[data-easy-side]'), 6000);
 
-    // --- 윗줄 단추 자리: 왼쪽
+    // --- 윗줄 버튼 자리: 왼쪽
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-side] button')].find(button => button.textContent.includes('간편 모드 설정')).click());
     await until(() => page.$('[data-easy-top-buttons-choice="left"]'), 8000);
     const choiceBefore = await page.$$eval('[data-easy-top-buttons-choice]', list => list.map(item => item.textContent.trim() + (item.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' | '));
     await press('[data-easy-top-buttons-choice="left"]');
     await sleep(250);
     const choiceAfter = await page.$$eval('[data-easy-top-buttons-choice]', list => list.map(item => item.textContent.trim() + (item.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' | '));
-    ok('the easy mode settings have "윗줄 단추 자리" (오른쪽 at first), and 왼쪽 can be chosen', choiceBefore === '오른쪽* | 왼쪽' && choiceAfter === '오른쪽 | 왼쪽*', `${choiceBefore} -> ${choiceAfter}`);
+    ok('the easy mode settings have "윗줄 버튼 자리" (오른쪽 at first), and 왼쪽 can be chosen', choiceBefore === '오른쪽* | 왼쪽' && choiceAfter === '오른쪽 | 왼쪽*', `${choiceBefore} -> ${choiceAfter}`);
     await page.evaluate(() => document.querySelector('[data-easy-sheet] header button[aria-label="닫기"]').click());
     await sleep(300);
     const chatLeft = await page.evaluate(() => {

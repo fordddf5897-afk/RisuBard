@@ -3,7 +3,7 @@
 // 폴더 타일과 폴더 안으로 들어가기, 고른 것 위로, Shift+누르기, 끌어서 고르기, Ctrl+A / Esc / Ctrl+X → Ctrl+V,
 // 봇을 끌어 폴더에 놓기, 최근 추가·토큰·비슷한 것끼리 정렬, 토큰과 에셋 표시,
 // 앱 폴더 이름 바꾸기·지우기, 쓰는 봇을 폴더로 옮기기, 휴지통(지우기, 되살리기, 완전히 지우기), 휴대폰 화면.
-// 뒤로가기·앞으로가기(브라우저 단추, 마우스 옆 단추): 폴더 안 → 폴더 밖 → 앞서 보던 탭, 열린 창 닫기, 새로고침해도 보던 자리.
+// 뒤로가기·앞으로가기(브라우저 버튼, 마우스 옆 버튼): 폴더 안 → 폴더 밖 → 앞서 보던 탭, 열린 창 닫기, 새로고침해도 보던 자리.
 // 사용: node page-manage.cjs <base> <root> [사진 폴더]   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path');
 const puppeteer = require('puppeteer-core');

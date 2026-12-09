@@ -1,8 +1,8 @@
 // 방주: 간편 모드의 옆 창이 앱의 값을 실제로 바꾸는 곳.
 // RisuBard의 원래 화면이 하는 일을 같은 값에, 같은 순서로 한다:
-//   모듈 켜고 끄기·봇에 묶기 = 채팅 메뉴의 모듈 창(ModuleChatMenu)의 지구·말풍선 단추,
-//   플러그인 켜고 끄기 = 플러그인 설정(PluginSettings)의 전원 단추,
-//   봇 → 모듈 = 봇 설정의 "모듈로 변환", 모듈 → 봇 = 앱에 있는 변환 함수(단추만 없었다).
+//   모듈 켜고 끄기·봇에 묶기 = 채팅 메뉴의 모듈 창(ModuleChatMenu)의 지구·말풍선 버튼,
+//   플러그인 켜고 끄기 = 플러그인 설정(PluginSettings)의 전원 버튼,
+//   봇 → 모듈 = 봇 설정의 "모듈로 변환", 모듈 → 봇 = 앱에 있는 변환 함수(버튼만 없었다).
 import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte'
 import { getDatabase, type character } from 'src/ts/storage/database.svelte'
 import { checkCharOrder, requestImmediateSave, trackCharacterForSave } from 'src/ts/globalApi.svelte'
@@ -13,7 +13,7 @@ import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
 import { removeModules } from 'src/ts/process/moduleRemoval'
 import { assignItemsToFolder, createCollectionFolder, normalizeCollectionOrganizerState, type CollectionOrganizerState } from 'src/ts/collectionOrganizer'
 import { v4 } from 'uuid'
-import { toggleId, withIds } from './addons'
+import { goneTies, toggleId, withIds } from './addons'
 
 function changed() {
     ReloadGUIPointer.update((value) => value + 1)
@@ -35,6 +35,22 @@ export function toggleModuleForBot(chaId: string, moduleId: string): boolean {
     trackCharacterForSave(chaId)
     changed()
     return true
+}
+
+/**
+ * Takes out of a bot's own module list the ids no module answers to any more (deleted modules). They do nothing already;
+ * this only tidies the list. A module kept in the archive still has its shell in the app, so it is never counted here.
+ * Answers how many were taken out.
+ */
+export function clearGoneTies(chaId: string): number {
+    const bot = DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined
+    if (!bot) return 0
+    const gone = new Set(goneTies(bot.modules, DBState.db.modules))
+    if (!gone.size) return 0
+    bot.modules = (bot.modules ?? []).filter((id) => !gone.has(id))
+    trackCharacterForSave(chaId)
+    changed()
+    return gone.size
 }
 
 /** The plugin's power button: the app unloads or loads it at once. */

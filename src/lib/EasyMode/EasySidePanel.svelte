@@ -1,5 +1,5 @@
 <script lang="ts">
-    // 방주: 옆에서 나오는 창의 틀. 윗줄 단추가 있는 쪽에서 나온다(간편 모드 설정의 "윗줄 단추 자리").
+    // 방주: 옆에서 나오는 창의 틀. 윗줄 버튼이 있는 쪽에서 나온다(간편 모드 설정의 "윗줄 버튼 자리").
     import type { Snippet } from 'svelte'
     import { easyPrefs } from 'src/ts/easyMode/state.svelte'
 

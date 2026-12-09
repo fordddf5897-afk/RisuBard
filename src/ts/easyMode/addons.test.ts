@@ -10,6 +10,8 @@ import {
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
     apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
     archivePluginsQuestion, sameRecord, sizeText, orderRows,
+    KEPT_NOTICE, shellOf, isKeptShell, shellChanged, keptModuleState, archiveModulesQuestion, restoreModuleQuestion, purgeModuleQuestion,
+    goneTies, pictureNamesOf, picturesOf, rollbackPluginQuestion,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { clampHandleY, parseEasyPrefs } from './state.svelte'
@@ -258,6 +260,12 @@ describe('the plugin archive', () => {
         expect(sameRecord(null, null)).toBe(false)
     })
 
+    test('the order of an object\'s fields does not matter (the server puts records together in its own order); the order of a list does', () => {
+        expect(sameRecord({ name: 'a', id: '1', lorebook: [{ key: 'x', content: 'y' }] }, { lorebook: [{ content: 'y', key: 'x' }], id: '1', name: 'a' })).toBe(true)
+        expect(sameRecord({ list: [1, 2] }, { list: [2, 1] })).toBe(false)
+        expect(sameRecord({ a: 1 }, { a: 1, b: 2 })).toBe(false)
+    })
+
     test('the question says the plugins leave the app and can come back as they were', () => {
         const text = archivePluginsQuestion(['번역 도우미', '모듈 매니저'], 1)
         expect(text).toContain('플러그인 2개를 보관함으로 옮깁니다: "번역 도우미", "모듈 매니저"')
@@ -301,5 +309,116 @@ describe('the order of the list', () => {
 
     test('the biggest first; of the same size, the one that came first in the app stays first', () => {
         expect(orderRows(rows, 'size', nameOf, sizeOf).map(nameOf)).toEqual(['Zeta 10', '가람', '나무', 'zeta 2'])
+    })
+})
+
+describe('a module kept in the archive leaves a shell in the app', () => {
+    const record = {
+        name: '세계관', description: '원래 설명', id: 'm-1', namespace: 'world',
+        lorebook: [{ key: '숲', content: '깊은 숲 assets/in-text.png' }], regex: [{ in: 'a', out: 'b' }], trigger: [{ effect: [] }],
+        assets: [['숲 그림', 'assets/forest.png', 'png'], ['탑 그림', 'assets/tower.webp', 'webp']], icon: 'assets/icon.png', hideIcon: true,
+        lowLevelAccess: true, backgroundEmbedding: '<style></style>', customModuleToggle: '토글', updateLineage: 'line', updateBase: 'assets/base.bin',
+    }
+
+    test('the shell keeps who the module is and which pictures are its own, and nothing of its inside', () => {
+        const shell = shellOf(record, 1700000000000, ['assets/in-text.png', 'assets/base.bin'])
+        expect(Object.keys(shell).sort()).toEqual(['assets', 'bangjuKept', 'description', 'hideIcon', 'icon', 'id', 'name', 'namespace'])
+        expect(shell.id).toBe('m-1')
+        expect(shell.name).toBe('세계관')
+        expect(shell.namespace).toBe('world')   // bots tie a module by its id or by this
+        expect(shell.assets).toEqual(record.assets)
+        expect(shell.icon).toBe('assets/icon.png')
+        expect(shell.description).toBe(KEPT_NOTICE)
+        expect(shell.bangjuKept).toEqual({ at: 1700000000000, refs: ['assets/in-text.png', 'assets/base.bin'] })
+    })
+
+    test('the shell is a copy: changing it later does not reach the record that was kept', () => {
+        const shell = shellOf(record, 1)
+        ;(shell.assets as string[][])[0][1] = 'assets/other.png'
+        expect(record.assets[0][1]).toBe('assets/forest.png')
+    })
+
+    test('a module without pictures, icon or namespace gets a shell without them (nothing is made up)', () => {
+        const shell = shellOf({ name: '', description: '', id: 'm-2', lorebook: [] }, 5)
+        expect(Object.keys(shell).sort()).toEqual(['bangjuKept', 'description', 'id', 'name'])
+        expect(shell.name).toBe('')
+    })
+
+    test('the words of the shell are the ones that were agreed', () => {
+        expect(KEPT_NOTICE).toBe('[방주 보관 중] 이 모듈의 내용(로어북·정규식·트리거)은 방주 보관함에 맡겨져 있어 지금은 작동하지 않습니다. 간편 모드 → 옆 창 → 모듈 → 보관함에서 불러오면 그대로 돌아옵니다. 불러오기 전에는 이 모듈을 고치거나 지우지 마세요.')
+    })
+
+    test('a shell is told from a module, and a shell something was put into from an untouched one', () => {
+        const shell = shellOf(record, 1)
+        expect(isKeptShell(shell)).toBe(true)
+        expect(isKeptShell(record)).toBe(false)
+        expect(isKeptShell(undefined)).toBe(false)
+        expect(shellChanged(shell)).toBe(false)
+        expect(shellChanged({ ...shell, lorebook: [], regex: [], cjs: '', lowLevelAccess: false })).toBe(false)   // empty things are nothing
+        expect(shellChanged({ ...shell, lorebook: [{ key: 'x' }] })).toBe(true)
+        expect(shellChanged({ ...shell, mcp: { url: 'https://example.invalid' } })).toBe(true)
+        expect(shellChanged({ ...shell, description: '내가 고친 설명' })).toBe(false)   // its own fields may be reworded
+    })
+
+    test('where a kept module stands in the app', () => {
+        const shell = shellOf(record, 1)
+        expect(keptModuleState(shell)).toBe('shell')
+        expect(keptModuleState({ ...shell, regex: [{ in: 'a' }] })).toBe('changed')
+        expect(keptModuleState(record)).toBe('whole')
+        expect(keptModuleState(undefined)).toBe('gone')
+    })
+
+    test('the questions say what happens, and name what leans on the module', () => {
+        const ask = archiveModulesQuestion(['세계관', '문체'], { on: 1, tiedBots: 2 })
+        expect(ask).toContain('모듈 2개를 보관함으로 옮깁니다')
+        expect(ask).toContain('껍데기')
+        expect(ask).toContain('그림 파일은 그 자리에 그대로')
+        expect(ask).toContain('1개는 지금 "전체"로 켜져 있습니다')
+        expect(ask).toContain('작품이 2개')
+        expect(archiveModulesQuestion(['세계관'], { on: 0, tiedBots: 0 })).not.toContain('켜져 있습니다')
+
+        expect(restoreModuleQuestion('세계관', 'changed')).toContain('덮어씁니다')
+        expect(restoreModuleQuestion('세계관', 'gone')).toContain('껍데기가 없습니다')
+        expect(restoreModuleQuestion('', 'gone')).toContain('(이름 없음)')
+
+        expect(purgeModuleQuestion('세계관', 'shell', { on: 1, tiedBots: 3 })).toContain('껍데기도 같이 지웁니다')
+        expect(purgeModuleQuestion('세계관', 'shell', { on: 1, tiedBots: 3 })).toContain('작품이 3개')
+        expect(purgeModuleQuestion('세계관', 'changed', { on: 1, tiedBots: 3 })).toContain('그대로 둡니다')
+        expect(purgeModuleQuestion('세계관', 'changed', { on: 1, tiedBots: 3 })).not.toContain('작품이 3개')
+        expect(purgeModuleQuestion('세계관', 'gone', { on: 0, tiedBots: 0 })).toContain('되돌릴 수 없습니다')
+    })
+})
+
+describe('ties to modules that are gone', () => {
+    test('a tie counts as gone only when no module answers to it by id or by namespace (a shell still answers)', () => {
+        const modules = [{ id: 'm-1', namespace: 'world' }, { id: 'm-2' }]
+        expect(goneTies(['m-1', 'world', 'm-2', 'dead', 'dead-ns'], modules)).toEqual(['dead', 'dead-ns'])
+        expect(goneTies(['m-1'], modules)).toEqual([])
+        expect(goneTies(undefined, modules)).toEqual([])
+        expect(goneTies(['x'], undefined)).toEqual(['x'])
+    })
+})
+
+describe('the picture files of a module', () => {
+    const module = { assets: [['a', 'assets/one.png', 'png'], ['b', 'assets/two.webp', 'webp'], ['again', 'assets/one.png', 'png'], ['bad'], 7], icon: 'assets/icon.png' }
+
+    test('each file is named once, by its file name', () => {
+        expect(pictureNamesOf(module)).toEqual(['one.png', 'two.webp', 'icon.png'])
+        expect(pictureNamesOf({})).toEqual([])
+        expect(pictureNamesOf(null)).toEqual([])
+    })
+
+    test('their room is the sum of the sizes that are known (a file the server does not have counts as nothing)', () => {
+        expect(picturesOf(module, { 'one.png': 1000, 'icon.png': 50 })).toEqual({ count: 3, bytes: 1050 })
+        expect(picturesOf({ assets: [] }, {})).toEqual({ count: 0, bytes: 0 })
+    })
+})
+
+describe('going back to the version before an update', () => {
+    test('the question names both versions and says the present one is not kept', () => {
+        const ask = rollbackPluginQuestion('모듈 매니저', '2.2.3', '2.2.2')
+        expect(ask).toContain('v2.2.3 → v2.2.2')
+        expect(ask).toContain('지금 버전은 남지 않습니다')
+        expect(rollbackPluginQuestion('x', '', '')).toContain('지금 버전 → 이전 버전')
     })
 })

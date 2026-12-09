@@ -138,6 +138,8 @@ export type EasyPage = 'home' | 'detail' | 'chat'
 export const easyAddons = $state({
     open: false,
     tab: 'modules' as 'modules' | 'plugins',
+    /** Asked for by the opener: show the kept (archived) list of the tab. The panel takes it and sets it back. */
+    kept: false,
     /**
      * How wide the panel stands beside the screen, in pixels; 0 when it is shut, or when the window is too narrow
      * for both and the panel lies over the screen instead. The easy shell gives up this much of its width.
@@ -151,8 +153,9 @@ export function addonsDockWidth(windowWidth: number): number {
     return Math.round(Math.min(432, Math.max(320, windowWidth * 0.4)))
 }
 
-export function openEasyAddons(tab: 'modules' | 'plugins' = 'modules'): void {
+export function openEasyAddons(tab: 'modules' | 'plugins' = 'modules', kept = false): void {
     easyAddons.tab = tab
+    easyAddons.kept = kept
     easyAddons.open = true
 }
 

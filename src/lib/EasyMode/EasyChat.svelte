@@ -34,7 +34,7 @@
     const chat = $derived(chara?.chats?.[chara.chatPage])
 
     let menuOpen = $state(false)
-    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 버튼 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
 
     let illustrating = $state(false)
@@ -111,9 +111,9 @@
                 삽화 그리는 중
             </span>
         {/if}
-        <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 뒤로 단추 바로 옆으로 온다(오른쪽 위에 뜨는 플러그인 표시에 가려지지 않게). -->
+        <!-- 방주: 윗줄 버튼 묶음. 설정에서 "왼쪽"을 고르면 뒤로 버튼 바로 옆으로 온다(오른쪽 위에 뜨는 플러그인 표시에 가려지지 않게). -->
         <div class="flex shrink-0 items-center gap-2" class:flex-row-reverse={topLeft} style:order={topLeft ? -1 : undefined} data-easy-top-actions={topLeft ? 'left' : 'right'}>
-            <!-- 방주(S8): 프리셋 노트 스위치. 노트가 있는 사이트 기반 작품에서만 단추가 보인다. -->
+            <!-- 방주(S8): 프리셋 노트 스위치. 노트가 있는 사이트 기반 작품에서만 버튼이 보인다. -->
             <EasyNoteSwitches />
             <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="세이브" title="세이브" onclick={() => requestSaveSlots('save')}>
                 <SaveIcon size={19} />

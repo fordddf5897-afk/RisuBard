@@ -2,7 +2,7 @@
 // 보관함 화면의 둘째 묶음, 실제 브라우저:
 //   표 보기(한 줄에 봇 하나, 머리글로 정렬, Realm·커뮤 칸에 바로 적기, 칸의 ✎로 그 봇 하나만 태그·폴더 고치기),
 //   비슷한 봇 묶음에서 하나만 남기고 고르기(중복 정리), Realm 아이디 채우기(Realm 번호로만, 약관 동의가 있을 때만),
-//   "태그 → 만든 사람" 단추의 자리, 목록·그림 내려받기.
+//   "태그 → 만든 사람" 버튼의 자리, 목록·그림 내려받기.
 // 사용: node page-table.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path'); const os = require('node:os');
 const puppeteer = require('puppeteer-core');

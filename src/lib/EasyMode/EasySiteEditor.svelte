@@ -320,7 +320,7 @@
                 <p class="site-help">루나톡의 "매 응답에 적용할 규칙"입니다. 상태창, 수치, 턴 종료 로직처럼 답할 때마다 지켜야 하는 것을 적습니다. 에덴챗에는 이 칸이 없으니, 에덴챗 프롬에서 그런 부분을 떼어 여기에 적으면 됩니다.</p>
                 <label class="site-field"><span>매 응답 규칙</span><textarea class="site-input min-h-[20rem]" data-site-field="rule" bind:value={work.rule} placeholder="매 응답시 AI가 지켜야 할 규칙이나 기믹(상태창 등)"></textarea></label>
             {:else if tab === 'notes'}
-                <p class="site-help">대화하다가 켜고 끄는 글쓰기 지시입니다. 대화 화면의 "노트" 단추에서 켜고 끄며, 켜고 끈 상태는 채팅마다 따로 기억합니다.</p>
+                <p class="site-help">대화하다가 켜고 끄는 글쓰기 지시입니다. 대화 화면의 "노트" 버튼에서 켜고 끄며, 켜고 끈 상태는 채팅마다 따로 기억합니다.</p>
                 <p class="site-help">켜져 있는 동안만 그 내용이 AI에게 갑니다. 매 응답 규칙 바로 뒤에, 적은 그대로 들어가고 방주가 덧붙이는 글은 없습니다.</p>
                 {#each work.notes as note, at (note.id)}
                     <section class="site-card" data-site-note>

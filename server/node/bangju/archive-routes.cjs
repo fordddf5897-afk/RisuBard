@@ -1106,6 +1106,22 @@ function registerBangjuArchiveRoutes(app, {
         const body = req.body || {};
         addonAnswer(res, () => addons.drop(String(body.kind || ''), String(body.key || '')));
     });
+    // 그림 파일의 크기(읽기만 함). 간편 모드가 모듈의 글 크기 옆에 그림 크기를 적으려고 묻는다.
+    //   { names: ['assets/abc.png' 또는 'abc.png', …] } → { sizes: { 'abc.png': 바이트 } }   없는 파일과 이름 같지 않은 것은 빠진다.
+    app.post('/api/bangju/addons/asset-sizes', async (req, res) => {
+        if (!await auth(req, res)) return;
+        const asked = (req.body || {}).names;
+        if (!Array.isArray(asked) || asked.length > 100000) return res.status(400).json({ error: 'BANGJU_ADDON_NAMES', message: 'names must be a list of up to 100000 names' });
+        const sizes = Object.create(null);
+        for (const value of asked) {
+            if (typeof value !== 'string' || value.length > 400) continue;
+            const name = value.replace(/\\/g, '/').split('/').pop();
+            if (!name || !/^[A-Za-z0-9._-]+$/.test(name) || name in sizes) continue;
+            const bytes = typeof kv.size === 'function' ? Number(kv.size(`assets/${name}`)) || 0 : 0;
+            if (bytes > 0) sizes[name] = bytes;
+        }
+        res.set('Cache-Control', 'no-store').json({ sizes });
+    });
 
     app.get('/api/bangju/names', async (req, res) => {
         if (!await auth(req, res)) return;

@@ -1,12 +1,12 @@
 <script lang="ts">
-    // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 폴더로 나누기, 모듈로 작품 만들기, 지우기,
-    //   플러그인의 API·버전·날짜·쓰는 곳(홈/채팅) 보기와 업데이트, 홈에서 쓰는 플러그인 단추 누르기.
+    // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 폴더로 나누기, 모듈로 작품 만들기, 지우기, 보관함으로 보내고 불러오기,
+    //   플러그인의 API·버전·날짜·쓰는 곳(홈/채팅) 보기와 업데이트, 홈에서 쓰는 플러그인 버튼 누르기.
     //   여러 개를 한꺼번에: 줄 앞의 네모를 눌러 고른다. Shift를 누른 채 누르면 그 사이가 다 골라지고,
     //   마우스로 네모를 누른 채 다른 줄로 끌면 지나간 줄이 골라진다(고른 줄에서 시작하면 풀린다).
-    //   목록이 아닌 곳을 누르거나 Esc를 누르면 고른 것이 풀린다. 고른 것은 아래 줄의 단추로 다룬다.
+    //   목록이 아닌 곳을 누르거나 Esc를 누르면 고른 것이 풀린다. 고른 것은 아래 줄의 버튼으로 다룬다.
     // 새로 넣기·내용 고치기·플러그인 설정값은 RisuBard의 원래 관리 화면이 한다(아래의 "자세한 관리 열기").
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
-    //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 단추를 어디에 넣었는지(꺼져 있을 때 보여 주려고).
+    //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 버튼을 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
     import { ArchiveIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
@@ -20,13 +20,19 @@
         apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
         archivePluginsQuestion, sizeText, orderRows, type AddonOrder,
+        archiveModulesQuestion, isKeptShell, keptModuleState, pictureNamesOf, picturesOf, purgeModuleQuestion, restoreModuleQuestion, rollbackPluginQuestion,
+        type KeptModuleState,
     } from 'src/ts/easyMode/addons'
     import {
         deleteModules, deletePlugins, folderState, makeBotFromModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
         toggleModuleEverywhere, toggleModuleForBot, togglePlugin,
     } from 'src/ts/easyMode/addonsApply'
-    import { archivePlugins, listKeptPlugins, purgeKeptPlugin, restorePlugin, type KeptPlugin } from 'src/ts/easyMode/addonArchive'
-    import { archiveAvailable } from 'src/ts/easyMode/state.svelte'
+    import {
+        archiveModules, archivePlugins, dropPreviousPlugin, keepPreviousPlugin, listKeptModules, listKeptPlugins, listPreviousPlugins, pictureSizes,
+        purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin,
+        type KeptModule, type KeptPlugin, type PreviousPlugin,
+    } from 'src/ts/easyMode/addonArchive'
+    import { archiveAvailable, easyAddons } from 'src/ts/easyMode/state.svelte'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
@@ -81,6 +87,18 @@
         sizes.set(key, bytes)
         return bytes
     }
+    // A module's picture files are stored apart from the save file. Their sizes are asked of the server once, when the modules
+    // are put in order of size, and written next to the size of the text (null: not known — not asked yet, or no server to ask).
+    let pictureBytes = $state<Record<string, number> | null>(null)
+    let picturesAsked = false
+    $effect(() => {
+        if (order !== 'size' || tab !== 'modules' || !archiveAvailable || picturesAsked) return
+        picturesAsked = true
+        const names = new Set<string>()
+        for (const module of untrack(() => DBState.db.modules ?? [])) for (const name of pictureNamesOf(module)) names.add(name)
+        if (!names.size) { pictureBytes = {}; return }
+        void pictureSizes([...names]).then((got) => { pictureBytes = got })
+    })
 
     const bot = $derived(chaId ? DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined : undefined)
     const persona = $derived((inChat ? checkPersonaBinded() : null) ?? DBState.db.personas?.[DBState.db.selectedPersona ?? 0])
@@ -98,7 +116,7 @@
     const folderOf = (key: string) => folders.folders.find((item) => item.id === folders.folderByItemId[key])
     const inFolder = (key: string) => folder === '' || (folder === '-' ? !folderOf(key) : folders.folderByItemId[key] === folder)
 
-    // ---- 플러그인이 단추를 어디에 넣었는지: 돌고 있는 플러그인만 안다 ----
+    // ---- 플러그인이 버튼을 어디에 넣었는지: 돌고 있는 플러그인만 안다 ----
     const PLACES_KEY = 'bangju.easy.pluginPlaces'
     const SEEN_KEY = 'bangju.easy.pluginSeen'
     function readKept<T>(key: string): T | null {
@@ -152,7 +170,8 @@
         keep(SEEN_KEY, next)
     })
 
-    const moduleRows = $derived((DBState.db.modules ?? []).map((module) => ({
+    // a module whose inside is in the archive (a shell) is not in this list: it is in the kept list ("보관함")
+    const moduleRows = $derived((DBState.db.modules ?? []).filter((module) => !isKeptShell(module)).map((module) => ({
         module,
         ways: moduleWays(module, scopes),
         everywhere: (DBState.db.enabledModules ?? []).includes(module.id),
@@ -316,6 +335,8 @@
             deleting = true
             try {
                 const count = await deletePlugins(keys)
+                // the version kept from before an update belongs to the plugin: it goes with it
+                for (const key of keys) if (previous[key] && !(DBState.db.plugins ?? []).some((item) => item.name === key)) void dropPreviousPlugin(previous[key].key)
                 notifySuccess(`플러그인 ${count}개를 지웠습니다.`)
             } catch (error) {
                 notifyError(`플러그인을 지우다가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`)
@@ -350,19 +371,37 @@
         } finally {
             checking = false
         }
-        if (found) notifySuccess(`새 버전이 있는 플러그인 ${found}개. 줄을 펼치면 업데이트 단추가 있습니다.`)
+        if (found) notifySuccess(`새 버전이 있는 플러그인 ${found}개. 줄을 펼치면 업데이트 버튼이 있습니다.`)
         else notifySuccess(`업데이트 주소가 있는 플러그인 ${updatable.length}개는 모두 최신입니다.`)
     }
     async function update(name: string) {
         const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
         if (!plugin || updating) return
         updating = name
+        const shown = plugin.displayName || plugin.name
+        // The plugin as it is now. Once the update has gone through, this is kept as "the version before" (one per plugin).
+        // It is kept only after the update, so a failed update never writes over the version kept the time before.
+        let before: Record<string, unknown> | null = null
+        if (archiveAvailable) { try { before = JSON.parse(JSON.stringify(plugin)) as Record<string, unknown> } catch { before = null } }
         try {
             if (await updatePlugin(plugin)) {
                 const rest = { ...updates }
                 delete rest[name]
                 updates = rest
-                notifySuccess(`"${plugin.displayName || plugin.name}"을(를) 업데이트했습니다.`)
+                const after = (DBState.db.plugins ?? []).find((item) => item.name === name)
+                if (!before) notifySuccess(`"${shown}"을(를) 업데이트했습니다.`)
+                else if (!after) notifySuccess(`"${shown}"을(를) 업데이트했습니다. 이름이 바뀐 업데이트라 이전 버전은 보관하지 않았습니다.`)
+                else if (after.script === before.script) notifySuccess(`"${shown}"을(를) 업데이트했습니다(코드는 그대로여서 이전 버전을 따로 보관하지 않았습니다).`)
+                else {
+                    const kept = await keepPreviousPlugin(before)
+                    if (kept.ok) notifySuccess(`"${shown}"을(를) 업데이트했습니다. 이전 버전은 보관해 두었습니다(줄을 펼치면 되돌리기 버튼이 있습니다).`)
+                    else if (await alertConfirm(`"${shown}"을(를) 업데이트했지만, 이전 버전을 보관하지 못했습니다(${kept.why}).\n\n지금 바로 이전 버전으로 되돌릴까요?\n\n"아니오"를 고르면 새 버전을 그대로 씁니다. 이전 버전은 남지 않습니다.`)) {
+                        const put = await putPluginBack(before)
+                        if (put.ok) notifySuccess(put.message)
+                        else notifyError(put.message)
+                    }
+                    await refreshKept()
+                }
             } else notifyError('업데이트하지 못했습니다.')
         } catch (error) {
             notifyError(`업데이트하다가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`)
@@ -370,34 +409,145 @@
             updating = ''
         }
     }
-    // ---- 플러그인 보관함: 앱에서 빼서 서버에 맡겨 두고, 다시 불러온다(addonArchive.ts). 서버로 쓸 때만 있다. ----
+    let rolling = $state('')
+    async function rollback(name: string) {
+        const kept = previous[name]
+        const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
+        if (!kept || !plugin || rolling || updating) return
+        if (!await alertConfirm(rollbackPluginQuestion(plugin.displayName || plugin.name, plugin.versionOfPlugin ?? '', kept.versionOfPlugin))) return
+        rolling = name
+        try {
+            const outcome = await rollbackPlugin(kept.key)
+            if (outcome.ok) notifySuccess(outcome.message)
+            else notifyError(outcome.message)
+        } finally {
+            rolling = ''
+        }
+        await refreshKept()
+    }
+    // ---- 보관함(addonArchive.ts). 서버로 쓸 때만 있다. ----
+    //   플러그인: 앱에서 빼서 서버에 맡겨 두고, 다시 불러온다.
+    //   모듈: 속만 서버에 맡기고 앱에는 껍데기를 남긴다(그림 이름표가 앱에 남아 그림이 지워지지 않고, 묶어 둔 것이 끊기지 않는다).
     let kept = $state<KeptPlugin[] | null>([])
     let keptBroken = $state(0)
+    let keptModules = $state<KeptModule[] | null>([])
+    let keptModulesBroken = $state(0)
+    /** name → the version kept from before that plugin's last update. */
+    let previous = $state<Record<string, PreviousPlugin>>({})
     let showKept = $state(false)
     let archiving = $state(false)
     let restoring = $state('')
     async function refreshKept() {
         if (!archiveAvailable) return
-        const got = await listKeptPlugins()
+        if (tab === 'modules') {
+            const got = await listKeptModules()
+            keptModules = got ? got.items : null
+            keptModulesBroken = got?.broken ?? 0
+            return
+        }
+        const [got, before] = await Promise.all([listKeptPlugins(), listPreviousPlugins()])
         kept = got ? got.items : null
         keptBroken = got?.broken ?? 0
+        previous = Object.fromEntries((before ?? []).map((item) => [item.name, item]))
     }
-    $effect(() => { if (tab === 'plugins' && archiveAvailable) void refreshKept() })
+    $effect(() => { if (archiveAvailable) void refreshKept() })
+    // the opener (a work's page: "보관 중인 모듈") can ask for the kept list
+    $effect(() => {
+        if (!easyAddons.kept) return
+        easyAddons.kept = false
+        showKept = true
+        untrack(() => { unpick(); opened = '' })
+    })
+
+    const shells = $derived((DBState.db.modules ?? []).filter((module) => isKeptShell(module)))
+    interface KeptModuleRow {
+        item: KeptModule
+        state: KeptModuleState
+        /** The archive lists no record for this shell: '' = it does, 'offline' = there is no archive to ask here, 'unread' = the list could not be read, 'lost' = the list has no such record. */
+        missing: '' | 'offline' | 'unread' | 'lost'
+    }
+    const keptModuleRows = $derived.by((): KeptModuleRow[] => {
+        const inApp = new Map((DBState.db.modules ?? []).map((module) => [module.id, module]))
+        const listed = keptModules ?? []
+        const rows: KeptModuleRow[] = listed.map((item) => ({ item, state: keptModuleState(inApp.get(item.id) as unknown as Record<string, unknown> | undefined), missing: '' }))
+        const known = new Set(listed.map((item) => item.id))
+        // a shell without a listed record is shown too: nothing that is in the app may be hidden
+        const missing = !archiveAvailable ? 'offline' : keptModules === null ? 'unread' : 'lost'
+        for (const shell of shells) {
+            if (known.has(shell.id)) continue
+            const mark = (shell as unknown as { bangjuKept?: { at?: number } }).bangjuKept
+            rows.push({ item: { key: '', id: shell.id, name: shell.name, archivedAt: Number(mark?.at) || 0, bytes: 0, lore: 0, regex: 0, trigger: 0, assets: pictureNamesOf(shell).length }, state: 'shell', missing })
+        }
+        return rows
+    })
+    function keptModuleFacts(item: KeptModule): string {
+        const parts: string[] = []
+        if (item.lore) parts.push(`로어북 ${item.lore}`)
+        if (item.regex) parts.push(`정규식 ${item.regex}`)
+        if (item.trigger) parts.push(`트리거 ${item.trigger}`)
+        if (item.assets) parts.push(`그림 ${item.assets}개`)
+        if (item.archivedAt) parts.push(`보관 ${shortDate(item.archivedAt)}`)
+        if (item.bytes) parts.push(sizeText(item.bytes))
+        return parts.join(' · ')
+    }
+    /** What leans on a kept module (its ties stay while it is kept), or what is unusual about it. */
+    function keptModuleNote(row: KeptModuleRow): string {
+        if (row.missing === 'offline') return '보관함은 NAS(서버)로 쓸 때만 열 수 있습니다. 내용은 보관함에 있습니다.'
+        if (row.missing === 'unread') return '보관함을 읽지 못해서 지금은 불러올 수 없습니다.'
+        if (row.missing === 'lost') return '보관함에 이 모듈의 내용이 없습니다(파일이 없습니다). 앱에는 껍데기만 남아 있습니다.'
+        if (row.state === 'changed') return '앱의 껍데기에 내용이 들어 있습니다. 불러올 때 덮어쓸지 묻습니다.'
+        if (row.state === 'whole') return '앱에 온전한 모듈이 이미 있습니다. 불러올 때 어떻게 할지 알려 드립니다.'
+        if (row.state === 'gone') return '앱에 껍데기가 없습니다(지워졌습니다). 불러올 때 묻습니다.'
+        const use = moduleUse([row.item.id])
+        const leaning = [use.on ? '전체로 켜 둠' : '', use.tiedBots ? `작품 ${use.tiedBots}개에 묶임` : ''].filter(Boolean)
+        return leaning.length ? `${leaning.join(' · ')} (불러올 때까지 작동하지 않습니다)` : ''
+    }
+
     async function bulkArchive() {
         if (archiving || !pickedNow.length) return
         const keys = [...pickedNow]
-        const rows = pluginRows.filter((row) => keys.includes(row.plugin.name))
-        if (!await alertConfirm(archivePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length))) return
+        if (tab === 'modules') {
+            const names = keys.map((id) => moduleRows.find((row) => row.module.id === id)?.module.name ?? '')
+            if (!await alertConfirm(archiveModulesQuestion(names, moduleUse(keys)))) return
+        } else {
+            const rows = pluginRows.filter((row) => keys.includes(row.plugin.name))
+            if (!await alertConfirm(archivePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length))) return
+        }
+        const what = tab === 'modules' ? '모듈' : '플러그인'
         archiving = true
         try {
-            const outcome = await archivePlugins(keys)
-            if (outcome.done.length) notifySuccess(`플러그인 ${outcome.done.length}개를 보관함으로 옮겼습니다.`)
+            const outcome = tab === 'modules' ? await archiveModules(keys) : await archivePlugins(keys)
+            if (outcome.done.length) notifySuccess(`${what} ${outcome.done.length}개를 보관함으로 옮겼습니다.${outcome.note ? ` ${outcome.note}` : ''}`)
             if (outcome.failed.length) notifyError(`옮기지 못한 것 ${outcome.failed.length}개: ${outcome.failed.map((item) => `${item.name} (${item.why})`).join(', ')}`)
         } finally {
             archiving = false
         }
         unpick()
         opened = ''
+        await refreshKept()
+    }
+    async function restoreKeptModule(row: KeptModuleRow) {
+        if (restoring || !row.item.key) return
+        restoring = row.item.key
+        try {
+            let outcome = await restoreModule(row.item.key)
+            if (outcome.ask) {
+                if (!await alertConfirm(restoreModuleQuestion(row.item.name, outcome.ask))) return
+                outcome = await restoreModule(row.item.key, true)
+            }
+            if (outcome.ok) notifySuccess(outcome.message)
+            else notifyError(outcome.message || '불러오지 못했습니다.')
+        } finally {
+            restoring = ''
+            await refreshKept()
+        }
+    }
+    async function purgeKeptModuleRow(row: KeptModuleRow) {
+        if (restoring) return
+        if (!await alertConfirm(purgeModuleQuestion(row.item.name, row.state, moduleUse([row.item.id])))) return
+        const outcome = await purgeKeptModule(row.item.key, row.item.id)
+        if (outcome.ok) notifySuccess(outcome.message)
+        else notifyError(outcome.message)
         await refreshKept()
     }
     async function restore(item: KeptPlugin) {
@@ -422,7 +572,7 @@
     // A button a plugin put into the classic home's side menu or the settings menu: pressed here, since easy mode has no such menu.
     function run(menu: MenuDef) {
         onClose()
-        try { menu.callback() } catch (error) { notifyError(`플러그인의 단추가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`) }
+        try { menu.callback() } catch (error) { notifyError(`플러그인의 버튼이 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`) }
     }
 
     function choose(next: 'modules' | 'plugins') {
@@ -485,37 +635,45 @@
                 <option value={item.id}>{item.name} ({folderCounts.byFolderId[item.id] ?? 0})</option>
             {/each}
         </select>
-        <select class="easy-addon-select" bind:value={order} aria-label="정렬" title="최근 추가: 앱 목록에 나중에 들어간 것부터(앱은 넣은 날짜를 적어 두지 않습니다). 용량: 글 데이터의 크기(그림 파일은 빼고)" data-easy-addons-order>
+        <select class="easy-addon-select" bind:value={order} aria-label="정렬" title="최근 추가: 앱 목록에 나중에 들어간 것부터(앱은 넣은 날짜를 적어 두지 않습니다). 용량: 앱을 열 때 받는 글 데이터의 크기 순서입니다. 모듈은 그림 파일의 크기를 옆에 따로 적습니다" data-easy-addons-order>
             <option value="">정렬: 기본</option>
             <option value="name">이름</option>
             <option value="new">최근 추가</option>
             <option value="size">용량 큰 것</option>
         </select>
         {#if tab === 'plugins'}
-            <select class="easy-addon-select" bind:value={use} aria-label="쓰는 곳" title="플러그인이 단추를 넣은 곳으로 가립니다(돌고 있는 플러그인만 압니다)" data-easy-addons-use>
+            <select class="easy-addon-select" bind:value={use} aria-label="쓰는 곳" title="플러그인이 버튼을 넣은 곳으로 가립니다(돌고 있는 플러그인만 압니다)" data-easy-addons-use>
                 <option value="">쓰는 곳: 전체</option>
                 <option value="home">홈에서 쓰는 것</option>
                 <option value="chat">채팅에서 쓰는 것</option>
-                <option value="other">단추 없음 · 모름</option>
+                <option value="other">버튼 없음 · 모름</option>
             </select>
         {/if}
-        <button type="button" class="rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={!shownKeys.length} data-easy-addons-pick-all onclick={pickAllShown}>
+        <button type="button" class="rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor disabled:opacity-50" disabled={!shownKeys.length || showKept} data-easy-addons-pick-all onclick={pickAllShown}>
             {shownKeys.length > 0 && shownKeys.every((key) => pickedNow.includes(key)) ? '보이는 것 모두 풀기' : '보이는 것 모두 고르기'}
         </button>
         <span class="flex-1"></span>
         <span data-easy-addons-count>{shown === total ? `${total}개` : `${total}개 중 ${shown}개`}</span>
     </div>
     {#if tab === 'modules'}
-        <p class="mt-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>
-            {#if bot}
-                "전체"는 모든 봇에서 켭니다. "이 봇"은 <strong class="font-semibold text-textcolor">{bot.name}</strong>(으)로 대화할 때만 켭니다.
-            {:else}
-                "전체"는 모든 봇에서 켭니다. 봇 하나에만 켜려면 그 작품 화면이나 대화 화면에서 여세요.
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>
+            <span class="min-w-0 flex-1">
+                {#if bot}
+                    "전체"는 모든 봇에서 켭니다. "이 봇"은 <strong class="font-semibold text-textcolor">{bot.name}</strong>(으)로 대화할 때만 켭니다.
+                {:else}
+                    "전체"는 모든 봇에서 켭니다. 봇 하나에만 켜려면 그 작품 화면이나 대화 화면에서 여세요.
+                {/if}
+            </span>
+            {#if archiveAvailable || shells.length}
+                <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor" class:is-kept-open={showKept} aria-pressed={showKept}
+                    title="속을 NAS에 맡겨 두고 앱에는 껍데기만 남긴 모듈" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
+                    <ArchiveIcon size={12} />{showKept ? '목록으로' : `보관함 ${archiveAvailable && keptModules === null ? '?' : keptModuleRows.length}`}
+                </button>
             {/if}
-        </p>
+        </div>
     {:else}
         <div class="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-note>
-            <span class="min-w-0 flex-1">끄면 그 플러그인을 바로 내리고, 켜면 다시 올립니다. 줄을 누르면 단추와 업데이트가 펼쳐집니다.</span>
+            <span class="min-w-0 flex-1">끄면 그 플러그인을 바로 내리고, 켜면 다시 올립니다. 줄을 누르면 버튼과 업데이트가 펼쳐집니다.</span>
             {#if archiveAvailable}
                 <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor" class:is-kept-open={showKept} aria-pressed={showKept}
                     title="앱에서 빼서 NAS에 맡겨 둔 플러그인" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
@@ -531,7 +689,31 @@
 </div>
 
 <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-addons-list>
-    {#if tab === 'modules'}
+    {#if tab === 'modules' && showKept}
+        <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-kept-note>
+            보관함의 모듈은 내용이 NAS에 있고 앱에는 껍데기만 있어서 작동하지 않습니다. 그림 파일은 그 자리에 그대로 있습니다. 불러오면 내용이 그대로 돌아오고, 켜 둔 것과 묶어 둔 것도 그대로입니다.
+        </p>
+        {#if archiveAvailable && keptModules === null}
+            <p class="border-b border-darkborderc px-3 py-2 text-xs text-textcolor2" data-easy-kept-failed>보관함을 읽지 못했습니다. 잠시 뒤에 다시 열어 주세요.</p>
+        {/if}
+        {#each keptModuleRows as row (row.item.id)}
+            {@const note = keptModuleNote(row)}
+            <div class="easy-addon" data-easy-kept-module={row.item.id} data-easy-kept-state={row.missing || row.state}>
+                <span class="min-w-0 flex-1">
+                    <span class="block truncate text-sm font-semibold">{row.item.name || '(이름 없음)'}</span>
+                    <span class="block truncate text-xs text-textcolor2" data-easy-kept-facts>{keptModuleFacts(row.item)}</span>
+                    {#if note}<span class="block text-xs text-textcolor2" data-easy-kept-module-note>{note}</span>{/if}
+                </span>
+                <button type="button" class="easy-addon-action shrink-0" disabled={Boolean(restoring) || !row.item.key} data-easy-kept-restore onclick={() => restoreKeptModule(row)}>{restoring && restoring === row.item.key ? '불러오는 중' : '불러오기'}</button>
+                <button type="button" class="easy-addon-action is-danger shrink-0" disabled={Boolean(restoring) || row.missing === 'offline' || row.missing === 'unread'} data-easy-kept-purge onclick={() => purgeKeptModuleRow(row)}>영구 삭제</button>
+            </div>
+        {:else}
+            <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>보관함에 모듈이 없습니다. 목록에서 고른 뒤 아래의 "보관함으로"를 누르면 여기로 옵니다.</p>
+        {/each}
+        {#if keptModulesBroken}
+            <p class="p-3 text-xs text-textcolor2" data-easy-kept-broken>읽을 수 없는 파일 {keptModulesBroken}개가 보관함 폴더에 있습니다. 그대로 두었습니다.</p>
+        {/if}
+    {:else if tab === 'modules'}
         {#each listModules.slice(0, limit) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
             {@const inside = folderOf(row.module.id)}
@@ -547,7 +729,9 @@
                             {row.ways.length ? `켜짐 · ${waysText(row.ways)}` : '꺼짐'}
                         </span>
                         {#if order === 'size'}
-                            <span class="block truncate text-xs text-textcolor2" data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>
+                            <span class="block truncate text-xs text-textcolor2">
+                                글 <span data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>{#if pictureBytes}{@const pictures = picturesOf(row.module, pictureBytes)}{' · '}<span data-easy-addon-pictures>{pictures.count ? `그림 ${formatBytes(pictures.bytes)} (${pictures.count}개)` : '그림 없음'}</span>{/if}
+                            </span>
                         {/if}
                         {#if inside}
                             <span class="flex items-center gap-1 truncate text-xs text-textcolor2" data-easy-addon-folder><FolderIcon size={11} class="shrink-0" />{inside.name}</span>
@@ -647,7 +831,7 @@
                 <div class="easy-addon-more" data-easy-addon-more data-easy-plugin-more>
                     <p class="break-words text-xs text-textcolor2">이름: {row.plugin.name}</p>
                     {#if mine && (mine.home.length || mine.settings.length)}
-                        <p class="mt-2 text-xs text-textcolor2">홈에서 쓰는 단추입니다(기존 화면의 옆 메뉴나 설정 메뉴에 들어가는 것). 여기서 누를 수 있습니다.</p>
+                        <p class="mt-2 text-xs text-textcolor2">홈에서 쓰는 버튼입니다(기존 화면의 옆 메뉴나 설정 메뉴에 들어가는 것). 여기서 누를 수 있습니다.</p>
                         <div class="mt-1 flex flex-wrap gap-2">
                             {#each [...mine.home, ...mine.settings] as menu (menu.id)}
                                 <button type="button" class="easy-addon-action" data-easy-plugin-run={menu.id} onclick={() => run(menu)}>{menu.name}</button>
@@ -655,10 +839,10 @@
                         </div>
                     {/if}
                     {#if mine?.chat.length}
-                        <p class="mt-2 break-words text-xs text-textcolor2">채팅 화면에 넣은 단추: {mine.chat.map((menu) => menu.name).join(', ')}</p>
+                        <p class="mt-2 break-words text-xs text-textcolor2">채팅 화면에 넣은 버튼: {mine.chat.map((menu) => menu.name).join(', ')}</p>
                     {/if}
                     {#if !row.plugin.enabled}
-                        <p class="mt-2 text-xs text-textcolor2">꺼져 있어서 단추가 없습니다. 켜면 여기에 나옵니다.</p>
+                        <p class="mt-2 text-xs text-textcolor2">꺼져 있어서 버튼이 없습니다. 켜면 여기에 나옵니다.</p>
                     {/if}
                     <div class="mt-2 flex flex-wrap items-center gap-2">
                         {#if !row.plugin.updateURL}
@@ -672,6 +856,14 @@
                             {#if key in updates}<span class="text-xs text-textcolor2" data-easy-plugin-latest>최신입니다.</span>{/if}
                         {/if}
                     </div>
+                    {#if previous[key]}
+                        <div class="mt-2 flex flex-wrap items-center gap-2" data-easy-plugin-previous>
+                            <button type="button" class="easy-addon-action" disabled={Boolean(rolling) || Boolean(updating)} data-easy-plugin-rollback onclick={() => rollback(key)}>
+                                {rolling === key ? '되돌리는 중' : `이전 버전${previous[key].versionOfPlugin ? ` v${previous[key].versionOfPlugin}` : ''}(으)로 되돌리기`}
+                            </button>
+                            <span class="text-xs text-textcolor2">업데이트하기 전 것 하나를 보관해 둔 것입니다({shortDate(previous[key].archivedAt)}, {sizeText(previous[key].bytes)}).</span>
+                        </div>
+                    {/if}
                 </div>
             {/if}
         {:else}
@@ -703,11 +895,11 @@
             {:else}
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-on" onclick={() => bulkPlugins(true)}>켜기</button>
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-off" onclick={() => bulkPlugins(false)}>끄기</button>
-                {#if archiveAvailable}
-                    <button type="button" class="easy-addon-action" disabled={archiving} data-easy-bulk="archive" onclick={bulkArchive}>
-                        <ArchiveIcon size={13} class="-mt-0.5 mr-1 inline" />{archiving ? '옮기는 중' : '보관함으로'}
-                    </button>
-                {/if}
+            {/if}
+            {#if archiveAvailable}
+                <button type="button" class="easy-addon-action" disabled={archiving} data-easy-bulk="archive" onclick={bulkArchive}>
+                    <ArchiveIcon size={13} class="-mt-0.5 mr-1 inline" />{archiving ? '옮기는 중' : '보관함으로'}
+                </button>
             {/if}
             <button type="button" class="easy-addon-action" data-easy-bulk="folder" onclick={bulkFolder}>
                 <FolderIcon size={13} class="-mt-0.5 mr-1 inline" />폴더로

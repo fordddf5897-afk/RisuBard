@@ -1,7 +1,7 @@
 // 방주: 작품 고르는 목록(태그 관리, 폴더 편집)과 홈의 줄 세우기. 계산만 한다.
 //   이름 · 새로 추가 · 최근 대화는 works.ts의 정렬 그대로,
 //   용량은 큰 것부터, 태그는 "비슷한 태그끼리" 붙여서.
-// 어느 것이든 뒤집을 수 있다(위아래 단추).
+// 어느 것이든 뒤집을 수 있다(위아래 버튼).
 import { sortWorks, type EasyWork, type EasyWorkSort } from './works'
 
 export type WorkOrder = EasyWorkSort | 'size' | 'tags'

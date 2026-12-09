@@ -1,5 +1,5 @@
 <script lang="ts" generics="T extends string">
-    // 방주: 목록의 줄 세우기 단추. 무엇으로 세울지 고르고, 위아래 단추로 순서를 뒤집는다.
+    // 방주: 목록의 줄 세우기 버튼. 무엇으로 세울지 고르고, 위아래 버튼으로 순서를 뒤집는다.
     import { ArrowDownIcon, ArrowUpIcon } from '@lucide/svelte'
 
     interface Props {

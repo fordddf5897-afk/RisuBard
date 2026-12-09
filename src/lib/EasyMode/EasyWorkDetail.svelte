@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArrowLeftIcon, CheckIcon, CopyPlusIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, TagsIcon, UserRoundCogIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, CopyPlusIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
@@ -15,8 +15,8 @@
     import EasyMakers from './EasyMakers.svelte'
     import { makersLine } from 'src/ts/easyMode/makers'
     import { easyPrefs, openEasyAddons } from 'src/ts/easyMode/state.svelte'
-    import { botToModuleQuestion, countBotToModule } from 'src/ts/easyMode/addons'
-    import { makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
+    import { botToModuleQuestion, countBotToModule, goneTies, isKeptShell } from 'src/ts/easyMode/addons'
+    import { clearGoneTies, makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
 
     interface Props {
         chaId: string
@@ -32,7 +32,7 @@
     // 방주: this work's tags, edited in a sheet of their own.
     let editingTags = $state(false)
     let editingMakers = $state(false)
-    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 버튼 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
 
     const chara = $derived(DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined)
@@ -42,8 +42,17 @@
     const personas = $derived(listPersonaChoices(chara))
     // 방주: modules tied to this bot. An id whose module is no longer in the app is counted apart (it does nothing).
     const tiedIds = $derived(chara?.modules ?? [])
-    const tiedHere = $derived(tiedIds.filter((id) => (DBState.db.modules ?? []).some((module) => module.id === id || module.namespace === id)).length)
-    const tiedGone = $derived(tiedIds.length - tiedHere)
+    const tiedGone = $derived(goneTies(tiedIds, DBState.db.modules).length)
+    const tiedHere = $derived(tiedIds.length - tiedGone)
+    // tied modules whose inside is in the archive: their shell is in the app, but they do nothing until they are brought back
+    const tiedKept = $derived((DBState.db.modules ?? []).filter((module) => isKeptShell(module) && tiedIds.some((id) => id === module.id || id === module.namespace)))
+
+    async function clearGone() {
+        if (!tiedGone) return
+        if (!await alertConfirm(`이 작품에 묶여 있지만 앱에 없는 모듈 ${tiedGone}개의 흔적을 지웁니다.\n\n지워진 모듈이라 지금도 작동하지 않으므로 대화에는 달라지는 것이 없습니다. 보관함에 있는 모듈은 해당하지 않습니다(껍데기가 앱에 남아 있습니다).\n\n지울까요?`)) return
+        const cleared = clearGoneTies(chaId)
+        if (cleared) notifySuccess(`없어진 모듈의 흔적 ${cleared}개를 지웠습니다.`)
+    }
 
     async function toModule() {
         if (!chara) return
@@ -152,7 +161,7 @@
         </button>
         <span class="hidden min-w-0 flex-1 truncate text-base font-semibold md:block">{work.name}</span>
         <span class="flex-1 md:hidden"></span>
-        <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 뒤로 단추 바로 옆으로 온다. -->
+        <!-- 방주: 윗줄 버튼 묶음. 설정에서 "왼쪽"을 고르면 뒤로 버튼 바로 옆으로 온다. -->
         <div class="flex shrink-0 items-center gap-2" style:order={topLeft ? -1 : undefined} data-easy-top-actions={topLeft ? 'left' : 'right'}>
         {#if work.siteBased && onEditSite}
             <!-- 방주: a site-based work is edited in the same fields it was made in. -->
@@ -217,6 +226,18 @@
                         <PuzzleIcon size={12} class="shrink-0" />
                         {tiedHere ? `묶인 모듈 ${tiedHere}개` : '모듈 묶기'}{tiedGone ? ` (없어진 모듈 ${tiedGone}개)` : ''}
                     </button>
+                    {#if tiedGone}
+                        <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" title="지워진 모듈을 가리키는 묶음만 이 작품에서 지웁니다" data-easy-work-clear-gone onclick={clearGone}>
+                            <Trash2Icon size={12} class="shrink-0" />
+                            없어진 모듈 흔적 지우기
+                        </button>
+                    {/if}
+                    {#if tiedKept.length}
+                        <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" title={`보관함에 있어서 지금은 작동하지 않습니다: ${tiedKept.map((module) => module.name || '(이름 없음)').join(', ')}`} data-easy-work-kept onclick={() => openEasyAddons('modules', true)}>
+                            <ArchiveIcon size={12} class="shrink-0" />
+                            보관 중인 모듈 {tiedKept.length}개 (작동 안 함)
+                        </button>
+                    {/if}
                     <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" data-easy-work-to-module onclick={toModule}>
                         <CopyPlusIcon size={12} class="shrink-0" />
                         모듈로 만들기

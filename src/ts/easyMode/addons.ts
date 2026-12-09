@@ -272,7 +272,7 @@ export const PLUGIN_USE_LABELS: Record<PluginUse, string> = {
     home: '홈에서 씀',
     chat: '채팅에서 씀',
     both: '홈 · 채팅',
-    none: '단추 없음',
+    none: '버튼 없음',
     unknown: '꺼져 있어 모름',
 }
 
@@ -289,7 +289,18 @@ export function matchesUse(use: PluginUse, filter: '' | 'home' | 'chat' | 'other
 /** Is what the archive holds exactly what was sent? (compared as the text both are written as) */
 export function sameRecord(a: unknown, b: unknown): boolean {
     if (a === undefined || b === undefined || a === null || b === null) return false
-    try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
+    try { return JSON.stringify(inKeyOrder(a)) === JSON.stringify(inKeyOrder(b)) } catch { return false }
+}
+// The same record can come back with its fields in another order (the server keeps modules and plugins in its own
+// layout and puts them together again): the order of the fields of an object says nothing, the order of a list does.
+function inKeyOrder(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(inKeyOrder)
+    if (value && typeof value === 'object') {
+        const out: Record<string, unknown> = {}
+        for (const key of Object.keys(value as object).sort()) out[key] = inKeyOrder((value as Record<string, unknown>)[key])
+        return out
+    }
+    return value
 }
 
 /** Asked before plugins go to the archive. */
@@ -329,4 +340,133 @@ export function orderRows<T>(rows: readonly T[], order: AddonOrder, nameOf: (row
         return rows.map((row, at) => ({ row, at, size: sizeOf(row) })).sort((a, b) => b.size - a.size || a.at - b.at).map((item) => item.row)
     }
     return [...rows]
+}
+
+// ---- 모듈 보관: 속은 보관함에 맡기고, 앱에는 껍데기를 남긴다 ----
+// 껍데기 = 그 모듈이 누구인지(고유 번호, 이름, 네임스페이스: 작품과 채팅이 이것으로 묶는다)와 그 모듈의 그림 이름표.
+// 그림 이름표가 앱에 남아 있으므로 앱과 서버의 어떤 정리도 그 그림을 "안 쓰는 파일"로 세지 않는다.
+// 속(로어북, 정규식, 트리거, 그 밖의 전부)은 보관함의 기록에 그대로 있고, 불러오면 그 기록이 껍데기 자리에 그대로 들어간다.
+
+/** What the shell says in the module's description (shown in the app's own module list; never sent to a model). */
+export const KEPT_NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·트리거)은 방주 보관함에 맡겨져 있어 지금은 작동하지 않습니다. 간편 모드 → 옆 창 → 모듈 → 보관함에서 불러오면 그대로 돌아옵니다. 불러오기 전에는 이 모듈을 고치거나 지우지 마세요.'
+
+type Plain = Record<string, unknown>
+/** The fields of a module that stay in the app while its inside is kept. */
+const SHELL_KEEPS = ['namespace', 'assets', 'icon', 'hideIcon'] as const
+const SHELL_OWN = new Set<string>(['name', 'description', 'id', 'bangjuKept', ...SHELL_KEEPS])
+
+function plainCopy<T>(value: T): T {
+    return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T
+}
+
+/**
+ * The shell left in the app for a module whose record went to the archive.
+ * `extraRefs`: picture files the record names only inside its text (not in its list of pictures); they are written
+ * into the mark so that they keep counting as used, exactly as they did while the text was in the app.
+ */
+export function shellOf(record: Plain, now: number, extraRefs: readonly string[] = []): Plain {
+    const shell: Plain = { name: record.name, description: KEPT_NOTICE, id: record.id }
+    for (const key of SHELL_KEEPS) if (record[key] !== undefined) shell[key] = plainCopy(record[key])
+    shell.bangjuKept = { at: now, refs: [...extraRefs] }
+    return shell
+}
+
+/** A module whose inside is in the archive. */
+export function isKeptShell(module: unknown): boolean {
+    const mark = (module as Plain | null | undefined)?.bangjuKept
+    return Boolean(mark) && typeof mark === 'object'
+}
+
+function isEmptyValue(value: unknown): boolean {
+    if (value === undefined || value === null || value === false || value === '') return true
+    if (Array.isArray(value)) return value.length === 0
+    return false
+}
+
+/** Something was put into the shell since (lore, scripts, …): bringing the kept record back would write over it. */
+export function shellChanged(module: Plain): boolean {
+    return Object.keys(module).some((key) => !SHELL_OWN.has(key) && !isEmptyValue(module[key]))
+}
+
+/**
+ * Where a kept module stands in the app:
+ *   shell   = the shell is there, untouched (the usual case)
+ *   changed = the shell is there but something was put into it since
+ *   whole   = the app holds a full module of that id (not a shell)
+ *   gone    = the app has no module of that id any more
+ */
+export type KeptModuleState = 'shell' | 'changed' | 'whole' | 'gone'
+export function keptModuleState(inApp: Plain | undefined | null): KeptModuleState {
+    if (!inApp) return 'gone'
+    if (!isKeptShell(inApp)) return 'whole'
+    return shellChanged(inApp) ? 'changed' : 'shell'
+}
+
+/** Asked before modules go to the archive. */
+export function archiveModulesQuestion(names: readonly string[], use: { on: number; tiedBots: number }): string {
+    const lines = [
+        `모듈 ${names.length}개를 보관함으로 옮깁니다: ${namesLine(names)}`,
+        '',
+        '내용(로어북, 정규식, 트리거)은 NAS의 보관함에 맡기고, 앱에는 이름과 그림 이름표만 든 껍데기를 남깁니다. 그림 파일은 그 자리에 그대로 있고, 껍데기가 있는 동안 지워지지 않습니다.',
+        '켜 둔 것, 작품이나 채팅에 묶어 둔 것, 폴더는 그대로 남습니다. 다만 불러올 때까지는 작동하지 않습니다.',
+    ]
+    if (use.on) lines.push(`이 가운데 ${use.on}개는 지금 "전체"로 켜져 있습니다.`)
+    if (use.tiedBots) lines.push(`이 모듈을 "이 봇"으로 묶어 둔 작품이 ${use.tiedBots}개 있습니다. 그 작품들에서는 불러올 때까지 이 모듈 없이 대화하게 됩니다.`)
+    lines.push('', '옮길까요?')
+    return lines.join('\n')
+}
+
+/** Asked when the kept record would not simply go back into an untouched shell. */
+export function restoreModuleQuestion(name: string, state: KeptModuleState): string {
+    const shown = name || '(이름 없음)'
+    if (state === 'gone') return `앱에 "${shown}"의 껍데기가 없습니다(지워졌습니다).\n\n불러오면 모듈 목록 맨 뒤에 새로 들어갑니다. 켜 둔 것과 묶어 둔 것은 앱에서 지워졌을 수 있고, 그 사이에 파일 정리를 했다면 그림이 없을 수 있습니다.\n\n그래도 불러올까요?`
+    return `앱에 있는 "${shown}"이(가) 보관한 뒤에 바뀌었습니다(내용이 들어 있습니다).\n\n불러오면 앱에 있는 것을 보관함의 내용으로 덮어씁니다. 앱에 있는 내용은 남지 않습니다.\n\n덮어쓸까요?`
+}
+
+/** Asked before a kept module is thrown away. */
+export function purgeModuleQuestion(name: string, state: KeptModuleState, use: { on: number; tiedBots: number }): string {
+    const shown = name || '(이름 없음)'
+    const lines = [`보관함의 모듈 "${shown}"을(를) 영구히 지웁니다.`, '', '되돌릴 수 없습니다. 보관함의 내용이 지워집니다.']
+    if (state === 'shell') lines.push('앱에 남아 있는 껍데기도 같이 지웁니다(앱의 지우기와 같습니다).')
+    else if (state === 'changed' || state === 'whole') lines.push('앱에 있는 모듈은 보관한 뒤에 바뀌었으므로 그대로 둡니다.')
+    if (state === 'shell' && use.on) lines.push('이 모듈은 지금 "전체"로 켜져 있습니다.')
+    if (state === 'shell' && use.tiedBots) lines.push(`이 모듈을 묶어 둔 작품이 ${use.tiedBots}개 있습니다.`)
+    lines.push('', '지울까요?')
+    return lines.join('\n')
+}
+
+/** The ids a bot is tied to that no module answers to any more (the app ties by a module's id or its namespace). */
+export function goneTies(tied: readonly string[] | undefined, modules: readonly { id: string; namespace?: string }[] | undefined): string[] {
+    const known = new Set<string>()
+    for (const module of modules ?? []) {
+        if (module?.id) known.add(module.id)
+        if (module?.namespace) known.add(module.namespace)
+    }
+    return (tied ?? []).filter((id) => !known.has(id))
+}
+
+/** The picture files of a module, by file name (its list of pictures and its icon), each once. */
+export function pictureNamesOf(module: { assets?: unknown; icon?: unknown } | null | undefined): string[] {
+    const names = new Set<string>()
+    const add = (value: unknown) => {
+        if (typeof value !== 'string' || !value) return
+        const name = value.replace(/\\/g, '/').split('/').pop() ?? ''
+        if (name) names.add(name)
+    }
+    for (const asset of Array.isArray(module?.assets) ? module.assets : []) add(Array.isArray(asset) ? asset[1] : undefined)
+    add(module?.icon)
+    return [...names]
+}
+
+/** How many of a module's picture files are known and how much room they take. */
+export function picturesOf(module: { assets?: unknown; icon?: unknown } | null | undefined, sizes: Readonly<Record<string, number>>): { count: number; bytes: number } {
+    let bytes = 0
+    const names = pictureNamesOf(module)
+    for (const name of names) bytes += sizes[name] ?? 0
+    return { count: names.length, bytes }
+}
+
+/** Asked before a plugin is put back to the version kept before its last update. */
+export function rollbackPluginQuestion(name: string, now: string, before: string): string {
+    return `"${name}"을(를) 업데이트하기 전의 버전으로 되돌립니다: ${now ? `v${now}` : '지금 버전'} → ${before ? `v${before}` : '이전 버전'}\n\n코드와 설정값이 그때 그대로 돌아옵니다. 지금 버전은 남지 않습니다(다시 받으려면 업데이트를 누르면 됩니다).\n\n되돌릴까요?`
 }

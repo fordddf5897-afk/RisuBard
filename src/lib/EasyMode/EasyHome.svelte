@@ -56,7 +56,7 @@
     let managingTags = $state(false)
     // 방주: tags that are really a community id or a Realm id are moved into the "who made it" values here.
     let managingMakers = $state(false)
-    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 단추 자리).
+    // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 버튼 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
     // 방주: bots downloaded from Realm inside the app get the entry's "by" name as their Realm id, where none is written.
     // Looked at when the home opens and when a bot is added. (The toast is raised directly: the app's notify helpers
@@ -111,7 +111,7 @@
         editingFolder = id
     }
 
-    // 방주: 정렬 단추. 쓰고 있는 정렬을 한 번 더 누르면 뒤집히고, 다른 정렬은 그 정렬의 보통 방향으로 시작한다(보관함 화면과 같다).
+    // 방주: 정렬 버튼. 쓰고 있는 정렬을 한 번 더 누르면 뒤집히고, 다른 정렬은 그 정렬의 보통 방향으로 시작한다(보관함 화면과 같다).
     function chooseSort(value: EasyWorkSort) {
         const next = pressSort({ sort: easyPrefs.homeSort, flipped: easyPrefs.homeFlip }, value)
         easyPrefs.homeSort = next.sort
@@ -126,8 +126,8 @@
     let moving = $state(false)
     const pickedSet = $derived(new Set(pickedIds))
 
-    // 방주: 위쪽의 네 단추(폴더 · 태그 · 정렬 · 옵션). 누르면 그 항목들이 아래에 펼쳐지고, 한 번에 하나만 펼쳐진다.
-    // 펼쳐 둔 것은 이 기기에 기억한다. 접혀 있어도 알 수 있게 단추에 지금 값이 적힌다.
+    // 방주: 위쪽의 네 버튼(폴더 · 태그 · 정렬 · 옵션). 누르면 그 항목들이 아래에 펼쳐지고, 한 번에 하나만 펼쳐진다.
+    // 펼쳐 둔 것은 이 기기에 기억한다. 접혀 있어도 알 수 있게 버튼에 지금 값이 적힌다.
     type HomePanel = 'folder' | 'tag' | 'sort' | 'tools'
     const panelOpen = (name: HomePanel) => easyPrefs.homePanel === 'all' || easyPrefs.homePanel === name
     function togglePanel(name: HomePanel) {
@@ -214,7 +214,7 @@
                 <HouseIcon size={20} />
             </button>
             <span class="flex-1" style:order={topLeft ? 1 : undefined}></span>
-            <!-- 방주: 윗줄 단추 묶음. 설정에서 "왼쪽"을 고르면 제목 옆으로 온다. -->
+            <!-- 방주: 윗줄 버튼 묶음. 설정에서 "왼쪽"을 고르면 제목 옆으로 온다. -->
             <div class="flex items-center gap-2" data-easy-top-actions={topLeft ? 'left' : 'right'}>
                 <button type="button" class="flex h-10 items-center gap-1 rounded-full bg-primary px-3 text-sm font-semibold text-accenttext hover:opacity-90" data-easy-add-work onclick={onAddWork}>
                     <PlusIcon size={18} />
@@ -244,7 +244,7 @@
         </div>
     </header>
 
-    <!-- 방주: 네 단추(폴더 · 태그 · 정렬 · 옵션)와 카드 크기. 단추를 누르면 그 항목들이 아래에 펼쳐진다(한 번에 하나).
+    <!-- 방주: 네 버튼(폴더 · 태그 · 정렬 · 옵션)와 카드 크기. 버튼을 누르면 그 항목들이 아래에 펼쳐진다(한 번에 하나).
          On touch screens the bar stays under the header, and a row of chips is one line to swipe. -->
     <div class="easy-filters bg-bgcolor/95 backdrop-blur-sm" style:top="{headerHeight}px" data-easy-filters>
         <div class="mx-auto max-w-6xl px-4 pb-3">
@@ -459,7 +459,7 @@
         border-style: dashed;
         background: transparent;
     }
-    /* 방주: 네 단추와 카드 크기 */
+    /* 방주: 네 버튼과 카드 크기 */
     .easy-menu {
         display: inline-flex;
         align-items: center;

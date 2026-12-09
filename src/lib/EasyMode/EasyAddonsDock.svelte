@@ -1,7 +1,7 @@
 <script lang="ts">
     // 방주: 화면 가장자리의 손잡이와, 그것이 여는 모듈·플러그인 창. 간편 모드의 홈·작품 화면·대화 화면 어디에나 있다.
     //   손잡이를 누르면 옆 창이 밀려 나온다. 손잡이는 위아래로 끌어 옮길 수 있고 자리를 기억한다.
-    //   좌우는 설정의 "윗줄 단추 자리"를 따른다(오른쪽 위에 표시를 띄우는 플러그인을 피하는 쪽).
+    //   좌우는 설정의 "윗줄 버튼 자리"를 따른다(오른쪽 위에 표시를 띄우는 플러그인을 피하는 쪽).
     import { PuzzleIcon } from '@lucide/svelte'
     import { onDestroy } from 'svelte'
     import { addonsDockWidth, clampHandleY, easyAddons, easyPrefs, easyView, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'

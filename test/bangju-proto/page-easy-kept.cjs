@@ -1,0 +1,296 @@
+'use strict';
+// 모듈 보관함(껍데기 방식), 플러그인의 이전 버전 되돌리기, 없어진 모듈 흔적 지우기, 용량 정렬의 그림 크기
+// — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
+//   · 용량 정렬: 모듈 줄에 글 크기와 그림 크기(개수)가 따로 적히는지, 그림이 없으면 없다고 적히는지
+//   · "보관함으로": 물어본 뒤 모듈의 속이 서버 보관함에 글자 하나까지 그대로 가고, 앱에는 껍데기(이름, 고유 번호, 네임스페이스,
+//     그림 이름표, 안내 문구, 글 속에만 있던 그림 이름)가 남는지. 자리, 켜 둔 것, 묶어 둔 것은 그대로인지. 목록에서 빠져 보관함에 나오는지
+//   · 작품 화면: 묶인 모듈이 보관 중이면 알려 주고(네임스페이스로 묶은 것도), 누르면 보관함이 열리는지
+//   · "없어진 모듈 흔적 지우기": 물어본 뒤 없는 모듈을 가리키는 묶음만 지우고, 보관 중인 모듈의 묶음은 남기는지
+//   · "불러오기": 껍데기 자리에 원래 기록이 글자 하나까지 그대로 돌아오고, 그 뒤에야 보관함에서 지워지는지
+//   · 껍데기가 바뀌었을 때(내용이 들어감): 먼저 묻고, 아니오면 아무것도 안 바뀌고, 예면 보관함의 내용으로 덮는지
+//   · 껍데기가 지워졌을 때: 먼저 묻고, 예면 목록 맨 뒤에 그대로 들어오는지
+//   · "영구 삭제": 물어본 뒤 보관함의 기록과 앱의 껍데기가 같이 없어지는지
+//   · 플러그인 업데이트: 업데이트가 끝나면 그 전 버전 하나가 보관되고, "이전 버전으로 되돌리기"가 물어본 뒤 코드·설정값을 그때 그대로
+//     돌려놓고 보관해 둔 것을 치우는지
+//   · 끝으로 실제 서버의 "안 쓰는 파일 정리"를 돌려도, 앱이 만든 껍데기가 가리키는 그림은 남고 아무도 안 쓰는 그림만 지워지는지
+// 사용: node page-easy-kept.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
+const http = require('node:http');
+const crypto = require('node:crypto');
+const puppeteer = require('puppeteer-core');
+const { client, serverHash } = require('./h.cjs');
+const [base] = process.argv.slice(2);
+const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) { const value = await check(); if (value) return value; if (Date.now() > end) return value; await sleep(200); } }
+const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·트리거)은 방주 보관함에 맡겨져 있어 지금은 작동하지 않습니다. 간편 모드 → 옆 창 → 모듈 → 보관함에서 불러오면 그대로 돌아옵니다. 불러오기 전에는 이 모듈을 고치거나 지우지 마세요.';
+
+(async () => {
+    const api = await client(base).login();
+    const read = await api.readDb();
+    const db = async () => (await api.readDb()).db;
+    // the same data whatever the order of an object's fields (the server puts a record together in its own order)
+    const ordered = value => (Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value);
+    const same = (a, b) => JSON.stringify(ordered(a)) === JSON.stringify(ordered(b));
+    // Someone else changing the data while the app is shut: the server lets a session write that started after the last write.
+    const outside = async () => { await fetch(`${base}/api/session`, { method: 'POST', headers: api.headers() }); };
+
+    // --- 시험 자료
+    // (bookVersion: the app writes it into every lore entry when it loads; with it already there, the app holds the modules exactly as they are put in)
+    const lore = (key, content) => ({ key, comment: key, content, mode: 'normal', insertorder: 100, alwaysActive: false, secondkey: '', selective: false, bookVersion: 2 });
+    const modules = [
+        { name: '세계관 모듈', id: 'm-world', description: '숲과 탑의 세계.', namespace: 'world-ns', lorebook: [lore('숲', '깊은 숲 <img src="assets/in-text.png">'), lore('탑', '높은 탑')], regex: [{ comment: 'r', in: 'a', out: 'b', type: 'editdisplay' }], trigger: [], assets: [['숲 그림', 'assets/forest.png', 'png']], lowLevelAccess: false },
+        { name: '문체 모듈', id: 'm-style', description: '문체를 다듬는다', lorebook: [], regex: [{ comment: 'r', in: 'x', out: 'y', type: 'editdisplay' }], trigger: [] },
+        { name: '그림 많은 모듈', id: 'm-big', description: '', lorebook: [lore('성', '오래된 성')], regex: [], trigger: [], assets: [['탑 그림', 'assets/tower.webp', 'webp'], ['성 그림', 'assets/castle.png', 'png']], customModuleToggle: '토글=1' },
+    ];
+    const oldScript = '//@name test-plugin-a\n//@api 3.0\n//@version 1.2.0\nconsole.log("old one")\n';
+    const newScript = '//@name test-plugin-a\n//@api 3.0\n//@version 9.9.9\nconsole.log("new one")\n';
+    const plugin = { name: 'test-plugin-a', displayName: '시험 플러그인 A', script: oldScript, arguments: {}, realArg: { level: 3 }, version: '3.0', customLink: [], argMeta: {}, enabled: false, versionOfPlugin: '1.2.0', updateURL: 'http://127.0.0.1:7997/a.js' };
+    const updates = http.createServer((request, response) => {
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, OPTIONS' };
+        if (request.method === 'OPTIONS') { response.writeHead(204, headers); response.end(); return; }
+        response.writeHead(200, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
+        response.end(newScript);
+    });
+    await new Promise(resolve => updates.listen(7997, resolve));
+    const picture = size => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), crypto.randomBytes(size - 4)]);
+    const wrote = [await api.writeKey('assets/forest.png', picture(1500)), await api.writeKey('assets/in-text.png', picture(300)), await api.writeKey('assets/tower.webp', picture(700)),
+        await api.writeKey('assets/castle.png', picture(2048)), await api.writeKey('assets/lonely.png', picture(900))];
+    const at = read.db.characters.findIndex(c => c.name === 'Bot 0001');
+    const patched = await api.patchDb([
+        { op: 'add', path: '/modules', value: modules },
+        { op: 'add', path: '/plugins', value: [plugin] },
+        { op: 'add', path: '/enabledModules', value: ['m-world'] },
+        // tied by a namespace, by an id, and to a module that is no more
+        { op: 'add', path: `/characters/${at}/modules`, value: ['world-ns', 'm-big', 'dead-module'] },
+    ], serverHash(read.db));
+    ok('three modules (two with picture files), a plugin with an update address and a bot tied to modules are put in for the test', patched.status === 200 && wrote.every(status => status === 200), `status ${patched.status} ${wrote.join()}`);
+    const seeded = await db();
+    const original = id => seeded.modules.find(module => module.id === id);
+
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
+    page.on('dialog', dialog => dialog.accept().catch(() => {}));
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    async function open() {
+        await page.goto(`${base}/?easy`, { waitUntil: 'domcontentloaded' });
+        const end = Date.now() + 90000;
+        while (Date.now() < end) {
+            if (await page.$('[data-easy-home]')) return true;
+            if (await page.$('#alert-input')) { await page.type('#alert-input', 'test1234'); await page.keyboard.press('Enter'); await sleep(600); }
+            await sleep(300);
+        }
+        return false;
+    }
+    // the app is shut (so that the data can be changed from outside, like another program would)
+    async function shut() { await page.goto('about:blank'); await sleep(1500); }
+    const press = selector => page.$eval(selector, item => item.click());
+    const row = id => `[data-easy-module="${id}"]`;
+    const asked = () => until(() => page.evaluate(() => { const box = document.querySelector('[role="alertdialog"], [role="dialog"]'); return box ? box.innerText.trim() : ''; }), 8000);
+    const answer = pattern => page.evaluate(source => [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].find(button => new RegExp(source, 'i').test(button.textContent.trim()))?.click(), pattern.source);
+    const answerYes = () => answer(/^(yes|예|네)$/);
+    const answerNo = () => answer(/^(no|아니오|아니요)$/);
+    const noQuestion = () => until(async () => !(await page.$('[role="alertdialog"], [role="dialog"]')), 6000);
+    const listed = () => page.$$eval('[data-easy-module]', list => list.map(item => item.dataset.easyModule).join());
+    const tabs = () => page.$$eval('[data-easy-addons-tab]', list => list.map(item => item.textContent.trim()).join(' | '));
+    const keptButton = () => page.$eval('[data-easy-addons-kept-toggle]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const keptRows = () => page.$$eval('[data-easy-kept-module]', list => list.map(item => `${item.dataset.easyKeptModule}:${item.dataset.easyKeptState}`).join());
+    const keptText = id => page.$eval(`[data-easy-kept-module="${id}"]`, item => item.innerText.replace(/\s+/g, ' ').trim());
+    const archive = async kind => (await api.get(`/api/bangju/addons?kind=${kind}`)).json.items;
+    const record = async (kind, key) => (await api.get(`/api/bangju/addons/record?kind=${kind}&key=${key}`)).json.record;
+    const openPanel = async () => { if (!(await page.$('[data-easy-addons]'))) { await press('[data-easy-addons-handle]'); await until(() => page.$('[data-easy-addons]'), 6000); await sleep(400); } };
+    const showKept = async on => { const now = await page.$eval('[data-easy-addons-kept-toggle]', item => item.getAttribute('aria-pressed') === 'true'); if (now !== on) { await press('[data-easy-addons-kept-toggle]'); await sleep(300); } };
+    const pick = async ids => { for (const id of ids) { await page.$eval(`${row(id)} [data-easy-addon-box]`, item => item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', button: 0 }))); await sleep(120); } };
+    async function archiveModules(ids) {
+        await showKept(false);
+        await pick(ids);
+        await press('[data-easy-bulk="archive"]');
+        const question = await asked();
+        await answerYes();
+        return question;
+    }
+
+    ok('the app opens in easy mode', await open());
+    await sleep(800);
+    await openPanel();
+    ok('the panel lists the three modules, and its archive is empty', (await tabs()).startsWith('모듈 3') && (await listed()) === 'm-world,m-style,m-big' && (await keptButton()) === '보관함 0', `${await tabs()} / ${await listed()} / ${await keptButton()}`);
+
+    // --- 용량 정렬: 글 크기 옆에 그림 크기
+    await page.select('[data-easy-addons-order]', 'size');
+    const pictures = await until(async () => { const texts = await page.$$eval('[data-easy-module]', list => list.map(item => `${item.dataset.easyModule}=${item.querySelector('[data-easy-addon-pictures]')?.textContent.trim() ?? '?'}`)); return texts.every(text => !text.endsWith('=?')) ? texts.sort().join(' / ') : ''; }, 8000);
+    const sizeLine = await page.$eval(`${row('m-world')} [data-easy-addon-size]`, item => item.parentElement.textContent.replace(/\s+/g, ' ').trim());
+    await page.select('[data-easy-addons-order]', '');
+    await sleep(250);
+    ok('in order of size a module\'s row names the size of its text and, apart, of its picture files (asked of the server); a module without pictures says so',
+        pictures === 'm-big=그림 3KB (2개) / m-style=그림 없음 / m-world=그림 1KB (1개)' && /^글 \d+(B|KB) · 그림 1KB \(1개\)$/.test(sizeLine), `${pictures} / ${sizeLine}`);
+
+    // --- 보관함으로: 속은 서버에, 앱에는 껍데기
+    const question = await archiveModules(['m-world', 'm-big']);
+    const shelled = await until(async () => { const now = await db(); return now.modules.filter(module => module.bangjuKept).length === 2 ? now : null; }, 20000);
+    ok('"보관함으로" asks first: it says what stays (a shell, the pictures, what is on and tied) and what leans on the modules',
+        question.includes('모듈 2개를 보관함으로 옮깁니다') && question.includes('껍데기') && question.includes('그림 파일은 그 자리에 그대로') && question.includes('1개는 지금 "전체"로 켜져 있습니다') && question.includes('작품이 1개'), question);
+    const shell = shelled && shelled.modules[0];
+    ok('the module becomes a shell in its own place: who it is, its pictures, the agreed words, and the picture its text named; nothing of its inside',
+        !!shell && shelled.modules.map(module => module.id).join() === 'm-world,m-style,m-big' && Object.keys(shell).sort().join() === 'assets,bangjuKept,description,id,name,namespace'
+        && shell.id === 'm-world' && shell.name === '세계관 모듈' && shell.namespace === 'world-ns' && same(shell.assets, original('m-world').assets) && shell.description === NOTICE
+        && same(shell.bangjuKept.refs, ['assets/in-text.png']) && shell.bangjuKept.at > 0 && Object.keys(shelled.modules[2]).sort().join() === 'assets,bangjuKept,description,id,name',
+        shell ? JSON.stringify(shell).slice(0, 400) : 'no shell');
+    ok('the module that was not picked, what is on, and what the bot is tied to are as they were', !!shelled && same(shelled.modules[1], original('m-style')) && shelled.enabledModules.join() === 'm-world'
+        && shelled.characters[at].modules.join() === 'world-ns,m-big,dead-module');
+    const keptNow = await archive('modules');
+    const keptWorld = keptNow.find(item => item.id === 'm-world');
+    const keptBig = keptNow.find(item => item.id === 'm-big');
+    ok('the archive holds both records letter for letter', keptNow.length === 2 && !!keptWorld && !!keptBig && same(await record('modules', keptWorld.key), original('m-world')) && same(await record('modules', keptBig.key), original('m-big')),
+        JSON.stringify(keptNow));
+    await until(async () => (await listed()) === 'm-style', 6000);
+    ok('the kept modules leave the list (and its count) and are counted on the archive button; nothing stays picked', (await tabs()).startsWith('모듈 1') && (await listed()) === 'm-style' && (await keptButton()) === '보관함 2'
+        && !(await page.$('[data-easy-addons-bulk]')), `${await tabs()} / ${await listed()} / ${await keptButton()}`);
+
+    // --- 보관함 목록
+    await showKept(true);
+    const worldRow = await keptText('m-world');
+    const bigRow = await keptText('m-big');
+    ok('the archive lists them (the one kept last first) with what is in them, and with what leans on them while they are kept', (await keptRows()) === 'm-big:shell,m-world:shell'
+        && worldRow.includes('로어북 2 · 정규식 1 · 그림 1개 · 보관') && worldRow.includes('전체로 켜 둠') && bigRow.includes('로어북 1 · 그림 2개') && bigRow.includes('작품 1개에 묶임') && bigRow.includes('작동하지 않습니다'),
+        `${await keptRows()} / ${worldRow} / ${bigRow}`);
+    await press('[data-easy-addons-close]');
+    await sleep(300);
+
+    // --- 작품 화면: 보관 중인 모듈 알림, 없어진 모듈 흔적 지우기
+    await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0001')).click());
+    await until(() => page.$('[data-easy-detail]'), 8000);
+    await sleep(400);
+    const chip = () => page.$eval('[data-easy-work-modules]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    const chipBefore = await chip();
+    const keptChip = await page.$eval('[data-easy-work-kept]', item => item.textContent.replace(/\s+/g, ' ').trim());
+    ok('a work\'s page says which of its tied modules are kept (tied by id or by namespace) and that they do nothing; a kept module is not "gone"',
+        chipBefore === '묶인 모듈 2개 (없어진 모듈 1개)' && keptChip === '보관 중인 모듈 2개 (작동 안 함)', `${chipBefore} / ${keptChip}`);
+    await press('[data-easy-work-kept]');
+    await until(() => page.$('[data-easy-kept-module]'), 6000);
+    ok('pressing it opens the panel on the archive of modules', (await keptRows()) === 'm-big:shell,m-world:shell' && (await page.$eval('[data-easy-addons-kept-toggle]', item => item.getAttribute('aria-pressed'))) === 'true');
+    await press('[data-easy-work-clear-gone]');
+    const clearAsk = await asked();
+    await answerYes();
+    const cleared = await until(async () => { const now = await db(); return now.characters[at].modules.length === 2 ? now : null; }, 15000);
+    ok('"없어진 모듈 흔적 지우기" asks first, then takes out only the tie to the module that is no more (saved on the server); ties to kept modules stay',
+        clearAsk.includes('모듈 1개의 흔적') && clearAsk.includes('보관함에 있는 모듈은 해당하지 않습니다') && !!cleared && cleared.characters[at].modules.join() === 'world-ns,m-big', clearAsk);
+    await sleep(300);
+    ok('the work\'s page then counts no gone module and the button is not there any more', (await chip()) === '묶인 모듈 2개' && !(await page.$('[data-easy-work-clear-gone]')), await chip());
+
+    // --- 불러오기: 껍데기 자리에 그대로
+    await press('[data-easy-kept-module="m-world"] [data-easy-kept-restore]');
+    const restored = await until(async () => { const now = await db(); return !now.modules[0].bangjuKept ? now : null; }, 20000);
+    const leftKept = await until(async () => { const list = await archive('modules'); return list.length === 1 ? list : null; }, 10000);
+    ok('"불러오기" puts the record back into the shell\'s place letter for letter (no question for an untouched shell); what is on and tied never changed', !!restored && same(restored.modules[0], original('m-world'))
+        && restored.modules.map(module => module.id).join() === 'm-world,m-style,m-big' && restored.enabledModules.join() === 'm-world' && restored.characters[at].modules.join() === 'world-ns,m-big',
+        restored ? JSON.stringify(restored.modules[0]).slice(0, 300) : 'not restored');
+    ok('only after that the archive lets go of it; the other kept module stays', !!leftKept && leftKept[0].id === 'm-big' && (await until(async () => (await keptRows()) === 'm-big:shell', 6000)), JSON.stringify(leftKept));
+    await showKept(false);
+    ok('it is back in the list', (await listed()) === 'm-world,m-style' && (await tabs()).startsWith('모듈 2'), `${await listed()} / ${await tabs()}`);
+
+    // --- 껍데기가 바뀌었을 때: 다른 화면에서 껍데기에 내용을 넣었다
+    await shut();
+    await outside();
+    const beforeChange = await db();
+    const changedShell = { ...beforeChange.modules[2], lorebook: [lore('새', '껍데기에 넣은 새 내용')] };
+    const change = await api.patchDb([{ op: 'replace', path: '/modules/2', value: changedShell }], serverHash(beforeChange));
+    ok('the app opens again after the shell was given content from outside', change.status === 200 && await open(), `status ${change.status}`);
+    await sleep(600);
+    await openPanel();
+    await showKept(true);
+    ok('the archive says that the shell has content', (await keptRows()) === 'm-big:changed' && (await keptText('m-big')).includes('덮어쓸지 묻습니다'), `${await keptRows()} / ${await keptText('m-big')}`);
+    await press('[data-easy-kept-module="m-big"] [data-easy-kept-restore]');
+    const changedAsk = await asked();
+    await answerNo();
+    await noQuestion();
+    await sleep(800);
+    const afterNo = await db();
+    ok('bringing it back asks first; answering no changes nothing (the app keeps what it has, the archive keeps its record)', changedAsk.includes('보관한 뒤에 바뀌었습니다') && changedAsk.includes('덮어씁니다')
+        && same(afterNo.modules[2], changedShell) && (await archive('modules')).length === 1, changedAsk);
+    await press('[data-easy-kept-module="m-big"] [data-easy-kept-restore]');
+    await asked();
+    await answerYes();
+    const overwritten = await until(async () => { const now = await db(); return !now.modules[2].bangjuKept ? now : null; }, 20000);
+    ok('answering yes writes the kept record over it, letter for letter, and the archive lets go of it', !!overwritten && same(overwritten.modules[2], original('m-big'))
+        && (await until(async () => (await archive('modules')).length === 0, 10000)), overwritten ? JSON.stringify(overwritten.modules[2]).slice(0, 200) : 'not restored');
+
+    // --- 껍데기가 지워졌을 때
+    await showKept(false);
+    await archiveModules(['m-style']);
+    await until(async () => (await db()).modules[1].bangjuKept, 20000);
+    await until(async () => (await archive('modules')).length === 1, 10000);
+    await shut();
+    await outside();
+    const beforeGone = await db();
+    const removal = await api.patchDb([{ op: 'remove', path: '/modules/1' }], serverHash(beforeGone));
+    ok('the app opens again after the shell was deleted from outside', removal.status === 200 && await open(), `status ${removal.status}`);
+    await sleep(600);
+    await openPanel();
+    await showKept(true);
+    ok('the archive says that the shell is gone', (await keptRows()) === 'm-style:gone' && (await keptText('m-style')).includes('껍데기가 없습니다'), `${await keptRows()}`);
+    await press('[data-easy-kept-module="m-style"] [data-easy-kept-restore]');
+    const goneAsk = await asked();
+    await answerYes();
+    const readded = await until(async () => { const now = await db(); return now.modules.length === 3 ? now : null; }, 20000);
+    ok('bringing it back asks first, then puts the record at the end of the list, letter for letter', goneAsk.includes('껍데기가 없습니다') && goneAsk.includes('맨 뒤에 새로') && !!readded
+        && readded.modules.map(module => module.id).join() === 'm-world,m-big,m-style' && same(readded.modules[2], original('m-style')) && (await until(async () => (await archive('modules')).length === 0, 10000)), goneAsk);
+
+    // --- 영구 삭제: 보관함의 기록과 앱의 껍데기를 같이
+    await showKept(false);
+    await archiveModules(['m-style']);
+    await until(async () => (await archive('modules')).length === 1, 10000);
+    await showKept(true);
+    await until(() => page.$('[data-easy-kept-module="m-style"]'), 6000);
+    await press('[data-easy-kept-module="m-style"] [data-easy-kept-purge]');
+    const purgeAsk = await asked();
+    await answerYes();
+    const purged = await until(async () => { const now = await db(); return now.modules.length === 2 ? now : null; }, 20000);
+    ok('"영구 삭제" asks first and then both the kept record and the shell in the app are gone; the other modules stay', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('껍데기도 같이 지웁니다') && !!purged
+        && purged.modules.map(module => module.id).join() === 'm-world,m-big' && (await archive('modules')).length === 0 && (await until(async () => (await keptRows()) === '', 6000)) !== false, purgeAsk);
+
+    // --- 플러그인: 업데이트하면 그 전 버전 하나가 보관되고, 되돌릴 수 있다
+    await press('[data-easy-addons-tab="plugins"]');
+    await sleep(300);
+    await press('[data-easy-plugin="test-plugin-a"] [data-easy-plugin-open]');
+    await sleep(250);
+    await press('[data-easy-plugin-check]');
+    await until(() => page.$('[data-easy-plugin-update]'), 10000);
+    const nothingKeptYet = !(await page.$('[data-easy-plugin-previous]')) && (await archive('plugin-previous')).length === 0;
+    await press('[data-easy-plugin-update]');
+    // (the app may ask about the new code before it takes it)
+    const updated = await until(async () => { await answerYes(); const now = await db(); return now.plugins[0].versionOfPlugin === '9.9.9' ? now : null; }, 30000);
+    const previousKept = await until(async () => { const list = await archive('plugin-previous'); return list.length === 1 ? list : null; }, 15000);
+    const previousRecord = previousKept ? await record('plugin-previous', previousKept[0].key) : null;
+    ok('updating a plugin keeps the version from before it, once, letter for letter (code, settings, state)', nothingKeptYet && !!updated && updated.plugins[0].script.includes('new one') && !!previousKept
+        && previousKept[0].versionOfPlugin === '1.2.0' && same(previousRecord, seeded.plugins[0]), JSON.stringify(previousKept));
+    const rollbackButton = await until(async () => { const item = await page.$('[data-easy-plugin-rollback]'); return item ? page.$eval('[data-easy-plugin-rollback]', node => node.textContent.replace(/\s+/g, ' ').trim()) : ''; }, 8000);
+    await press('[data-easy-plugin-rollback]');
+    const rollbackAsk = await asked();
+    await answerYes();
+    const rolled = await until(async () => { const now = await db(); return now.plugins[0].versionOfPlugin === '1.2.0' ? now : null; }, 20000);
+    ok('the plugin\'s row offers to go back to that version; it asks first and then the plugin is as it was before the update, and the kept copy is let go of',
+        rollbackButton === '이전 버전 v1.2.0(으)로 되돌리기' && rollbackAsk.includes('v9.9.9 → v1.2.0') && rollbackAsk.includes('지금 버전은 남지 않습니다') && !!rolled && same(rolled.plugins[0], seeded.plugins[0])
+        && (await until(async () => (await archive('plugin-previous')).length === 0, 10000)) && (await until(async () => !(await page.$('[data-easy-plugin-previous]')), 6000)), `${rollbackButton} / ${rollbackAsk}`);
+
+    // --- 끝으로: 앱이 만든 껍데기가 실제 서버의 "안 쓰는 파일 정리"에서 그림을 지키는지
+    await press('[data-easy-addons-tab="modules"]');
+    await sleep(300);
+    await archiveModules(['m-world']);
+    await until(async () => (await db()).modules[0].bangjuKept, 20000);
+    await until(async () => (await archive('modules')).length === 1, 10000);
+    ok('no script errors', errors.length === 0, errors.join(' | '));
+    await shut();
+    await outside();
+    const has = async key => (await api.asset(key)).status === 200;
+    const cleanup = await api.post('/api/db/orphans/cleanup', {});
+    const left = [await has('assets/forest.png'), await has('assets/in-text.png'), await has('assets/tower.webp'), await has('assets/castle.png'), await has('assets/lonely.png')];
+    ok('the server\'s cleanup of unused files leaves every picture of the kept module (the one in its list and the one only its text named) and of the whole module, and deletes only the picture nothing names',
+        cleanup.status === 200 && cleanup.json.ok === true && left.join() === 'true,true,true,true,false', `${cleanup.text} / ${left.join()}`);
+    const last = await db();
+    ok('at the end the app holds the kept module as a shell and the other module whole, and the archive holds the kept record', !!last.modules[0].bangjuKept && same(last.modules[1], original('m-big'))
+        && same(await record('modules', (await archive('modules'))[0].key), original('m-world')));
+
+    await browser.close();
+    updates.close();
+})().catch(error => { console.error('CRASH', error); process.exit(1); });

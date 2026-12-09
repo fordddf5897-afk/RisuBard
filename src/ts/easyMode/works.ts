@@ -195,7 +195,7 @@ export function flipWorks(sorted: readonly EasyWork[], sort: EasyWorkSort): Easy
     return [...sorted.filter((work) => work.makers[sort]).reverse(), ...sorted.filter((work) => !work.makers[sort])]
 }
 
-// 방주: 홈의 정렬 단추. 쓰고 있는 정렬을 한 번 더 누르면 뒤집힌다(보관함 화면과 같다).
+// 방주: 홈의 정렬 버튼. 쓰고 있는 정렬을 한 번 더 누르면 뒤집힌다(보관함 화면과 같다).
 // 화살표는 지금 방향이다: ▲ 작은 것·앞선 것부터(가나다순), ▼ 큰 것·나중 것부터(최근 것부터).
 export const HOME_SORTS: { value: EasyWorkSort; label: string; usual: '▲' | '▼'; ends: [string, string] }[] = [
     { value: 'recent', label: '최근 대화', usual: '▼', ends: ['최근에 대화한 것부터', '오래 안 쓴 것부터'] },

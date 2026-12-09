@@ -1,5 +1,5 @@
 // 방주 그림 찾기 — 뒤에서 일하는 부분.
-//   1) 확장 단추를 누르면 그 탭에 고르는 화면(picker.js)을 띄운다.
+//   1) 확장 버튼을 누르면 그 탭에 고르는 화면(picker.js)을 띄운다.
 //   2) "방주에서 찾기"를 누르면: 고른 그림을 이 브라우저가 직접 받아서(사이트에 로그인한 그대로),
 //      열려 있는 방주 보관함 화면에 "파일 여러 개를 끌어다 놓은 것"과 똑같이 넣는다.
 // 이 확장은 방주의 비밀번호나 로그인 정보를 갖지 않는다. 방주 서버에 직접 요청하지도 않는다:
@@ -104,7 +104,7 @@ async function find(items, say, fromTab) {
     const need = [];
     for (const origin of ask) if (!(await chrome.permissions.contains({ origins: [origin] }))) need.push(origin);
     if (need.length) {
-      // 허용은 확장의 화면에서 단추를 눌러야만 물을 수 있다: 작은 창을 띄우고, 허용한 뒤 다시 누르게 한다.
+      // 허용은 확장의 화면에서 버튼을 눌러야만 물을 수 있다: 작은 창을 띄우고, 허용한 뒤 다시 누르게 한다.
       await chrome.windows.create({ url: chrome.runtime.getURL('permit.html') + '?origins=' + encodeURIComponent(JSON.stringify(need)), type: 'popup', width: 480, height: 360 });
       say('그림 서버(' + need.map(origin => new URL(origin.replace('/*', '/')).hostname).join(', ') + ')의 그림을 읽어도 된다는 허용이 한 번 필요합니다. 방금 뜬 작은 창에서 "허용"을 누른 뒤, "방주에서 찾기"를 다시 눌러 주세요.', { done: true, failed: true });
       return;

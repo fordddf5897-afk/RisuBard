@@ -1,5 +1,5 @@
 'use strict';
-// 보관함 화면에서 보관된 봇 고치기(실제 브라우저): 태그 넣기·빼기 창, 불러올 때 들어갈 폴더 창, 되돌리기 단추.
+// 보관함 화면에서 보관된 봇 고치기(실제 브라우저): 태그 넣기·빼기 창, 불러올 때 들어갈 폴더 창, 되돌리기 버튼.
 // 사용: node page-edit.cjs <base> <root> [사진 폴더]   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path');
 const puppeteer = require('puppeteer-core');
