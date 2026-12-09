@@ -14,6 +14,8 @@
 //     돌려놓고 보관해 둔 것을 치우는지
 //   · 모듈 수정 팝업: 줄을 펼쳐 "수정"을 누르면 앱의 모듈 편집 화면이 팝업으로 뜨고, 고친 이름·설명이 바로 서버에 저장되는지,
 //     Esc가 팝업만 닫고 옆 창은 그대로 두는지
+//   · AI 소개글: 보조 모델에 가는 글이 승인받은 지시문과 "모듈 내용의 일부"뿐인지(설명·정규식·그림은 가지 않는지), 답을 먼저 보여 주기만 하는지,
+//     "설명 칸에 넣기"가 물어본 뒤에 설명만 바꾸는지, 모델이 실패하면 까닭을 보이고 아무것도 바꾸지 않는지 (모델 요청은 시험 브라우저 안에서 가로챈다)
 //   · 그림 크기를 못 읽으면 까닭이 화면에 나오고(글 크기는 그대로), 읽는 동안에는 읽는 중이라고 나오는지
 //   · 옮기는 동안 진행 정도가 나오고, "멈추기"가 지금 옮기는 것까지만 하고 멈추는지(이미 옮긴 것은 그대로)
 //   · 끝으로 실제 서버의 "안 쓰는 파일 정리"를 돌려도, 앱이 만든 껍데기가 가리키는 그림은 남고 아무도 안 쓰는 그림만 지워지는지
@@ -66,6 +68,10 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
         { op: 'add', path: '/enabledModules', value: ['m-world'] },
         // tied by a namespace, by an id, and to a module that is no more
         { op: 'add', path: `/characters/${at}/modules`, value: ['world-ns', 'm-big', 'dead-module'] },
+        // a sub model at an address that exists nowhere: the request the app builds for it is caught inside the test browser and never leaves it
+        { op: 'add', path: '/aiModel', value: 'reverse_proxy' }, { op: 'add', path: '/subModel', value: 'reverse_proxy' },
+        { op: 'add', path: '/forceReplaceUrl', value: 'https://model.invalid/v1/chat/completions' }, { op: 'add', path: '/proxyKey', value: 'test' },
+        { op: 'add', path: '/proxyRequestModel', value: 'custom' }, { op: 'add', path: '/customProxyRequestModel', value: 'test-model' }, { op: 'add', path: '/useStreaming', value: false },
     ], serverHash(read.db));
     ok('three modules (two with picture files), a plugin with an update address and a bot tied to modules are put in for the test', patched.status === 200 && wrote.every(status => status === 200), `status ${patched.status} ${wrote.join()}`);
     const seeded = await db();
@@ -79,12 +85,24 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     page.on('dialog', dialog => dialog.accept().catch(() => {}));
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
     // some requests can be held back or failed on purpose (a slow or broken connection)
-    const net = { failSizes: false, slowKeep: 0 };
+    const net = { failSizes: false, slowKeep: 0, modelFails: false, modelAnswer: '', sent: [] };
     await page.setRequestInterception(true);
     page.on('request', request => {
         const url = request.url();
         if (net.failSizes && url.includes('/api/bangju/addons/asset-sizes')) { request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'DOWN', message: '서버가 바쁩니다' }) }).catch(() => {}); return; }
         if (net.slowKeep && url.includes('/api/bangju/addons/keep')) { setTimeout(() => request.continue().catch(() => {}), net.slowKeep); return; }
+        // the app hands a model request to the server here: what it would send is kept, and it is refused so that the app goes on to the direct path below
+        if (request.method() === 'POST' && /\/api\/model-jobs$/.test(url)) {
+            try { net.sent.push(JSON.parse(JSON.parse(request.postData()).body)); } catch (error) { net.sent.push({ unreadable: String(error) }); }
+            request.respond({ status: 404, contentType: 'application/json', body: '{}' }).catch(() => {});
+            return;
+        }
+        if (/\/proxy2$/.test(url)) {
+            if (request.method() === 'POST' && net.sent.length === 0) { try { net.sent.push(JSON.parse(request.postData())); } catch (error) { net.sent.push({ unreadable: String(error) }); } }
+            if (net.modelFails) request.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { message: '모델 서버가 고장났습니다' } }) }).catch(() => {});
+            else request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: net.modelAnswer }, finish_reason: 'stop' }] }) }).catch(() => {});
+            return;
+        }
         request.continue().catch(() => {});
     });
     async function open() {
@@ -317,6 +335,38 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     await until(async () => !(await page.$('[data-easy-module-edit]')), 6000);
     ok('the module is as it was again after typing the old name and emptying the description (but for the one field the app\'s editor writes by itself)', same((await db()).modules.find(item => item.id === 'm-big'), asEdited));
     originals['m-big'] = asEdited;
+
+    // --- AI 소개글: 모델에 가는 글, 답을 보여 주기만 하기, 설명 칸에 넣기
+    const PROMPT = '아래는 캐릭터 챗봇 프로그램에서 쓰는 "모듈"(여러 봇에 덧붙여 쓰는 설정 묶음)의 내용 일부입니다. 이 모듈이 무엇을 하는지 한국어로 2~3문장의 소개글을 써 주세요.\n- 내용에 있는 것만 씁니다. 없는 내용을 지어내지 않습니다.\n- 무엇에 쓰는 모듈인지(세계관, 문체, 상태창, 그림 묶음 등)와 눈에 띄는 특징을 적습니다.\n- 인사말, 머리말, 따옴표, 목록 기호 없이 소개글만 출력합니다.';
+    await press(`${row('m-world')} [data-easy-module-open]`);
+    await sleep(250);
+    net.modelFails = true;
+    net.sent = [];
+    await press(`[data-easy-module-more] [data-easy-module-intro]`);
+    const introError = await until(async () => { const item = await page.$('[data-easy-module-intro-error]'); return item ? page.$eval('[data-easy-module-intro-error]', node => node.textContent.trim()) : ''; }, 30000);
+    ok('when the model fails, the row says that no introduction came and why, and the module is untouched', introError.startsWith('소개글을 받지 못했습니다:') && same((await db()).modules.find(item => item.id === 'm-world'), original('m-world')), introError.slice(0, 200));
+    net.modelFails = false;
+    net.modelAnswer = '  숲과 탑이 나오는 세계관 모듈입니다. 로어북 두 항목으로 배경을 알려 줍니다.\n';
+    net.sent = [];
+    await press(`[data-easy-module-more] [data-easy-module-intro]`);
+    const introText = await until(async () => { const item = await page.$('[data-easy-module-intro-text]'); return item ? page.$eval('[data-easy-module-intro-text]', node => node.textContent) : ''; }, 30000);
+    const messages = (net.sent[0] && net.sent[0].messages) || [];
+    const system = messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
+    const user = messages.filter(message => message.role === 'user').map(message => message.content).join('\n');
+    ok('what goes to the sub model is the approved instruction and the part of the module (name, counts, entry names, the beginning of the content) — not its description, scripts or pictures',
+        messages.length === 2 && system === PROMPT && user === '모듈 이름: 세계관 모듈\n정규식 1개, 트리거 0개\n로어북 항목 2개의 이름: 숲, 탑\n내용의 앞부분:\n[숲]\n깊은 숲 <img src="assets/in-text.png">\n[탑]\n높은 탑'
+        && !JSON.stringify(net.sent[0]).includes('숲과 탑의 세계.') && !JSON.stringify(net.sent[0]).includes('editdisplay') && !JSON.stringify(net.sent[0]).includes('forest.png'), JSON.stringify(net.sent[0]).slice(0, 700));
+    ok('the answer is shown (without the blanks around it) and nothing is changed yet', introText === '숲과 탑이 나오는 세계관 모듈입니다. 로어북 두 항목으로 배경을 알려 줍니다.' && same((await db()).modules.find(item => item.id === 'm-world'), original('m-world')), introText);
+    await press('[data-easy-module-intro-use]');
+    const introAsk = await asked();
+    await answerYes();
+    const introduced = await until(async () => { const module = (await db()).modules.find(item => item.id === 'm-world'); return module.description === introText ? module : null; }, 20000);
+    ok('"설명 칸에 넣기" asks first (the module has a description already), then only the description changes (saved on the server); the row shows it',
+        introAsk.includes('지금 설명을 AI가 쓴 소개글로 바꿉니다') && introAsk.includes('숲과 탑의 세계.') && !!introduced && same(introduced, { ...original('m-world'), description: introText })
+        && (await page.$eval('[data-easy-module-description]', item => item.textContent.trim())) === introText && !(await page.$('[data-easy-module-intro-box]')), introAsk);
+    originals['m-world'] = { ...original('m-world'), description: introText };
+    await press(`${row('m-world')} [data-easy-module-open]`);
+    await sleep(200);
 
     // --- 옮기는 동안의 진행 표시와 멈추기 (보관함으로 보내는 요청을 일부러 늦춘다)
     net.slowKeep = 1500;
