@@ -30,7 +30,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.waitForFunction(() => /완료/.test(document.getElementById('result').innerText), { timeout: 30000 });
     console.log('result after archive:', (await text('#result')).replace(/\n/g, ' / '));
     await page.click('#tabArchived');
-    await sleep(200);
+    // The rows of the tab come from the server: wait for them, not for a fixed moment (a slow machine needs longer than a fast one).
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 2, { timeout: 20000 });
     console.log('archive tab rows:', await page.$$eval('#list .row', rows => rows.map(r => r.innerText.replace(/\n/g, ' '))));
     await page.screenshot({ path: shot.replace('.png', '-2.png') });
     await page.click('#selectAll');
