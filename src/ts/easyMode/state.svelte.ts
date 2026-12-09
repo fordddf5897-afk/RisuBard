@@ -153,6 +153,12 @@ export function addonsDockWidth(windowWidth: number): number {
     return Math.round(Math.min(432, Math.max(320, windowWidth * 0.4)))
 }
 
+/** The module being edited in the popup ('' = the popup is shut). */
+export const easyModuleEdit = $state({ id: '' })
+export function openEasyModuleEdit(id: string): void {
+    easyModuleEdit.id = id
+}
+
 export function openEasyAddons(tab: 'modules' | 'plugins' = 'modules', kept = false): void {
     easyAddons.tab = tab
     easyAddons.kept = kept

@@ -56,6 +56,7 @@
   <div id="groups"></div>
   <div class="box" id="rest"></div>
   <p class="note"><button id="again" class="small">다시 재기</button> <span id="foot"></span></p>
+  <p class="note" id="autoClean"></p>
 </div>
 
 <script>
@@ -144,6 +145,9 @@
       + (rest.items.length ? '<p class="note">저장 파일 안의 칸 이름 그대로입니다. 1KB보다 작은 칸은 뺐습니다.</p><ul class="rows">' + rest.items.map(item => row('<code>' + esc(item.key) + '</code>', item.bytes, whole)).join('') + '</ul>' : '<p class="note">눈에 띄게 큰 것이 없습니다.</p>')
       + '</details>';
 
+    $('autoClean').textContent = '그림 자동 정리(앱이 시작할 때 안 쓰는 그림 파일을 스스로 지우는 설정): ' + (data.autoCleanAssets === true
+      ? '켜짐. 앱을 열 때마다 어디에도 안 쓰는 그림 파일이 지워집니다. 보관 중인 모듈은 앱에 남은 껍데기가 그림을 가리키고 있어 해당하지 않습니다.'
+      : data.autoCleanAssets === false ? '꺼짐 (기본값). 앱이 스스로 그림을 지우지 않습니다.' : '알 수 없음 (서버가 알려 주지 않았습니다).');
     const time = new Date(data.measuredAt);
     $('foot').textContent = (Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString('ko-KR') + '에 잼. ') + (data.source === 'disk' ? '서버를 켠 뒤 앱이 아직 열리지 않아 디스크에서 읽어 쟀습니다.' : '');
   }

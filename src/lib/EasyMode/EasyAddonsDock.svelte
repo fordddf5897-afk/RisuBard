@@ -7,6 +7,7 @@
     import { addonsDockWidth, clampHandleY, easyAddons, easyPrefs, easyView, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
     import EasyAddons from './EasyAddons.svelte'
+    import EasyModuleEdit from './EasyModuleEdit.svelte'
 
     const left = $derived(easyPrefs.topButtons === 'left')
     // On the home no bot is chosen; on a work's page and in its chat the panel is about that bot.
@@ -81,6 +82,8 @@
         {/key}
     </EasySidePanel>
 {/if}
+
+<EasyModuleEdit />
 
 <style>
     .easy-handle {

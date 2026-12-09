@@ -19,8 +19,19 @@
     let { label, wide = false, docked = 0, onClose, children }: Props = $props()
     const left = $derived(easyPrefs.topButtons === 'left')
 
+    // A popup or a question in front of the panel takes Esc (it closes itself); the panel stays.
+    // Whether one was in front is noted at the very start of the key press: by the time the press reaches the handler
+    // below, the popup has already shut itself and is gone from the page.
+    let inFrontAtKey = false
+    $effect(() => {
+        const note = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') inFrontAtKey = Boolean(document.querySelector('.risu-modal-overlay'))
+        }
+        window.addEventListener('keydown', note, true)
+        return () => window.removeEventListener('keydown', note, true)
+    })
     function onKeydown(event: KeyboardEvent) {
-        if (event.key === 'Escape') onClose()
+        if (event.key === 'Escape' && !inFrontAtKey) onClose()
     }
 </script>
 

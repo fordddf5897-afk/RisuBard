@@ -483,3 +483,31 @@ export function picturesOf(module: { assets?: unknown; icon?: unknown } | null |
 export function rollbackPluginQuestion(name: string, now: string, before: string): string {
     return `"${name}"을(를) 업데이트하기 전의 버전으로 되돌립니다: ${now ? `v${now}` : '지금 버전'} → ${before ? `v${before}` : '이전 버전'}\n\n코드와 설정값이 그때 그대로 돌아옵니다. 지금 버전은 남지 않습니다(다시 받으려면 업데이트를 누르면 됩니다).\n\n되돌릴까요?`
 }
+
+// ---- 한꺼번에 많이 다룰 때 ----
+
+/** A long list in pieces of at most `size` (the server takes only so many names in one question). */
+export function inChunks<T>(list: readonly T[], size: number): T[][] {
+    const step = Math.max(1, Math.floor(size))
+    const out: T[][] = []
+    for (let at = 0; at < list.length; at += step) out.push(list.slice(at, at + step))
+    return out
+}
+
+/**
+ * How far a long move is: "12 / 150 · 1초에 3.2개 · 약 43초 남음".
+ * The speed and the time left are named only once something was handled (nothing is guessed before that).
+ */
+export function progressText(handled: number, total: number, elapsedMs: number): string {
+    const head = `${handled} / ${total}`
+    if (handled <= 0 || elapsedMs <= 0) return head
+    const perSecond = handled / (elapsedMs / 1000)
+    const speed = perSecond >= 1
+        ? `1초에 ${perSecond >= 10 ? Math.round(perSecond) : Math.round(perSecond * 10) / 10}개`
+        : `1개에 ${Math.round((1 / perSecond) * 10) / 10}초`
+    const left = total - handled
+    if (left <= 0) return `${head} · ${speed}`
+    const seconds = Math.ceil(left / perSecond)
+    const remaining = seconds >= 90 ? `약 ${Math.round(seconds / 60)}분 남음` : `약 ${seconds}초 남음`
+    return `${head} · ${speed} · ${remaining}`
+}

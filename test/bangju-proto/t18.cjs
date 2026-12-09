@@ -85,4 +85,12 @@ const start = () => execSync(`${path.join(__dirname, 'srv.sh')} ${port} ${root} 
         && cold.json.bots.items.map(bot => bot.name).sort().join() === listed.map(bot => bot.name).sort().join(), JSON.stringify({ status: cold.status, source: cold.json?.source, count: cold.json?.bots?.count }));
     const reopened = await fresh.readDb();
     ok('and the app still opens with the same bots afterwards', reopened.status === 200 && reopened.db.characters.length === before.db.characters.length && serverHash(reopened.db) === serverHash(before.db));
+
+    // the app's own "delete unused pictures at start" setting is only read and told (the app has no screen that shows it)
+    const told = [result.autoCleanAssets, cold.json.autoCleanAssets];
+    const switched = await fresh.patchDb([{ op: 'add', path: '/nodeOnlyAutoCleanAssets', value: true }], serverHash(reopened.db));
+    const toldOn = (await fresh.get('/api/bangju/size')).json.autoCleanAssets;
+    const afterTelling = await fresh.readDb();
+    ok('the page is told whether the app deletes unused pictures by itself at start: off as it comes, on once the setting is on; telling it changes nothing',
+        told.join() === 'false,false' && switched.status === 200 && toldOn === true && afterTelling.db.nodeOnlyAutoCleanAssets === true, `${told.join()} ${switched.status} ${toldOn}`);
 })().catch(error => { console.log('TEST CRASHED', error); process.exitCode = 1; });

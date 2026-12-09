@@ -20,7 +20,7 @@
         apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
         archivePluginsQuestion, sizeText, orderLabel, orderRows, type AddonOrder,
-        archiveModulesQuestion, isKeptShell, keptModuleState, pictureNamesOf, picturesOf, purgeModuleQuestion, restoreModuleQuestion, rollbackPluginQuestion,
+        archiveModulesQuestion, isKeptShell, keptModuleState, pictureNamesOf, picturesOf, progressText, purgeModuleQuestion, restoreModuleQuestion, rollbackPluginQuestion,
         type KeptModuleState,
     } from 'src/ts/easyMode/addons'
     import {
@@ -32,7 +32,7 @@
         purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin,
         type KeptModule, type KeptPlugin, type PreviousPlugin,
     } from 'src/ts/easyMode/addonArchive'
-    import { archiveAvailable, easyAddons } from 'src/ts/easyMode/state.svelte'
+    import { archiveAvailable, easyAddons, openEasyModuleEdit } from 'src/ts/easyMode/state.svelte'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
@@ -100,6 +100,8 @@
     // A module's picture files are stored apart from the save file. Their sizes are asked of the server once, when the modules
     // are put in order of size, and written next to the size of the text (null: not known — not asked yet, or no server to ask).
     let pictureBytes = $state<Record<string, number> | null>(null)
+    /** 'asking' while the server is asked; otherwise why the sizes could not be read ('' = no trouble). */
+    let pictureTrouble = $state('')
     let picturesAsked = false
     $effect(() => {
         if (order !== 'size' || tab !== 'modules' || !archiveAvailable || picturesAsked) return
@@ -107,7 +109,11 @@
         const names = new Set<string>()
         for (const module of untrack(() => DBState.db.modules ?? [])) for (const name of pictureNamesOf(module)) names.add(name)
         if (!names.size) { pictureBytes = {}; return }
-        void pictureSizes([...names]).then((got) => { pictureBytes = got })
+        pictureTrouble = 'asking'
+        void pictureSizes([...names]).then((got) => {
+            pictureBytes = got.sizes
+            pictureTrouble = got.sizes ? '' : (got.error || '까닭을 알 수 없습니다')
+        })
     })
 
     const bot = $derived(chaId ? DBState.db.characters.find((item) => item?.chaId === chaId) as character | undefined : undefined)
@@ -294,7 +300,7 @@
     // Esc first lets go of what was picked; the next Esc closes the panel (that one is the panel's own).
     $effect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || !untrack(() => pickedNow.length)) return
+            if (event.key !== 'Escape' || !untrack(() => pickedNow.length) || document.querySelector('.risu-modal-overlay')) return
             event.stopPropagation()
             unpick()
         }
@@ -443,11 +449,16 @@
     let kept = $state<KeptPlugin[] | null>([])
     let keptBroken = $state(0)
     let keptModules = $state<KeptModule[] | null>([])
+    /** The archive's list of modules has been asked for at least once (before that, nothing may be said about what it holds). */
+    let keptModulesAsked = $state(false)
     let keptModulesBroken = $state(0)
     /** name → the version kept from before that plugin's last update. */
     let previous = $state<Record<string, PreviousPlugin>>({})
     let showKept = $state(false)
     let archiving = $state(false)
+    /** How far the move to the archive is, while it runs. */
+    let moving = $state<{ handled: number; total: number; startedAt: number; now: number } | null>(null)
+    let stopAsked = $state(false)
     let restoring = $state('')
     async function refreshKept() {
         if (!archiveAvailable) return
@@ -455,6 +466,7 @@
             const got = await listKeptModules()
             keptModules = got ? got.items : null
             keptModulesBroken = got?.broken ?? 0
+            keptModulesAsked = true
             return
         }
         const [got, before] = await Promise.all([listKeptPlugins(), listPreviousPlugins()])
@@ -475,8 +487,8 @@
     interface KeptModuleRow {
         item: KeptModule
         state: KeptModuleState
-        /** The archive lists no record for this shell: '' = it does, 'offline' = there is no archive to ask here, 'unread' = the list could not be read, 'lost' = the list has no such record. */
-        missing: '' | 'offline' | 'unread' | 'lost'
+        /** The archive lists no record for this shell: '' = it does, 'offline' = there is no archive to ask here, 'loading' = the list is not here yet, 'unread' = the list could not be read, 'lost' = the list has no such record. */
+        missing: '' | 'offline' | 'loading' | 'unread' | 'lost'
     }
     const keptModuleRows = $derived.by((): KeptModuleRow[] => {
         const inApp = new Map((DBState.db.modules ?? []).map((module) => [module.id, module]))
@@ -484,7 +496,7 @@
         const rows: KeptModuleRow[] = listed.map((item) => ({ item, state: keptModuleState(inApp.get(item.id) as unknown as Record<string, unknown> | undefined), missing: '' }))
         const known = new Set(listed.map((item) => item.id))
         // a shell without a listed record is shown too: nothing that is in the app may be hidden
-        const missing = !archiveAvailable ? 'offline' : keptModules === null ? 'unread' : 'lost'
+        const missing = !archiveAvailable ? 'offline' : !keptModulesAsked ? 'loading' : keptModules === null ? 'unread' : 'lost'
         for (const shell of shells) {
             if (known.has(shell.id)) continue
             const mark = (shell as unknown as { bangjuKept?: { at?: number } }).bangjuKept
@@ -505,6 +517,7 @@
     /** What leans on a kept module (its ties stay while it is kept), or what is unusual about it. */
     function keptModuleNote(row: KeptModuleRow): string {
         if (row.missing === 'offline') return '보관함은 NAS(서버)로 쓸 때만 열 수 있습니다. 내용은 보관함에 있습니다.'
+        if (row.missing === 'loading') return '보관함을 읽는 중입니다.'
         if (row.missing === 'unread') return '보관함을 읽지 못해서 지금은 불러올 수 없습니다.'
         if (row.missing === 'lost') return '보관함에 이 모듈의 내용이 없습니다(파일이 없습니다). 앱에는 껍데기만 남아 있습니다.'
         if (row.state === 'changed') return '앱의 껍데기에 내용이 들어 있습니다. 불러올 때 덮어쓸지 묻습니다.'
@@ -527,12 +540,23 @@
         }
         const what = tab === 'modules' ? '모듈' : '플러그인'
         archiving = true
+        stopAsked = false
+        const startedAt = Date.now()
+        moving = { handled: 0, total: keys.length, startedAt, now: startedAt }
+        const watch = {
+            onProgress: (handled: number, total: number) => { moving = { handled, total, startedAt, now: Date.now() } },
+            shouldStop: () => stopAsked,
+        }
         try {
-            const outcome = tab === 'modules' ? await archiveModules(keys) : await archivePlugins(keys)
-            if (outcome.done.length) notifySuccess(`${what} ${outcome.done.length}개를 보관함으로 옮겼습니다.${outcome.note ? ` ${outcome.note}` : ''}`)
+            const outcome = tab === 'modules' ? await archiveModules(keys, watch) : await archivePlugins(keys, watch)
+            const stopped = outcome.stopped ? ` 멈춰서 ${outcome.stopped}개는 옮기지 않았습니다.` : ''
+            if (outcome.done.length) notifySuccess(`${what} ${outcome.done.length}개를 보관함으로 옮겼습니다.${stopped}${outcome.note ? ` ${outcome.note}` : ''}`)
+            else if (outcome.stopped) notifySuccess('멈췄습니다. 옮긴 것은 없습니다.')
             if (outcome.failed.length) notifyError(`옮기지 못한 것 ${outcome.failed.length}개: ${outcome.failed.map((item) => `${item.name} (${item.why})`).join(', ')}`)
         } finally {
             archiving = false
+            moving = null
+            stopAsked = false
         }
         unpick()
         opened = ''
@@ -684,7 +708,7 @@
             {#if archiveAvailable || shells.length}
                 <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor" class:is-kept-open={showKept} aria-pressed={showKept}
                     title="속을 NAS에 맡겨 두고 앱에는 껍데기만 남긴 모듈" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
-                    <ArchiveIcon size={12} />{showKept ? '목록으로' : `보관함 ${archiveAvailable && keptModules === null ? '?' : keptModuleRows.length}`}
+                    <ArchiveIcon size={12} />{showKept ? '목록으로' : `보관함 ${archiveAvailable && keptModulesAsked && keptModules === null ? '?' : keptModuleRows.length}`}
                 </button>
             {/if}
         </div>
@@ -706,6 +730,9 @@
 </div>
 
 <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-addons-list>
+    {#if tab === 'modules' && !showKept && order === 'size' && pictureTrouble && pictureTrouble !== 'asking'}
+        <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-picture-trouble>그림 크기를 읽지 못했습니다: {pictureTrouble}. 글 크기와 순서는 그대로 맞습니다.</p>
+    {/if}
     {#if tab === 'modules' && showKept}
         <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-kept-note>
             보관함의 모듈은 내용이 NAS에 있고 앱에는 껍데기만 있어서 작동하지 않습니다. 그림 파일은 그 자리에 그대로 있습니다. 불러오면 내용이 그대로 돌아오고, 켜 둔 것과 묶어 둔 것도 그대로입니다.
@@ -722,7 +749,7 @@
                     {#if note}<span class="block text-xs text-textcolor2" data-easy-kept-module-note>{note}</span>{/if}
                 </span>
                 <button type="button" class="easy-addon-action shrink-0" disabled={Boolean(restoring) || !row.item.key} data-easy-kept-restore onclick={() => restoreKeptModule(row)}>{restoring && restoring === row.item.key ? '불러오는 중' : '불러오기'}</button>
-                <button type="button" class="easy-addon-action is-danger shrink-0" disabled={Boolean(restoring) || row.missing === 'offline' || row.missing === 'unread'} data-easy-kept-purge onclick={() => purgeKeptModuleRow(row)}>영구 삭제</button>
+                <button type="button" class="easy-addon-action is-danger shrink-0" disabled={Boolean(restoring) || row.missing === 'offline' || row.missing === 'loading' || row.missing === 'unread'} data-easy-kept-purge onclick={() => purgeKeptModuleRow(row)}>영구 삭제</button>
             </div>
         {:else}
             <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>보관함에 모듈이 없습니다. 목록에서 고른 뒤 아래의 "보관함으로"를 누르면 여기로 옵니다.</p>
@@ -747,7 +774,7 @@
                         </span>
                         {#if order === 'size'}
                             <span class="block truncate text-xs text-textcolor2">
-                                글 <span data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>{#if pictureBytes}{@const pictures = picturesOf(row.module, pictureBytes)}{' · '}<span data-easy-addon-pictures>{pictures.count ? `그림 ${formatBytes(pictures.bytes)} (${pictures.count}개)` : '그림 없음'}</span>{/if}
+                                글 <span data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>{#if pictureBytes}{@const pictures = picturesOf(row.module, pictureBytes)}{' · '}<span data-easy-addon-pictures>{pictures.count ? `그림 ${formatBytes(pictures.bytes)} (${pictures.count}개)` : '그림 없음'}</span>{:else if pictureTrouble === 'asking'}{' · '}<span data-easy-addon-pictures-wait>그림 크기 읽는 중</span>{/if}
                             </span>
                         {/if}
                         {#if inside}
@@ -771,6 +798,7 @@
                 <div class="easy-addon-more" data-easy-addon-more data-easy-module-more>
                     <p class="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-textcolor2">{row.module.description?.trim() || '설명이 없습니다.'}</p>
                     <div class="mt-2 flex flex-wrap items-center gap-2">
+                        <button type="button" class="easy-addon-action" title="이름, 설명, 로어북, 정규식, 트리거, 그림을 팝업에서 고칩니다" data-easy-module-edit-open onclick={() => openEasyModuleEdit(row.module.id)}>수정</button>
                         <button type="button" class="easy-addon-action" disabled={Boolean(row.module.mcp)} data-easy-module-to-bot onclick={() => toBot(row.module.id)}>작품으로 만들기</button>
                         {#if row.module.mcp}
                             <span class="text-xs text-textcolor2">바깥 도구에 연결하는 모듈(MCP)은 작품으로 만들 수 없습니다.</span>
@@ -894,7 +922,15 @@
     {/if}
 </div>
 
-{#if pickedNow.length}
+{#if moving}
+    <div class="shrink-0 border-t border-darkborderc bg-darkbg px-3 py-2" data-easy-addons-moving>
+        <div class="flex items-center gap-2 text-sm">
+            <span class="min-w-0 flex-1"><strong class="font-semibold">보관함으로 옮기는 중</strong> <span class="text-textcolor2" data-easy-moving-text>{progressText(moving.handled, moving.total, moving.now - moving.startedAt)}</span></span>
+            <button type="button" class="easy-addon-action shrink-0" disabled={stopAsked} title="지금 옮기는 것까지만 하고 멈춥니다. 이미 옮긴 것은 옮겨진 채로 남습니다" data-easy-bulk="stop" onclick={() => { stopAsked = true }}>{stopAsked ? '멈추는 중' : '멈추기'}</button>
+        </div>
+        <div class="easy-addon-meter mt-2" role="progressbar" aria-valuemin={0} aria-valuemax={moving.total} aria-valuenow={moving.handled}><span style:width="{moving.total ? Math.round(moving.handled / moving.total * 100) : 0}%"></span></div>
+    </div>
+{:else if pickedNow.length}
     <div class="shrink-0 border-t border-darkborderc bg-darkbg px-3 py-2" data-easy-addons-bulk>
         <div class="flex items-center gap-2 text-sm">
             <strong class="font-semibold" data-easy-addons-picked>{pickedNow.length}개 고름</strong>
@@ -969,6 +1005,18 @@
         background: var(--color-darkbg);
         color: var(--color-textcolor2);
         font-size: 0.75rem;
+    }
+    .easy-addon-meter {
+        height: 0.3rem;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--color-darkborderc);
+    }
+    .easy-addon-meter span {
+        display: block;
+        height: 100%;
+        background: var(--color-borderc);
+        transition: width 150ms linear;
     }
     .easy-addon-flip {
         display: inline-flex;

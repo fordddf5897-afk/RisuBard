@@ -12,6 +12,10 @@
 //   · "영구 삭제": 물어본 뒤 보관함의 기록과 앱의 껍데기가 같이 없어지는지
 //   · 플러그인 업데이트: 업데이트가 끝나면 그 전 버전 하나가 보관되고, "이전 버전으로 되돌리기"가 물어본 뒤 코드·설정값을 그때 그대로
 //     돌려놓고 보관해 둔 것을 치우는지
+//   · 모듈 수정 팝업: 줄을 펼쳐 "수정"을 누르면 앱의 모듈 편집 화면이 팝업으로 뜨고, 고친 이름·설명이 바로 서버에 저장되는지,
+//     Esc가 팝업만 닫고 옆 창은 그대로 두는지
+//   · 그림 크기를 못 읽으면 까닭이 화면에 나오고(글 크기는 그대로), 읽는 동안에는 읽는 중이라고 나오는지
+//   · 옮기는 동안 진행 정도가 나오고, "멈추기"가 지금 옮기는 것까지만 하고 멈추는지(이미 옮긴 것은 그대로)
 //   · 끝으로 실제 서버의 "안 쓰는 파일 정리"를 돌려도, 앱이 만든 껍데기가 가리키는 그림은 남고 아무도 안 쓰는 그림만 지워지는지
 // 사용: node page-easy-kept.cjs <base> <root>   (서버는 BANGJU_ARCHIVE_SETTLE=now, seed2 자료 12개)
 const http = require('node:http');
@@ -65,7 +69,8 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     ], serverHash(read.db));
     ok('three modules (two with picture files), a plugin with an update address and a bot tied to modules are put in for the test', patched.status === 200 && wrote.every(status => status === 200), `status ${patched.status} ${wrote.join()}`);
     const seeded = await db();
-    const original = id => seeded.modules.find(module => module.id === id);
+    const originals = Object.fromEntries(seeded.modules.map(module => [module.id, module]));
+    const original = id => originals[id];
 
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
     const page = await browser.newPage();
@@ -73,6 +78,15 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
     page.on('dialog', dialog => dialog.accept().catch(() => {}));
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    // some requests can be held back or failed on purpose (a slow or broken connection)
+    const net = { failSizes: false, slowKeep: 0 };
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+        const url = request.url();
+        if (net.failSizes && url.includes('/api/bangju/addons/asset-sizes')) { request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'DOWN', message: '서버가 바쁩니다' }) }).catch(() => {}); return; }
+        if (net.slowKeep && url.includes('/api/bangju/addons/keep')) { setTimeout(() => request.continue().catch(() => {}), net.slowKeep); return; }
+        request.continue().catch(() => {});
+    });
     async function open() {
         await page.goto(`${base}/?easy`, { waitUntil: 'domcontentloaded' });
         const end = Date.now() + 90000;
@@ -115,6 +129,19 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     await sleep(800);
     await openPanel();
     ok('the panel lists the three modules, and its archive is empty', (await tabs()).startsWith('모듈 3') && (await listed()) === 'm-world,m-style,m-big' && (await keptButton()) === '보관함 0', `${await tabs()} / ${await listed()} / ${await keptButton()}`);
+
+    // --- 그림 크기를 못 읽을 때: 까닭이 나오고, 글 크기와 순서는 그대로
+    net.failSizes = true;
+    await page.select('[data-easy-addons-order]', 'size');
+    const trouble = await until(async () => { const item = await page.$('[data-easy-addons-picture-trouble]'); return item ? page.$eval('[data-easy-addons-picture-trouble]', node => node.textContent.trim()) : ''; }, 8000);
+    const textOnly = await page.$eval(`${row('m-world')} [data-easy-addon-size]`, item => item.parentElement.textContent.replace(/\s+/g, ' ').trim());
+    ok('when the sizes of the pictures cannot be read, the panel says so and why; the size of the text and the order stay', trouble.includes('그림 크기를 읽지 못했습니다') && trouble.includes('서버가 바쁩니다') && /^글 \d+(B|KB)$/.test(textOnly)
+        && (await listed()).startsWith('m-world'), `${trouble} / ${textOnly}`);
+    net.failSizes = false;
+    await page.select('[data-easy-addons-order]', '');
+    await press('[data-easy-addons-close]');
+    await sleep(300);
+    await openPanel();
 
     // --- 용량 정렬: 글 크기 옆에 그림 크기
     await page.select('[data-easy-addons-order]', 'size');
@@ -167,7 +194,10 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     ok('a work\'s page says which of its tied modules are kept (tied by id or by namespace) and that they do nothing; a kept module is not "gone"',
         chipBefore === '묶인 모듈 2개 (없어진 모듈 1개)' && keptChip === '보관 중인 모듈 2개 (작동 안 함)', `${chipBefore} / ${keptChip}`);
     await press('[data-easy-work-kept]');
-    await until(() => page.$('[data-easy-kept-module]'), 6000);
+    // (until the archive's list has come, a shell is shown as "being read", never as lost)
+    const firstSight = await until(() => keptRows(), 6000);
+    await until(async () => (await keptRows()) === 'm-big:shell,m-world:shell', 8000);
+    ok('while the archive\'s list is on its way a shell is shown as being read (or already as kept), never as lost', /^(m-(world|big):(loading|shell),?)+$/.test(firstSight), firstSight);
     ok('pressing it opens the panel on the archive of modules', (await keptRows()) === 'm-big:shell,m-world:shell' && (await page.$eval('[data-easy-addons-kept-toggle]', item => item.getAttribute('aria-pressed'))) === 'true');
     await press('[data-easy-work-clear-gone]');
     const clearAsk = await asked();
@@ -248,6 +278,68 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     const purged = await until(async () => { const now = await db(); return now.modules.length === 2 ? now : null; }, 20000);
     ok('"영구 삭제" asks first and then both the kept record and the shell in the app are gone; the other modules stay', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('껍데기도 같이 지웁니다') && !!purged
         && purged.modules.map(module => module.id).join() === 'm-world,m-big' && (await archive('modules')).length === 0 && (await until(async () => (await keptRows()) === '', 6000)) !== false, purgeAsk);
+
+    // --- 모듈 수정 팝업: 앱의 편집 화면 그대로, 고치는 대로 저장
+    await showKept(false);
+    await press(`${row('m-big')} [data-easy-module-open]`);
+    await sleep(250);
+    await press('[data-easy-module-edit-open]');
+    await until(() => page.$('[data-easy-module-edit]'), 8000);
+    await sleep(400);
+    const editTitle = await page.$eval('[data-easy-module-edit-title]', item => item.textContent.trim());
+    const fields = await page.$$eval('[data-easy-module-edit] input[type="text"], [data-easy-module-edit] textarea', list => list.map(item => item.value));
+    // the first two fields of the app's editor are the name and the description
+    const inputs = await page.$$('[data-easy-module-edit] input[type="text"], [data-easy-module-edit] textarea');
+    const retype = async (field, text) => { await field.focus(); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); if (text) await page.keyboard.type(text); else await page.keyboard.press('Backspace'); };
+    await retype(inputs[0], '그림 많은 모듈 (고침)');
+    await inputs[1].click();
+    await page.keyboard.type('직접 적은 소개글');
+    const edited = await until(async () => { const now = await db(); const module = now.modules.find(item => item.id === 'm-big'); return module.name === '그림 많은 모듈 (고침)' && module.description === '직접 적은 소개글' ? module : null; }, 20000);
+    ok('"수정" opens the app\'s own module editor in a popup with the module\'s name and description; what is typed is saved on the server as it is typed, and nothing else of the module changes',
+        editTitle === '모듈 수정: 그림 많은 모듈' && fields[0] === '그림 많은 모듈' && fields[1] === '' && !!edited && ['id', 'lorebook', 'regex', 'trigger', 'assets', 'customModuleToggle'].every(key => same(edited[key], original('m-big')[key])),
+        `${editTitle} / ${JSON.stringify(fields.slice(0, 2))} / ${edited ? 'saved; other fields that differ: ' + [...new Set([...Object.keys(edited), ...Object.keys(original('m-big'))])].filter(key => !same(edited[key], original('m-big')[key])).map(key => `${key}=${JSON.stringify(edited[key])}`).join(' ') : 'not saved'}`);
+    await page.keyboard.press('Escape');
+    const popupShut = await until(async () => !(await page.$('[data-easy-module-edit]')), 6000);
+    await sleep(300);
+    ok('Esc shuts the popup only: the panel stays open, and the row shows the new name', popupShut && !!(await page.$('[data-easy-addons]'))
+        && (await page.$eval(`${row('m-big')}`, item => item.textContent)).includes('그림 많은 모듈 (고침)'));
+    // (put back as it was, the same way, so that the rest of the checks see the module they know)
+    await press('[data-easy-module-edit-open]');
+    await until(() => page.$('[data-easy-module-edit]'), 8000);
+    await sleep(300);
+    const again = await page.$$('[data-easy-module-edit] input[type="text"], [data-easy-module-edit] textarea');
+    await retype(again[0], '그림 많은 모듈');
+    await retype(again[1], '');
+    // (the app's editor itself writes "hideIcon: false" into a module that had no such field — its checkbox; that is the app's doing, here as in its own screen)
+    const asEdited = { ...original('m-big'), hideIcon: false };
+    await until(async () => same((await db()).modules.find(item => item.id === 'm-big'), asEdited), 20000);
+    await page.keyboard.press('Escape');
+    await until(async () => !(await page.$('[data-easy-module-edit]')), 6000);
+    ok('the module is as it was again after typing the old name and emptying the description (but for the one field the app\'s editor writes by itself)', same((await db()).modules.find(item => item.id === 'm-big'), asEdited));
+    originals['m-big'] = asEdited;
+
+    // --- 옮기는 동안의 진행 표시와 멈추기 (보관함으로 보내는 요청을 일부러 늦춘다)
+    net.slowKeep = 1500;
+    await pick(['m-world', 'm-big']);
+    await press('[data-easy-bulk="archive"]');
+    await asked();
+    await answerYes();
+    const movingText = await until(async () => { const item = await page.$('[data-easy-moving-text]'); return item ? page.$eval('[data-easy-moving-text]', node => node.textContent.trim()) : ''; }, 8000);
+    await press('[data-easy-bulk="stop"]');
+    const stopLabel = await page.$eval('[data-easy-bulk="stop"]', item => item.textContent.trim());
+    await until(async () => !(await page.$('[data-easy-addons-moving]')), 20000);
+    net.slowKeep = 0;
+    const halfway = await until(async () => { const now = await db(); return now.modules.filter(module => module.bangjuKept).length === 1 ? now : null; }, 20000);
+    const halfKept = await archive('modules');
+    ok('while modules move to the archive the panel shows how far it is, and "멈추기" stops after the one in hand: that one is moved, the next is not started',
+        /^0 \/ 2/.test(movingText) && stopLabel === '멈추는 중' && !!halfway && halfKept.length === 1 && halfway.modules.filter(module => !module.bangjuKept).length === 1
+        && same(halfway.modules.find(module => !module.bangjuKept), original(halfway.modules.find(module => !module.bangjuKept).id)), `${movingText} / ${stopLabel} / kept ${halfKept.map(item => item.id).join()}`);
+    // (the one that was moved is brought back, so that the rest of the checks start from two whole modules)
+    await showKept(true);
+    await until(() => page.$('[data-easy-kept-restore]'), 6000);
+    await press('[data-easy-kept-restore]');
+    await until(async () => (await db()).modules.every(module => !module.bangjuKept), 20000);
+    await until(async () => (await archive('modules')).length === 0, 10000);
 
     // --- 플러그인: 업데이트하면 그 전 버전 하나가 보관되고, 되돌릴 수 있다
     await press('[data-easy-addons-tab="plugins"]');

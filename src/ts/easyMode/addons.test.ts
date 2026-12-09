@@ -12,6 +12,7 @@ import {
     archivePluginsQuestion, sameRecord, sizeText, orderRows, orderLabel,
     KEPT_NOTICE, shellOf, isKeptShell, shellChanged, keptModuleState, archiveModulesQuestion, restoreModuleQuestion, purgeModuleQuestion,
     goneTies, pictureNamesOf, picturesOf, rollbackPluginQuestion,
+    inChunks, progressText,
 } from './addons'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { clampHandleY, parseEasyPrefs } from './state.svelte'
@@ -432,5 +433,23 @@ describe('going back to the version before an update', () => {
         expect(ask).toContain('v2.2.3 → v2.2.2')
         expect(ask).toContain('지금 버전은 남지 않습니다')
         expect(rollbackPluginQuestion('x', '', '')).toContain('지금 버전 → 이전 버전')
+    })
+})
+
+describe('many at once', () => {
+    test('a long list is cut into pieces of at most the size, in order, with nothing lost', () => {
+        expect(inChunks([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]])
+        expect(inChunks([1, 2], 5)).toEqual([[1, 2]])
+        expect(inChunks([], 3)).toEqual([])
+        expect(inChunks([1, 2, 3], 0)).toEqual([[1], [2], [3]])
+    })
+
+    test('how far a move is: the count, then the speed and the time left once something was handled', () => {
+        expect(progressText(0, 150, 0)).toBe('0 / 150')
+        expect(progressText(0, 150, 4000)).toBe('0 / 150')
+        expect(progressText(12, 150, 3750)).toBe('12 / 150 · 1초에 3.2개 · 약 44초 남음')
+        expect(progressText(100, 1000, 5000)).toBe('100 / 1000 · 1초에 20개 · 약 45초 남음')
+        expect(progressText(2, 50, 10000)).toBe('2 / 50 · 1개에 5초 · 약 4분 남음')
+        expect(progressText(150, 150, 30000)).toBe('150 / 150 · 1초에 5개')
     })
 })

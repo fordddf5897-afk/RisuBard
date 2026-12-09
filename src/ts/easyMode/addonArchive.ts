@@ -23,7 +23,7 @@ import { forageStorage, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { loadPlugins } from 'src/ts/plugins/plugins.svelte'
 import { collectNestedAssetReferences } from 'src/ts/storage/assetRefs'
 import { deleteModules, deletePlugins, folderState, moveToFolder } from './addonsApply'
-import { isKeptShell, keptModuleState, sameRecord, shellOf, type KeptModuleState } from './addons'
+import { inChunks, isKeptShell, keptModuleState, sameRecord, shellOf, type KeptModuleState } from './addons'
 
 /** A plugin kept in the archive (what the list shows; the code itself stays on the server until it is restored). */
 export interface KeptPlugin {
@@ -67,12 +67,26 @@ export interface ArchiveOutcome {
     failed: { name: string; why: string }[]
     /** Something the user should know although the move itself went through. */
     note?: string
+    /** How many were not started because the user stopped the move. */
+    stopped?: number
+}
+
+/** Watching a long move: told before each item how many are handled, and asked before each one whether to stop. */
+export interface MoveWatch {
+    onProgress?: (handled: number, total: number) => void
+    shouldStop?: () => boolean
 }
 
 /** Moves plugins to the archive, one after another. Never throws: what went wrong is in the outcome, and such a plugin stays in the app. */
-export async function archivePlugins(names: readonly string[]): Promise<ArchiveOutcome> {
+export async function archivePlugins(names: readonly string[], watch: MoveWatch = {}): Promise<ArchiveOutcome> {
     const outcome: ArchiveOutcome = { done: [], failed: [] }
-    for (const name of [...new Set(names)]) {
+    const all = [...new Set(names)]
+    let handled = 0
+    for (const name of all) {
+        // stopping is between two plugins: the one in hand is always finished, and those already moved stay moved
+        if (watch.shouldStop?.()) { outcome.stopped = all.length - handled; break }
+        watch.onProgress?.(handled, all.length)
+        handled += 1
         try {
             const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
             if (!plugin) { outcome.failed.push({ name, why: '앱에 없는 플러그인입니다' }); continue }
@@ -178,9 +192,15 @@ function refsOnlyInText(record: Plain): string[] {
 }
 
 /** Moves the inside of modules to the archive, one after another, leaving a shell in the app. Never throws. */
-export async function archiveModules(ids: readonly string[]): Promise<ArchiveOutcome> {
+export async function archiveModules(ids: readonly string[], watch: MoveWatch = {}): Promise<ArchiveOutcome> {
     const outcome: ArchiveOutcome = { done: [], failed: [] }
-    for (const id of [...new Set(ids)]) {
+    const all = [...new Set(ids)]
+    let handled = 0
+    for (const id of all) {
+        // stopping is between two modules: the one in hand is always finished, and those already moved stay moved
+        if (watch.shouldStop?.()) { outcome.stopped = all.length - handled; break }
+        watch.onProgress?.(handled, all.length)
+        handled += 1
         let shown = id
         try {
             const module = (DBState.db.modules ?? []).find((item) => item.id === id)
@@ -217,6 +237,7 @@ export async function archiveModules(ids: readonly string[]): Promise<ArchiveOut
             outcome.failed.push({ name: shown, why: reason(error) })
         }
     }
+    watch.onProgress?.(handled, all.length)
     if (outcome.done.length) {
         ReloadGUIPointer.update((value) => value + 1)
         try {
@@ -294,15 +315,25 @@ export async function purgeKeptModule(key: string, id: string): Promise<{ ok: bo
     }
 }
 
-/** The sizes of picture files on the server, by file name; null when they could not be asked. A file the server does not have is left out. */
-export async function pictureSizes(names: readonly string[]): Promise<Record<string, number> | null> {
+/** How many file names go into one question about sizes (the server takes up to 100000; many modules of pictures have more than that together). */
+const SIZE_QUESTION = 20000
+
+/**
+ * The sizes of picture files on the server, by file name. A file the server does not have is left out.
+ * Asked in pieces; when a piece cannot be asked, `sizes` is null and `error` says why (nothing is shown as if it were known).
+ */
+export async function pictureSizes(names: readonly string[]): Promise<{ sizes: Record<string, number> | null; error: string }> {
+    const sizes: Record<string, number> = {}
     try {
-        const answer = await ask('/api/bangju/addons/asset-sizes', { names })
-        const sizes = answer.json?.sizes
-        if (answer.status !== 200 || !sizes || typeof sizes !== 'object') return null
-        return sizes as Record<string, number>
-    } catch {
-        return null
+        for (const piece of inChunks(names, SIZE_QUESTION)) {
+            const answer = await ask('/api/bangju/addons/asset-sizes', { names: piece })
+            const got = answer.json?.sizes
+            if (answer.status !== 200 || !got || typeof got !== 'object') return { sizes: null, error: why(answer) }
+            Object.assign(sizes, got as Record<string, number>)
+        }
+        return { sizes, error: '' }
+    } catch (error) {
+        return { sizes: null, error: reason(error) }
     }
 }
 

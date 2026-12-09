@@ -46,7 +46,9 @@ function registerBangjuSizeRoutes(app, { auth, queue, repository, isBlocked, act
         } catch (error) {
             logger?.warn?.('[Bangju size] Could not measure the encoded size', error?.message || error);
         }
-        return { measuredAt: new Date().toISOString(), source, sent, compressed, ...measured };
+        // 앱이 시작할 때 안 쓰는 그림을 스스로 지우는 설정(nodeOnlyAutoCleanAssets). 앱 화면에는 보여 주는 곳이 없어서 여기서 읽기만 해 알려 준다.
+        const autoCleanAssets = database.nodeOnlyAutoCleanAssets === true;
+        return { measuredAt: new Date().toISOString(), source, sent, compressed, autoCleanAssets, ...measured };
     }
 
     app.get('/api/bangju/size', async (req, res) => {
