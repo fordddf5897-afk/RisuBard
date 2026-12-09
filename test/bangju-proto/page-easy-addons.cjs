@@ -424,6 +424,26 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     ok('the biggest first: each row then names its size, the sizes go down the list, and it is not just the app\'s order', noSizesYet === 0 && sizeTexts.length === 4 && sizeNumbers.every((size, at) => size > 0 && (at === 0 || size <= sizeNumbers[at - 1]))
         && orderSize !== orderApp && orderSize.split(',').sort().join() === orderApp.split(',').sort().join() && orderSize.split(',')[0] === bornModule,
         `${orderSize} / ${sizeTexts.join()}`);
+    // the button next to the chooser turns the chosen order round, says so in the chooser, and is remembered; the app's own order cannot be turned
+    await press('[data-easy-addons-flip]');
+    await sleep(250);
+    const orderNameBack = await moduleOrder();
+    const optionsBack = await page.$$eval('[data-easy-addons-order] option', list => list.map(item => item.textContent.trim()).join(' | '));
+    const flipKept = await page.evaluate(() => localStorage.getItem('bangju.easy.addonOrderBackwards'));
+    await page.select('[data-easy-addons-order]', 'size');
+    await sleep(300);
+    const sizeBack = (await sizesShown()).map(inBytes);
+    await page.select('[data-easy-addons-order]', '');
+    await sleep(250);
+    const flipOffForApp = await page.$eval('[data-easy-addons-flip]', item => item.disabled) && (await moduleOrder()) === orderApp;
+    await page.select('[data-easy-addons-order]', 'name');
+    await sleep(250);
+    await press('[data-easy-addons-flip]');
+    await sleep(250);
+    ok('the button next to the chooser turns the chosen order round (and the chooser names it so); it is remembered; the app\'s own order has no other way',
+        orderNameBack === orderName.split(',').reverse().join() && optionsBack === '정렬: 기본 | 이름 거꾸로 | 오래된 추가 | 용량 작은 것' && flipKept === '1'
+        && sizeBack.length === 4 && sizeBack.every((size, at) => at === 0 || size >= sizeBack[at - 1]) && flipOffForApp && (await moduleOrder()) === orderName
+        && (await page.evaluate(() => localStorage.getItem('bangju.easy.addonOrderBackwards'))) === null, `${orderNameBack} / ${optionsBack} / ${flipKept} / ${sizeBack.join()}`);
     // with the list by name, Shift takes the rows between two presses as they are shown (in the app's order it would be all four)
     let orderSpot = await boxAt('m-world');
     await page.mouse.click(orderSpot.x, orderSpot.y);

@@ -8,7 +8,7 @@
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
     //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 버튼을 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
-    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
@@ -19,7 +19,7 @@
     import {
         apiLabel, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, matchesUse, moduleToBotQuestion, moduleWays,
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
-        archivePluginsQuestion, sizeText, orderRows, type AddonOrder,
+        archivePluginsQuestion, sizeText, orderLabel, orderRows, type AddonOrder,
         archiveModulesQuestion, isKeptShell, keptModuleState, pictureNamesOf, picturesOf, purgeModuleQuestion, restoreModuleQuestion, rollbackPluginQuestion,
         type KeptModuleState,
     } from 'src/ts/easyMode/addons'
@@ -74,6 +74,16 @@
         try {
             if (chosen) localStorage.setItem(ORDER_KEY, chosen)
             else localStorage.removeItem(ORDER_KEY)
+        } catch { /* 기억하지 못해도 정렬은 된다 */ }
+    })
+    /** The chosen order turned round (Z→A, the oldest first, the smallest first). Remembered in this browser, like the order. */
+    const BACKWARDS_KEY = 'bangju.easy.addonOrderBackwards'
+    let backwards = $state((() => { try { return localStorage.getItem(BACKWARDS_KEY) === '1' } catch { return false } })())
+    $effect(() => {
+        const turned = backwards
+        try {
+            if (turned) localStorage.setItem(BACKWARDS_KEY, '1')
+            else localStorage.removeItem(BACKWARDS_KEY)
         } catch { /* 기억하지 못해도 정렬은 된다 */ }
     })
     // The size of a module (its text: lore, scripts; not its picture files) or a plugin (its code), as it takes room in the app's save file.
@@ -192,12 +202,14 @@
     const listModules = $derived.by(() => {
         const rows = shownModules
         const chosen = order
-        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeOf(`m:${row.module.id}`, row.module)))
+        const turned = backwards
+        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeOf(`m:${row.module.id}`, row.module), turned))
     })
     const listPlugins = $derived.by(() => {
         const rows = shownPlugins
         const chosen = order
-        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeOf(`p:${row.plugin.name}`, row.plugin)))
+        const turned = backwards
+        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeOf(`p:${row.plugin.name}`, row.plugin), turned))
     })
     const total = $derived(tab === 'modules' ? moduleRows.length : pluginRows.length)
     const shown = $derived(tab === 'modules' ? shownModules.length : shownPlugins.length)
@@ -636,11 +648,16 @@
             {/each}
         </select>
         <select class="easy-addon-select" bind:value={order} aria-label="정렬" title="최근 추가: 앱 목록에 나중에 들어간 것부터(앱은 넣은 날짜를 적어 두지 않습니다). 용량: 앱을 열 때 받는 글 데이터의 크기 순서입니다. 모듈은 그림 파일의 크기를 옆에 따로 적습니다" data-easy-addons-order>
-            <option value="">정렬: 기본</option>
-            <option value="name">이름</option>
-            <option value="new">최근 추가</option>
-            <option value="size">용량 큰 것</option>
+            <option value="">{orderLabel('', false)}</option>
+            <option value="name">{orderLabel('name', backwards)}</option>
+            <option value="new">{orderLabel('new', backwards)}</option>
+            <option value="size">{orderLabel('size', backwards)}</option>
         </select>
+        <button type="button" class="easy-addon-flip" disabled={order === ''} aria-pressed={backwards} aria-label="순서 뒤집기"
+            title={order === '' ? '기본 순서는 뒤집을 수 없습니다. 이름, 최근 추가, 용량 가운데 하나를 고르면 뒤집을 수 있습니다' : backwards ? '순서를 뒤집어 놓았습니다. 누르면 원래대로 돌아갑니다' : '누르면 순서를 뒤집습니다'}
+            data-easy-addons-flip onclick={() => { backwards = !backwards }}>
+            {#if backwards}<ArrowUpIcon size={13} />{:else}<ArrowDownIcon size={13} />{/if}
+        </button>
         {#if tab === 'plugins'}
             <select class="easy-addon-select" bind:value={use} aria-label="쓰는 곳" title="플러그인이 버튼을 넣은 곳으로 가립니다(돌고 있는 플러그인만 압니다)" data-easy-addons-use>
                 <option value="">쓰는 곳: 전체</option>
@@ -952,6 +969,29 @@
         background: var(--color-darkbg);
         color: var(--color-textcolor2);
         font-size: 0.75rem;
+    }
+    .easy-addon-flip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.5rem;
+        height: 1.5rem;
+        flex: none;
+        border: 1px solid var(--color-darkborderc);
+        border-radius: 999px;
+        background: var(--color-darkbg);
+        color: var(--color-textcolor2);
+    }
+    .easy-addon-flip:hover:not(:disabled) {
+        border-color: var(--color-borderc);
+        color: var(--color-textcolor);
+    }
+    .easy-addon-flip[aria-pressed='true'] {
+        border-color: var(--color-borderc);
+        color: var(--color-textcolor);
+    }
+    .easy-addon-flip:disabled {
+        opacity: 0.4;
     }
     .easy-addon {
         display: flex;

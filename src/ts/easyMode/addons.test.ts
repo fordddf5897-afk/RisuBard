@@ -9,7 +9,7 @@ import {
     botToModuleQuestion, countBotToModule, countModuleToBot, deleteModulesQuestion, deletePluginsQuestion, matchesQuery, moduleToBotQuestion,
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
     apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
-    archivePluginsQuestion, sameRecord, sizeText, orderRows,
+    archivePluginsQuestion, sameRecord, sizeText, orderRows, orderLabel,
     KEPT_NOTICE, shellOf, isKeptShell, shellChanged, keptModuleState, archiveModulesQuestion, restoreModuleQuestion, purgeModuleQuestion,
     goneTies, pictureNamesOf, picturesOf, rollbackPluginQuestion,
 } from './addons'
@@ -309,6 +309,18 @@ describe('the order of the list', () => {
 
     test('the biggest first; of the same size, the one that came first in the app stays first', () => {
         expect(orderRows(rows, 'size', nameOf, sizeOf).map(nameOf)).toEqual(['Zeta 10', '가람', '나무', 'zeta 2'])
+    })
+
+    test('each order can be turned round; the app\'s own order has no other way and stays', () => {
+        expect(orderRows(rows, 'size', nameOf, sizeOf, true).map(nameOf)).toEqual(['zeta 2', '나무', '가람', 'Zeta 10'])
+        expect(orderRows(rows, 'new', nameOf, sizeOf, true).map(nameOf)).toEqual(rows.map(nameOf))
+        expect(orderRows(rows, 'name', nameOf, sizeOf, true).map(nameOf)).toEqual(orderRows(rows, 'name', nameOf, sizeOf).map(nameOf).reverse())
+        expect(orderRows(rows, '', nameOf, sizeOf, true).map(nameOf)).toEqual(rows.map(nameOf))
+    })
+
+    test('the chooser names each order the way it is shown', () => {
+        expect(['', 'name', 'new', 'size'].map((order) => orderLabel(order as never, false))).toEqual(['정렬: 기본', '이름', '최근 추가', '용량 큰 것'])
+        expect(['', 'name', 'new', 'size'].map((order) => orderLabel(order as never, true))).toEqual(['정렬: 기본', '이름 거꾸로', '오래된 추가', '용량 작은 것'])
     })
 })
 

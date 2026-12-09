@@ -333,13 +333,26 @@ export type AddonOrder = '' | 'name' | 'new' | 'size'
  * "new": the app keeps no date for a module or a plugin, but it puts each new one at the end of its list,
  * so the list backwards is "the newest first".
  */
-export function orderRows<T>(rows: readonly T[], order: AddonOrder, nameOf: (row: T) => string, sizeOf: (row: T) => number): T[] {
+export function orderRows<T>(rows: readonly T[], order: AddonOrder, nameOf: (row: T) => string, sizeOf: (row: T) => number, backwards = false): T[] {
+    const inOrder = orderedRows(rows, order, nameOf, sizeOf)
+    // `backwards` turns the chosen order round (Z→A, the oldest first, the smallest first). The app's own order has no "other way": it stays.
+    return backwards && order !== '' ? inOrder.reverse() : inOrder
+}
+function orderedRows<T>(rows: readonly T[], order: AddonOrder, nameOf: (row: T) => string, sizeOf: (row: T) => number): T[] {
     if (order === 'name') return [...rows].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ko', { numeric: true, sensitivity: 'base' }))
     if (order === 'new') return [...rows].reverse()
     if (order === 'size') {
         return rows.map((row, at) => ({ row, at, size: sizeOf(row) })).sort((a, b) => b.size - a.size || a.at - b.at).map((item) => item.row)
     }
     return [...rows]
+}
+
+/** What the order chooser calls each order, the usual way and turned round. */
+export function orderLabel(order: AddonOrder, backwards: boolean): string {
+    if (order === 'name') return backwards ? '이름 거꾸로' : '이름'
+    if (order === 'new') return backwards ? '오래된 추가' : '최근 추가'
+    if (order === 'size') return backwards ? '용량 작은 것' : '용량 큰 것'
+    return '정렬: 기본'
 }
 
 // ---- 모듈 보관: 속은 보관함에 맡기고, 앱에는 껍데기를 남긴다 ----
