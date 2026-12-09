@@ -68,6 +68,7 @@
 ## 작은 표지와 "무엇이 큰가" (방주)
 
 - **작은 표지**: 홈의 카드는 표지 원본 대신 서버가 줄여 둔 그림(긴 쪽 640픽셀, WebP)을 받습니다. 서버는 표지마다 처음 한 번만 줄여서 자료 폴더의 `bangju/covers`에 두고, 다음부터는 그 파일을 내줍니다. 원본 그림과 봇은 건드리지 않고, `bangju/covers`는 지워도 다시 만들어지는 캐시입니다. 줄이지 못하는 그림은 원본을 받는 원래 길로 돌아갑니다. 움직이는 그림(GIF 등)은 카드에서 첫 장면만 보이고, 작품 화면에서는 원본이 그대로 나옵니다.
+- **에셋 미리보기의 작은 그림**(`smallCover.ts`의 `previewUrl`, `showOriginalOnError`): 그림을 여러 장 한꺼번에 보여 주는 세 곳 — 모듈 편집 화면의 그림 탭, 봇 편집 화면의 추가 에셋, 그림 뷰어의 격자 — 은 원본 대신 같은 길의 더 작은 그림(`/api/bangju/cover/<이름>?side=256`, 긴 쪽 256픽셀)을 받습니다. 그림이 수백 장인 묶음을 미리 볼 때 원본(한 장에 수 MB)을 다 받지 않습니다. **크게 볼 때(뷰어에서 누른 그림)와 대화 본문 안의 그림은 원본 그대로입니다.** 서버가 줄이지 못하는 그림(깨진 파일, 모르는 형식, 영상·소리)은 원본 주소로 돌아갑니다(한 번만). 움직이는 그림은 미리보기에서 멈춘 그림으로 보입니다. 서버는 크기를 640과 256 둘만 받습니다(모르는 값은 640으로). 두 크기는 `bangju/covers`에 나란히 있고, 지워도 다시 만들어지는 캐시입니다.
 - **무엇이 큰가** (`/bangju/size`, 보관함·업데이트 화면 위쪽에 링크): 앱이 열릴 때마다 받는 저장 파일에서 어느 봇·모듈·프리셋이 자리를 차지하는지 큰 것부터 보여 줍니다. 대화 내용은 여기에 들어 있지 않습니다(채팅을 열 때 따로 받습니다). 이 화면은 읽기만 하고 아무것도 바꾸지 않습니다.
 
 ## 태그
@@ -498,7 +499,7 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 
 ## 기존 파일 연결점
 
-원본을 업데이트할 때 충돌이 날 수 있는 곳은 아래 네 곳뿐입니다. 모두 `easy-mode:` 주석이 붙어 있습니다.
+원본을 업데이트할 때 충돌이 날 수 있는 곳은 아래 일곱 곳뿐입니다. `easy-mode:` 또는 `bangju:` 주석이 붙어 있습니다.
 
 | 파일 | 변경 |
 | --- | --- |
@@ -506,6 +507,9 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 | `src/lib/ChatScreens/ChatScreen.svelte` | import 1줄, 세이브 슬롯/빠른 세이브 이벤트를 듣는 `$effect` 한 블록 |
 | `src/lib/ChatScreens/DefaultChatScreen.svelte` | import 1줄, 메모리 위키 이벤트를 듣는 `$effect` 한 블록 |
 | `src/lib/UI/GUI/SideBarArrow.svelte` | 버튼 두 개에 `data-sidebar-arrow` 속성 |
+| `src/lib/Setting/Pages/Module/ModuleMenu.svelte` | 가져오기 한 줄, 에셋 미리보기 `<img>`의 `src`와 `onerror` (작은 그림으로. `// bangju:` 표시) |
+| `src/lib/SideBars/CharConfig.svelte` | 위와 같음(봇의 추가 에셋 미리보기) |
+| `src/lib/Others/AssetViewer.svelte` | 위와 같음(그림 뷰어의 격자. 크게 보는 그림은 그대로 원본) |
 
 나머지는 전부 새 파일이고, 기존 함수(`changeChar`, `changeChatTo`, `newChatModelDefaults`, `getPainterSession`, 앱 스킨 API, 이름 번역의 `requestChatData`)를 불러 쓰기만 합니다. 원본이 이 함수들의 이름이나 인자를 바꾸면 `pnpm check`가 알려 줍니다.
 

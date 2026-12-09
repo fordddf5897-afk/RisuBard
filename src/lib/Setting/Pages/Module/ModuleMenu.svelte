@@ -25,6 +25,7 @@
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     
     import { DBState } from 'src/ts/stores.svelte';
+    import { previewUrl, showOriginalOnError } from 'src/ts/easyMode/smallCover'; // bangju: 에셋 미리보기는 작은 그림으로
 
     const moduleAssetPageSize = 24
     let submenu = $state(0)
@@ -276,7 +277,7 @@
                                 {:else if assetFileExtensions[assets[1]] === 'mp3'}
                                     <audio controls preload="metadata" class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={assetFilePath[assets[1]]} type="audio/mpeg"></audio>
                                 {:else}
-                                    <img loading="lazy" src={assetFilePath[assets[1]]} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
+                                    <img loading="lazy" src={previewUrl(assetFilePath[assets[1]])} onerror={showOriginalOnError(assetFilePath[assets[1]])} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
                                 {/if}
                             {/if}
                             <TextInput fullwidth marginBottom bind:value={currentModule.assets[i][0]} placeholder="..." />

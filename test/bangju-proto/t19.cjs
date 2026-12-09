@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { client, hex } = require('./h.cjs');
 const Vips = require(path.join(__dirname, '../../node_modules/wasm-vips'));
-const { COVER_SIDE } = require('../../server/node/bangju/cover-routes.cjs');
+const { COVER_SIDE, PREVIEW_SIDE } = require('../../server/node/bangju/cover-routes.cjs');
 const [base, root] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const covers = path.join(root, 'bangju', 'covers');
@@ -75,6 +75,31 @@ const cover = name => `/api/bangju/cover/${hex(name)}`;
     fs.rmSync(covers, { recursive: true, force: true });
     const remade = await api.image(cover('assets/tiny-cover.png'));
     ok('with the kept files deleted, a cover is simply made again', remade.status === 200 && remade.buffer.equals(small.buffer) && cached().length === 1);
+
+    // the smaller size for previews of assets (lists and grids): ?side=256
+    const preview = name => `${cover(name)}?side=${PREVIEW_SIDE}`;
+    const keptBefore = cached().length;
+    const little = await api.image(preview('assets/tall-cover.png'));
+    const littleSize = little.status === 200 ? sizeOf(little.buffer) : {};
+    const coverAgain = await api.image(cover('assets/tall-cover.png'));
+    const coverAgainSize = coverAgain.status === 200 ? sizeOf(coverAgain.buffer) : {};
+    ok('asked for the preview size, the same picture comes back smaller still (256 on its long side), lighter than the cover, under its own tag',
+        PREVIEW_SIDE === 256 && little.status === 200 && little.type === 'image/webp' && littleSize.width === 256 && littleSize.height === 128 && coverAgain.status === 200 && coverAgainSize.width === COVER_SIDE
+        && little.bytes < coverAgain.bytes && little.etag !== coverAgain.etag && little.cache.includes('immutable'), `${littleSize.width}x${littleSize.height} ${little.bytes} bytes vs ${coverAgain.bytes}; ${little.etag} / ${coverAgain.etag}`);
+    ok('both sizes of one picture are kept side by side: making one does not clear the other away', cached().length === keptBefore + 2 && (await api.image(preview('assets/tall-cover.png'))).buffer.equals(little.buffer)
+        && (await api.image(cover('assets/tall-cover.png'))).buffer.equals(coverAgain.buffer) && cached().length === keptBefore + 2, `kept ${keptBefore} → ${cached().length}`);
+    const odd = await Promise.all(['?side=9999', '?side=0', '?side=abc', '?side=256.5', '?side='].map(query => api.image(`${cover('assets/tall-cover.png')}${query}`)));
+    ok('a size that is not one of the two is answered with the cover size, and no file of another size is made', odd.every(answer => answer.status === 200 && answer.buffer.equals(coverAgain.buffer)) && cached().length === keptBefore + 2,
+        odd.map(answer => `${answer.status}:${answer.bytes}`).join(','));
+    const littleBroken = await api.image(preview('assets/broken-cover.png'));
+    const littleGuest = await api.image(preview('assets/tall-cover.png'), { signedIn: false });
+    ok('in the preview size too, a picture that cannot be read gets 404 and a browser that is not signed in gets nothing', littleBroken.status === 404 && littleGuest.status === 401, `${littleBroken.status} ${littleGuest.status}`);
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await api.writeKey('assets/tall-cover.png', picture(800, 800));
+    const littleNew = await api.image(preview('assets/tall-cover.png'));
+    const littleNewSize = littleNew.status === 200 ? sizeOf(littleNew.buffer) : {};
+    ok('when the picture changes, the new preview replaces the old preview only (the cover of the old picture is cleared when the cover is next asked for)', littleNew.status === 200 && littleNewSize.width === 256 && littleNewSize.height === 256
+        && littleNew.etag !== little.etag && cached().length === keptBefore + 2, `${littleNewSize.width}x${littleNewSize.height}, kept ${cached().length}`);
 
     const db = await api.readDb();
     ok('the save file and the bots are as they were', db.status === 200 && db.db.characters.length === 12);

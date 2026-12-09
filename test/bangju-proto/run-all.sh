@@ -99,6 +99,7 @@ if [ -n "$CHROME" ]; then
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "사이트 프롬으로 작품 만들기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-site.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "간편 모드의 옆 창(모듈·플러그인), 봇에 모듈 묶기, 봇↔모듈 만들기, 윗줄 버튼 자리(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-addons.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "모듈 보관함(껍데기)·불러오기·영구 삭제, 플러그인 이전 버전 되돌리기, 없어진 모듈 흔적 지우기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-kept.cjs "$BASE" "$ROOT"; finish
+        start && seeded && check "에셋 미리보기의 작은 그림: 모듈 편집 화면의 그림 탭과 그림 뷰어(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-asset-preview.cjs "$BASE" "$ROOT"; finish
         # (the server in its usual mode here: it tidies up after a move later, as on the NAS)
         start && node seed2.cjs "$BASE" 60 > /dev/null && check "간편 홈의 네 버튼·카드 크기, 들어갈 때의 진행 표시, 간편 홈에서 보관함으로(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-home.cjs "$BASE" "$ROOT" 7995; finish
       else FAILED=$((FAILED + 1)); SUMMARY="$SUMMARY\n  실패  앱 짓기"; echo "=== 앱 짓기: 실패"; tail -30 "$WORK/build.log"; fi
