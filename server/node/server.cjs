@@ -4756,6 +4756,9 @@ require('./bangju/size-routes.cjs').registerBangjuSizeRoutes(app, {
     logger,
 });
 
+// bangju: 채팅에 값이 든 변수의 이름을 봇마다 알려 주는 길(읽기만 함, 값은 내보내지 않음). 코드는 server/node/bangju/에 있다.
+require('./bangju/vars-routes.cjs').registerBangjuVarsRoutes(app, { auth: checkAuth, repository: userDataRepository, dataRoot: savePath, logger });
+
 // bangju: 간편 모드 홈의 작은 표지(E2). 원본 그림은 그대로 두고 줄인 그림을 따로 내준다. 코드는 server/node/bangju/에 있다.
 require('./bangju/cover-routes.cjs').registerBangjuCoverRoutes(app, { sessionAuth: sessionAuthMiddleware, auth: checkAuth, kv: { get: kvGet, updatedAt: kvGetUpdatedAt }, vips: getVips, dataRoot: savePath, logger });
 

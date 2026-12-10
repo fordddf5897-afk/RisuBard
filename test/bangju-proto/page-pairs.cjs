@@ -78,8 +78,12 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
         }
     };
     const write = async (name, kind, value) => {
-        const input = await cellHandle(name, `input[data-kind="${kind}"]`);
-        await input.click();
+        // (the same as clickCell: a row drawn again between finding the box and clicking it is tried again as it is now)
+        let input = null;
+        for (let turn = 0; ; turn++) {
+            try { input = await cellHandle(name, `input[data-kind="${kind}"]`); await input.click(); break; }
+            catch (error) { if (turn >= 3 || !/detached/i.test(String(error))) throw error; await sleep(250); }
+        }
         await page.evaluate(box => box.select(), input);
         await page.keyboard.press('Backspace');
         if (value) await page.keyboard.type(value);

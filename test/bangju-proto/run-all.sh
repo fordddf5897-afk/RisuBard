@@ -45,6 +45,7 @@ start && seeded && check "t18 무엇이 큰가(계산과 서버)" node t18.cjs "
 start && seeded && check "t19 작은 표지" node t19.cjs "$BASE" "$ROOT"; finish
 start BANGJU_COVER_PAUSE_MS=150 BANGJU_COVER_TICKET_MS=1500 && seeded && check "t31 작은 그림을 기다리지 않고 받기(물으면 바로 답, 나가면 만들지 않음), 그림 줄이는 별도 프로그램과 못 쓸 때의 예전 방식" node t31.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t32 이 기기 기억하기(앱의 로그인 쿠키 그대로)와 기억 지우기, 방주 화면의 공용 스크립트" node t32.cjs "$BASE"; finish
+start && seeded && check "t33 채팅에 값이 든 변수의 이름 알려 주기(이름과 개수만, 값은 내보내지 않음, 읽기만 함)" node t33.cjs "$BASE"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -106,6 +107,7 @@ if [ -n "$CHROME" ]; then
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "플러그인 저장 자료를 플러그인과 같이 보관·불러오기(겹치면 먼저 묻기)·영구 삭제(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-stored.cjs "$BASE"; finish
         start && seeded && check "챗봇 AI 한 줄 소개·등장인물, 항목 이름만 보내기: 모델에 가는 글과 넣기 전 확인(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-botintro.cjs "$BASE"; finish
         start && seeded && check "쓰는 작품의 이름으로 Realm에서 찾기, 앱 안의 업데이트 팝업(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-namefind.cjs "$BASE"; finish
+        start && seeded && check "변수를 쓰는 작품 세기: 열어 보지 않은 채팅의 값, 이름만 복사, 읽기만 함(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-varcount.cjs "$BASE"; finish
         # (the server in its usual mode here: it tidies up after a move later, as on the NAS)
         start && node seed2.cjs "$BASE" 60 > /dev/null && check "간편 홈의 네 버튼·카드 크기, 들어갈 때의 진행 표시, 간편 홈에서 보관함으로(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-home.cjs "$BASE" "$ROOT" 7995; finish
       else FAILED=$((FAILED + 1)); SUMMARY="$SUMMARY\n  실패  앱 짓기"; echo "=== 앱 짓기: 실패"; tail -30 "$WORK/build.log"; fi
