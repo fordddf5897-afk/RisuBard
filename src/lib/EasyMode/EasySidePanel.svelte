@@ -1,5 +1,6 @@
 <script lang="ts">
     // 방주: 옆에서 나오는 창의 틀. 윗줄 버튼이 있는 쪽에서 나온다(간편 모드 설정의 "윗줄 버튼 자리").
+    import { modalInFront } from 'src/ts/easyMode/inFront'
     import type { Snippet } from 'svelte'
     import { easyPrefs } from 'src/ts/easyMode/state.svelte'
 
@@ -25,7 +26,8 @@
     let inFrontAtKey = false
     $effect(() => {
         const note = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') inFrontAtKey = Boolean(document.querySelector('.risu-modal-overlay'))
+            // (in front of this panel: one of the app's dialogs or the picture viewer, or the module window this panel opened)
+            if (event.key === 'Escape') inFrontAtKey = modalInFront() || Boolean(document.querySelector('[data-easy-module-edit]'))
         }
         window.addEventListener('keydown', note, true)
         return () => window.removeEventListener('keydown', note, true)

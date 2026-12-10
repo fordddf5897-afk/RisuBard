@@ -3,6 +3,7 @@
     // editors (character settings, chat list) and easy-mode settings.
     import type { Snippet } from 'svelte'
     import { XIcon } from '@lucide/svelte'
+    import { modalInFront } from 'src/ts/easyMode/inFront'
 
     interface Props {
         title: string
@@ -14,12 +15,18 @@
 
     let { title, onClose, children, header, wide = false }: Props = $props()
 
+    // 방주: Esc는 맨 앞의 것만 닫는다. 이 창 위에 앱의 팝업이나 그림 뷰어가 떠 있으면 그것이 Esc를 받고, 이 창은 그대로 남는다.
+    // (그쪽이 먼저 닫힌 뒤에 여기 차례가 오므로, 키가 눌리는 순간에 떠 있었는지를 적어 둔다.)
+    let coveredAtKey = false
+    function noteKey(event: KeyboardEvent) {
+        if (event.key === 'Escape') coveredAtKey = modalInFront()
+    }
     function onKeydown(event: KeyboardEvent) {
-        if (event.key === 'Escape') onClose()
+        if (event.key === 'Escape' && !coveredAtKey) onClose()
     }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydowncapture={noteKey} onkeydown={onKeydown} />
 
 <div class="fixed inset-0 z-40 flex items-stretch justify-center bg-overlay/60 md:items-center md:p-6" role="presentation" data-easy-sheet>
     <button type="button" class="absolute inset-0 hidden cursor-default md:block" aria-label="닫기" onclick={onClose}></button>

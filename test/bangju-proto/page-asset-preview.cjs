@@ -7,6 +7,7 @@
 //   · 줄일 수 없는 그림(깨진 파일)은 원본을 보여 주는지, 작은 그림이 있는 그림의 원본은 받지 않는지
 //   · 중간에 나가면 서버가 나머지를 만들지 않는지, 다시 들어오면 만들어 둔 것은 바로 보이고 이어서 만드는지
 //   · 그림 뷰어에서 눌러 크게 볼 때는 원본을 받는지
+//   · **실제 마우스로**: 모듈 수정 창 위에 뜬 그림 뷰어의 그림·닫기 버튼·휠이 먹는지(창이 바깥 클릭을 막지 않는지), Esc가 맨 앞의 것만 닫는지
 //   · 서버가 새 물음을 모르면(옛 서버) 예전 방식으로 돌아가는지
 // 대화 본문 안의 그림은 여기서 다루지 않는다(원본 그대로다).
 // 사용: node page-asset-preview.cjs <base> <root>   (서버는 BANGJU_COVER_PAUSE_MS=300 으로 띄운다: 그림 한 장에 시간이 걸리는 기계를 흉내 낸다. seed2 자료 12개)
@@ -130,10 +131,49 @@ const MANY = 80;
     ok('while previewing, no original of a picture that has a small version was fetched', !asked.some(at => at.startsWith('/api/asset/') && at !== original('assets/broken.png')), JSON.stringify(asked.filter(at => at.startsWith('/api/asset/') && at !== original('assets/broken.png')).slice(0, 4)));
     ok('pictures far below the screen are not asked for until they are scrolled to', kept() < MANY + 2, `kept ${kept()} of ${MANY + 2}`);
 
-    // --- 크게 보기: 원본
-    await page.evaluate(() => [...document.querySelectorAll('.fixed.inset-0.z-50 .grid button')].find(button => button.querySelector('img[alt="숲"]')).click());
+    // --- 그림 뷰어를 실제 마우스로 쓴다(스크립트로 누르는 것은 "클릭을 막아 둔 화면"에서도 통하므로 여기서는 쓰지 않는다).
+    //     모듈 수정 창이 앱의 팝업 틀이었을 때는 그 틀이 바깥의 클릭을 모두 막아서, 그 위에 뜨는 그림 뷰어의 버튼·그림·스크롤이 먹지 않았다.
+    const centre = (selector, pick) => page.evaluate((query, which) => {
+        const list = [...document.querySelectorAll(query)];
+        const node = which === 'forest' ? list.find(item => item.querySelector('img[alt="숲"]')) : which === 'close' ? list.find(item => item.className.includes('rounded-full')) : list[0];
+        if (!node) return null;
+        const box = node.getBoundingClientRect();
+        const x = box.left + box.width / 2, y = box.top + box.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, reachable: Boolean(hit && node.contains(hit)) };
+    }, selector, pick);
+    const VIEWER = '.fixed.inset-0.z-50';
+    const scrollTop = () => page.evaluate(query => document.querySelector(`${query} .overflow-y-auto`)?.scrollTop ?? -1, VIEWER);
+    const clicksAllowed = await page.evaluate(() => getComputedStyle(document.body).pointerEvents !== 'none');
+    const cellAt = await centre(`${VIEWER} .grid button`, 'forest');
+    await page.mouse.click(cellAt.x, cellAt.y);
     const big = await until(async () => { const list = await pictures('.asset-zoom-track img'); const shown = list.find(item => item.alt === '숲'); return shown && shown.done && shown.width > 0 ? shown : null; }, 20000);
+    ok('with the module window open nothing blocks clicks outside it, and a real mouse press on a picture of the viewer is taken by that picture', clicksAllowed && cellAt.reachable, JSON.stringify(cellAt));
     ok('pressing a picture shows it large from the original (the full size), and only now is the original fetched', !!big && big.src === original('assets/pic-a.png') && big.width === 600 && big.height === 800 && asked.includes(original('assets/pic-a.png')), JSON.stringify(big));
+    await page.keyboard.press('Escape');
+    const backToGrid = await until(async () => !(await page.$('.asset-zoom-track')) && !!(await page.$(`${VIEWER} .grid`)), 5000);
+    const before = await scrollTop();
+    await page.mouse.move(640, 500);
+    await page.mouse.wheel({ deltaY: 700 });
+    const wheeled = await until(async () => (await scrollTop()) > before, 4000);
+    ok('Esc leaves the large picture for the grid, and the mouse wheel scrolls the grid', backToGrid === true && wheeled === true, `scroll ${before} -> ${await scrollTop()}`);
+    await page.keyboard.press('Escape');
+    const viewerShutByKey = await until(async () => !(await page.$(`${VIEWER} .grid`)), 5000);
+    await sleep(300);
+    ok('Esc shuts the viewer only: the module window and the side panel stay', viewerShutByKey === true && !!(await page.$('[data-easy-module-edit]')) && !!(await page.$('[data-easy-addons]')));
+    await openViewer();
+    await until(() => page.$(`${VIEWER} .grid`), 8000);
+    await sleep(400);
+    const closeAt = await centre(`${VIEWER} button`, 'close');
+    await page.mouse.click(closeAt.x, closeAt.y);
+    const viewerShutByMouse = await until(async () => !(await page.$(`${VIEWER} .grid`)), 5000);
+    ok('a real mouse press on the viewer\'s close button shuts the viewer (it is not blocked), and the module window stays', closeAt.reachable && viewerShutByMouse === true && !!(await page.$('[data-easy-module-edit]')), JSON.stringify(closeAt));
+    // inside the module window itself a real mouse works too: its own close button
+    const windowClose = await page.evaluate(() => { const button = document.querySelector('[data-easy-module-edit-window] header button[aria-label="닫기"]'); const box = button.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; });
+    await page.mouse.click(windowClose.x, windowClose.y);
+    const windowShut = await until(async () => !(await page.$('[data-easy-module-edit]')), 5000);
+    await sleep(300);
+    ok('a real mouse press on the module window\'s close button shuts it, and the side panel stays', windowShut === true && !!(await page.$('[data-easy-addons]')));
     ok('no script errors', app.errors.length === 0, app.errors.join(' | '));
     const after = await api.readDb();
     ok('looking at pictures changed nothing in the module', JSON.stringify(after.db.modules.find(item => item.id === 'm-pics').assets) === JSON.stringify(module.assets));
