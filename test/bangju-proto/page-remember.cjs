@@ -54,6 +54,23 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     })) : null;
     ok('"업데이트" opens the update screen in a popup over the page, not in a page of its own', popup === true && !!frame && page.url().endsWith('/bangju/archive'), page.url());
     ok('the screen inside the popup does not ask for the password again, and its links to other pages are hidden', inside === true && insideLooks?.login === false && insideLooks?.links === 0 && insideLooks?.current === true, JSON.stringify(insideLooks));
+    // the words inside can be read whatever the colour scheme (the screen inside paints its own background)
+    const readable = () => {
+        const numbers = text => (String(text).match(/[\d.]+/g) || []).map(Number);
+        const light = ([r, g, b]) => { const part = value => { const v = value / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b); };
+        const back = numbers(getComputedStyle(document.documentElement).backgroundColor);
+        const words = numbers(getComputedStyle(document.querySelector('#main h2') || document.body).color);
+        const a = light(back), b = light(words);
+        return { painted: back.length < 4 || back[3] === 1, ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, back: back.join(), words: words.join() };
+    };
+    const colours = [];
+    for (const scheme of ['dark', 'light']) {
+        await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }]);
+        await sleep(300);
+        colours.push({ scheme, ...(frame ? await frame.evaluate(readable) : { painted: false, ratio: 0 }) });
+    }
+    await page.emulateMediaFeatures([]);
+    ok('the words inside the popup can be read, with a dark and with a light colour scheme', colours.every(item => item.painted && item.ratio >= 4.5), JSON.stringify(colours));
     await page.click('#bangjuUpdatePopupClose');
     const closed = await until(async () => !(await page.$eval('#bangjuUpdatePopup', node => node.open)), 5000);
     const letGo = await until(async () => (await page.$eval('#bangjuUpdateFrame', node => node.src)) === 'about:blank', 5000);

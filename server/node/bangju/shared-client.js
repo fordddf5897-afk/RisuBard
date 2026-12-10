@@ -150,7 +150,8 @@
       const frame = document.createElement('iframe');
       frame.id = 'bangjuUpdateFrame';
       frame.title = '방주 업데이트';
-      frame.style.cssText = 'width:100%;height:calc(88vh - 46px);border:0;display:block;background:#fff;';
+      // (바탕은 칠하지 않는다: 안의 화면이 자기 색 구성에 맞는 바탕을 직접 칠한다)
+      frame.style.cssText = 'width:100%;height:calc(88vh - 46px);border:0;display:block;';
       dialog.append(bar, frame);
       document.body.append(dialog);
       window.addEventListener('message', event => {

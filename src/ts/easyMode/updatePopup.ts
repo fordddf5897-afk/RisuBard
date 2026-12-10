@@ -43,7 +43,8 @@ export function openUpdatePopup(path: string): void {
         const frame = document.createElement('iframe')
         frame.id = UPDATE_FRAME_ID
         frame.title = '방주 업데이트'
-        frame.style.cssText = 'display:block;width:100%;height:calc(88vh - 47px);border:0;background:#fff;'
+        // (no background here: the screen inside paints its own, to go with its own colour scheme)
+        frame.style.cssText = 'display:block;width:100%;height:calc(88vh - 47px);border:0;'
         dialog.append(bar, frame)
         bar.append(title, tab, close)
         document.body.append(dialog)

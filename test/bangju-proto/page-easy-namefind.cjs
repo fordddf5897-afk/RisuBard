@@ -126,6 +126,9 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await press('[data-easy-name-find-apply]');
     const both = await until(async () => (await realmOf(wizard)) === 'kim' && (await realmOf(knight)) === 'lee', 20000);
     const final = await db();
+    const emptyNote = await text('[data-easy-name-find-note]');
+    ok('when no work is left to look up, the box is still there with its name and says so (it does not vanish)', (await text('[data-easy-name-find-title]')) === '이름으로 Realm에서 찾기'
+        && emptyNote.startsWith('Realm 번호가 없고 Realm 아이디 칸이 빈 작품이 0개입니다. 지금 쓰는 작품 가운데에는 이름으로 찾을 것이 없습니다') && emptyNote.includes('보관함 화면의 "이름으로 Realm에서 찾기"'), emptyNote);
     ok('a work checked by hand is written too; a Realm id written before is never touched', twoLabel === '체크한 2개 적기' && both === true && final.characters.find(c => c.name === '적어 둔 봇').extentions.bangjuMakers.realm === 'written-by-hand'
         && !final.characters.find(c => c.name === '번호 있는 봇').extentions?.bangjuMakers?.realm, twoLabel);
 
@@ -141,6 +144,23 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const insideLooks = frame ? await frame.evaluate(() => ({ login: !document.getElementById('login').classList.contains('hidden'), links: [...document.querySelectorAll('header a')].filter(link => getComputedStyle(link).display !== 'none').length, forget: Boolean(document.getElementById('forgetDevice')) })) : null;
     ok('"업데이트 확인" opens the update screen in a popup over the app — no new tab, and the app stays where it was', popup === true && !!frame && (await app.browser.pages()).length === tabsBefore && !!(await page.$('[data-easy-open-update]')), `tabs ${tabsBefore} -> ${(await app.browser.pages()).length}`);
     ok('the screen inside uses the app\'s sign-in (no password asked), and shows no links to other pages', inside === true && insideLooks?.login === false && insideLooks?.links === 0 && insideLooks?.forget === false, JSON.stringify(insideLooks));
+    // the words inside can be read: the screen paints its own background (it used to leave it to the frame, and light words stood on a white frame)
+    const readable = () => {
+        const numbers = text => (String(text).match(/[\d.]+/g) || []).map(Number);
+        const light = ([r, g, b]) => { const part = value => { const v = value / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b); };
+        const back = numbers(getComputedStyle(document.documentElement).backgroundColor);
+        const words = numbers(getComputedStyle(document.querySelector('#main h2') || document.body).color);
+        const a = light(back), b = light(words);
+        return { painted: back.length < 4 || back[3] === 1, ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10, back: back.join(), words: words.join() };
+    };
+    const colours = [];
+    for (const scheme of ['dark', 'light']) {
+        await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }]);
+        await sleep(300);
+        colours.push({ scheme, ...(await frame.evaluate(readable)) });
+    }
+    await page.emulateMediaFeatures([]);
+    ok('the words inside the popup can be read, with a dark and with a light colour scheme: the screen paints its own background', colours.every(item => item.painted && item.ratio >= 4.5), JSON.stringify(colours));
     await page.$eval('#bangju-update-popup [data-bangju-update-close]', item => item.click());
     const closed = await until(async () => !(await page.$eval('#bangju-update-popup', node => node.open)) && (await page.$eval('#bangju-update-frame', node => node.src)) === 'about:blank', 5000);
     ok('"닫기" closes the popup and lets go of the screen inside', closed === true);

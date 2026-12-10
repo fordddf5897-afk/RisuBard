@@ -124,12 +124,20 @@
     onDestroy(() => { stopAsked = true; passOver(looked) })
 </script>
 
-{#if waiting.length > 0 || rows.length > 0 || status || skipped.size > 0}
-    <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-name-find>
-        <p class="text-xs leading-relaxed text-textcolor2" data-easy-name-find-note>
-            Realm 번호가 없고 Realm 아이디 칸이 빈 작품이 {waiting.length}개 있습니다(파일로 넣은 작품). 작품 이름으로 Realm을 검색해 by 뒤의 이름을 찾아 볼 수 있습니다.
-            이름이 완전히 같은 작품만 후보로 보여 드리고, 체크한 것만 적습니다. "찾기"를 누르기 전에는 아무것도 나가지 않고, 나가는 것은 작품 이름뿐입니다.
-        </p>
+<!-- 찾을 작품이 없을 때도 칸은 늘 보인다(어디 있는지 찾을 수 있게, 그리고 왜 할 것이 없는지 알 수 있게). -->
+<div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-name-find>
+        <p class="text-sm font-semibold text-textcolor" data-easy-name-find-title>이름으로 Realm에서 찾기</p>
+        {#if waiting.length > 0 || rows.length > 0}
+            <p class="text-xs leading-relaxed text-textcolor2" data-easy-name-find-note>
+                Realm 번호가 없고 Realm 아이디 칸이 빈 작품이 {waiting.length}개 있습니다(파일로 넣은 작품). 작품 이름으로 Realm을 검색해 by 뒤의 이름을 찾아 볼 수 있습니다.
+                이름이 완전히 같은 작품만 후보로 보여 드리고, 체크한 것만 적습니다. "찾기"를 누르기 전에는 아무것도 나가지 않고, 나가는 것은 작품 이름뿐입니다.
+            </p>
+        {:else}
+            <p class="text-xs leading-relaxed text-textcolor2" data-easy-name-find-note>
+                Realm 번호가 없고 Realm 아이디 칸이 빈 작품이 0개입니다. 지금 쓰는 작품 가운데에는 이름으로 찾을 것이 없습니다{skipped.size > 0 ? '(찾아 보고 넘긴 작품은 아래 버튼으로 다시 찾을 수 있습니다)' : ''}.
+                보관함에 있는 봇은 보관함 화면의 "이름으로 Realm에서 찾기"에서 찾습니다.
+            </p>
+        {/if}
         {#if rows.length > 0}
             <ul class="flex max-h-80 flex-col gap-1.5 overflow-y-auto" data-easy-name-find-list>
                 {#each rows as row (row.chaId)}
@@ -170,5 +178,4 @@
         {#if status}
             <p class="text-xs leading-relaxed text-textcolor" data-easy-name-find-status>{status}</p>
         {/if}
-    </div>
-{/if}
+</div>

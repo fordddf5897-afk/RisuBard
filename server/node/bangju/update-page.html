@@ -6,6 +6,9 @@
 <title>방주 업데이트</title>
 <style>
   :root { color-scheme: light dark; --line: #8883; --soft: #8881; --accent: #3d6fe0; --muted: #808590; --danger: #c0392b; --warn: #b9770e; --good: #1e8449; }
+  /* 바탕과 글자색을 직접 칠한다. 이 화면은 팝업(다른 화면 안의 틀)으로도 뜨는데, 띄운 화면과 색 구성(밝음·어두움)이 같으면
+     브라우저가 틀 안의 바탕을 칠하지 않아서, 띄운 쪽의 바탕색 위에 이 화면의 글자색만 얹혀 글자가 안 보이게 된다. */
+  html { background: Canvas; color: CanvasText; }
   * { box-sizing: border-box; }
   body { font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; margin: 0 auto; padding: 12px 12px 48px; max-width: 780px; }
   header { display: flex; align-items: baseline; gap: 12px; margin: 2px 0 10px; }
