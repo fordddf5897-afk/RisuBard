@@ -86,6 +86,28 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     ok('a previous version without its code is refused', noScript.status === 400, String(noScript.status));
     await api.post('/api/bangju/addons/drop', { kind: 'plugins', key: archived.json.key });
 
+    // --- 플러그인이 저장해 둔 자료(plugin-stored): 플러그인 이름으로 가리고, 같은 이름의 플러그인과 같은 열쇠를 쓴다
+    const storedRecord = { name: '도구', stored: { 'tool:save': '가'.repeat(5000), 'tool:opt': { b: 2, a: [1, 2, 3] }, 'tool:zero': 0, 'tool:none': null }, owners: { 'tool:save': { plugin: '도구', updatedAt: 11 }, 'tool:opt': { plugin: '도구', updatedAt: 12 } } };
+    const storedKept = await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: '도구', record: storedRecord });
+    const storedList = await api.get('/api/bangju/addons?kind=plugin-stored');
+    const storedBack = await api.get(`/api/bangju/addons/record?kind=plugin-stored&key=${storedKept.json.key}`);
+    ok('what a plugin stored is kept under the plugin\'s name with the same key as the plugin, and comes back value for value', storedKept.status === 200 && storedKept.json.key === archived.json.key && storedKept.json.count === 4
+        && storedList.json.items.length === 1 && storedList.json.items[0].name === '도구' && storedList.json.items[0].count === 4 && storedList.json.items[0].bytes > 15000
+        && JSON.stringify(storedBack.json.record) === JSON.stringify(storedRecord) && files('plugin-stored').length === 1, storedList.text);
+    const storedTwice = await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: '도구', record: { name: '도구', stored: { other: 1 } } });
+    const storedOver = await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: '도구', record: { name: '도구', stored: { other: 1 }, owners: {} }, replace: true });
+    ok('stored data is not written over unless that is asked for', storedTwice.status === 409 && storedOver.status === 200 && storedOver.json.count === 1 && files('plugin-stored').length === 1, `${storedTwice.status} ${storedOver.status}`);
+    const storedBad = [
+        await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: 'x', record: { name: 'x' }, replace: true }),
+        await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: 'x', record: { name: 'x', stored: ['a'] }, replace: true }),
+        await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: 'x', record: { name: 'y', stored: {} }, replace: true }),
+        await api.post('/api/bangju/addons/keep', { kind: 'plugin-stored', name: '', record: { name: '', stored: {} }, replace: true }),
+    ];
+    ok('stored data without its keys and values, under another name or under no name is refused', storedBad.every(answer => answer.status === 400) && files('plugin-stored').length === 1, storedBad.map(answer => answer.status).join());
+    const storedGone = await api.post('/api/bangju/addons/drop', { kind: 'plugin-stored', key: storedKept.json.key });
+    const storedMissing = await api.get(`/api/bangju/addons/record?kind=plugin-stored&key=${storedKept.json.key}`);
+    ok('dropping stored data takes only that away', storedGone.status === 200 && storedMissing.status === 404 && files('plugin-stored').length === 0 && files('plugin-previous').length === 1, `${storedGone.status} ${storedMissing.status}`);
+
     // --- 그림 크기
     const png = size => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), crypto.randomBytes(size - 4)]);
     const wrote = [await api.writeKey('assets/forest.png', png(1500)), await api.writeKey('assets/tower.webp', png(700)), await api.writeKey('assets/only-in-text.png', png(300)), await api.writeKey('assets/lonely.png', png(900))];

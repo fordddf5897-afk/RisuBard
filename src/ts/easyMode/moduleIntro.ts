@@ -4,6 +4,7 @@
 //      (moduleIntro.test.ts가 글을 그대로 붙들고 있다).
 //   2. introMaterial()이 만드는 "모듈 내용의 일부" — 사용자에게 말한 그대로: 모듈 이름, 정규식과 트리거의 개수,
 //      로어북 항목의 이름들, 내용의 앞부분. 합쳐서 INTRO_MATERIAL_LIMIT 글자를 넘지 않는다.
+//      "항목 이름만 보내기"를 켜면 내용의 앞부분은 보내지 않는다(이름, 개수, 항목 이름들만 간다).
 // 답은 여기서 어디에도 적지 않는다. 화면이 보여 주고, 사용자가 넣겠다고 할 때만 모듈의 설명 칸에 넣는다.
 
 export const MODULE_INTRO_PROMPT = `아래는 캐릭터 챗봇 프로그램에서 쓰는 "모듈"(여러 봇에 덧붙여 쓰는 설정 묶음)의 내용 일부입니다. 이 모듈이 무엇을 하는지 한국어로 2~3문장의 소개글을 써 주세요.
@@ -33,14 +34,17 @@ const entryName = (entry: LoreLike): string => text(entry.comment).trim() || tex
  * and the beginning of their content — cut so that the whole never passes `limit` characters. Nothing else of the
  * module goes out (no pictures, no scripts, no settings).
  */
-export function introMaterial(module: ModuleLike, limit = INTRO_MATERIAL_LIMIT): string {
+export function introMaterial(module: ModuleLike, limit = INTRO_MATERIAL_LIMIT, namesOnly = false): string {
     const entries = (Array.isArray(module.lorebook) ? module.lorebook : []).filter((entry): entry is LoreLike => Boolean(entry) && typeof entry === 'object')
     const lines = [`모듈 이름: ${text(module.name).trim() || '(이름 없음)'}`, `정규식 ${count(module.regex)}개, 트리거 ${count(module.trigger)}개`]
     const names = entries.map(entryName).filter(Boolean)
     let listed = names.join(', ')
-    if (listed.length > NAMES_LIMIT) listed = `${listed.slice(0, NAMES_LIMIT)} …`
+    // with names only, the names may take the whole room (there is no content after them)
+    const namesRoom = namesOnly ? Math.max(0, limit - lines.join('\n').length - 40) : NAMES_LIMIT
+    if (listed.length > namesRoom) listed = `${listed.slice(0, namesRoom)} …`
     lines.push(`로어북 항목 ${entries.length}개의 이름: ${listed || '(이름 없음)'}`)
     let out = lines.join('\n')
+    if (namesOnly) return out.slice(0, limit)
     const withContent = entries.filter((entry) => text(entry.content).trim())
     if (!withContent.length) return out.slice(0, limit)
     out += '\n내용의 앞부분:'
@@ -54,10 +58,10 @@ export function introMaterial(module: ModuleLike, limit = INTRO_MATERIAL_LIMIT):
 }
 
 /** What the model receives: the approved text, then the part of the module. Nothing else. */
-export function introMessages(module: ModuleLike): IntroMessage[] {
+export function introMessages(module: ModuleLike, namesOnly = false): IntroMessage[] {
     return [
         { role: 'system', content: MODULE_INTRO_PROMPT },
-        { role: 'user', content: introMaterial(module) },
+        { role: 'user', content: introMaterial(module, INTRO_MATERIAL_LIMIT, namesOnly) },
     ]
 }
 

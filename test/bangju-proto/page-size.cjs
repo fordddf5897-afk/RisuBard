@@ -14,7 +14,15 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     const api = await client(base).login();
     const read = await api.readDb();
     const modules = [{ name: '아주 큰 모듈', id: 'big-module', description: '', lorebook: [{ key: '', comment: '큰 항목', content: '가'.repeat(900000), mode: 'normal', insertorder: 100, alwaysActive: false, secondkey: '', selective: false }] }, { name: '작은 모듈', id: 'small-module', description: '' }];
-    const patched = await api.patchDb([{ op: 'add', path: '/modules', value: modules }], serverHash(read.db));
+    // what plugins stored: two keys of a plugin that is in the app, one of a plugin that is gone, one with no owner (its name is markup)
+    const storedData = { 'halo:save': 'h'.repeat(300000), 'halo:opt': 'small', 'gone:data': 'g'.repeat(100000), '<img src=x onerror="window.__ran=2">': 'o'.repeat(50000) };
+    const storedOwners = { 'halo:save': { plugin: 'halo', updatedAt: 1 }, 'halo:opt': { plugin: 'halo', updatedAt: 2 }, 'gone:data': { plugin: 'gone-plugin', updatedAt: 3 } };
+    const patched = await api.patchDb([
+        { op: 'add', path: '/modules', value: modules },
+        { op: 'add', path: '/plugins', value: [{ name: 'halo', displayName: 'HALO <b>플러그인</b>', script: '//@name halo', realArg: {}, arguments: {}, version: '3.0', enabled: false }] },
+        { op: 'add', path: '/pluginCustomStorage', value: storedData },
+        { op: 'add', path: '/pluginStorageMeta', value: storedOwners },
+    ], serverHash(read.db));
     ok('a big module is put in for the test', patched.status === 200, `status ${patched.status} ${patched.text || ''}`);
 
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
@@ -58,6 +66,17 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     ok('opened, the group lists its items biggest first', moduleRows.join(',') === '아주 큰 모듈,작은 모듈', moduleRows.join(','));
     ok('settings and the rest are a closed section of their own', (await text('#rest summary')).startsWith('설정과 그 밖의 것'), await text('#rest summary'));
 
+    // what plugins stored: its own closed section, by plugin and by key
+    ok('what plugins stored has a closed section of its own, with its count and size', (await text('#storedSummary')).startsWith('4개 · ') && !(await page.$eval('#storedDetails', node => node.open)), await text('#storedSummary'));
+    await page.$eval('#storedDetails summary', node => node.click());
+    const ownerRows = await page.$$eval('#storedOwners .row .name', list => list.map(node => node.textContent.trim()));
+    ok('it is summed by plugin, biggest first: the plugin in the app, the plugin that is gone, and what has no owner', ownerRows.length === 3 && ownerRows[0].startsWith('HALO <b>플러그인</b>') && ownerRows[0].includes('2개')
+        && ownerRows[1].startsWith('gone-plugin') && ownerRows[1].includes('지금 앱에 없는 플러그인') && ownerRows[2].startsWith('주인 모름'), ownerRows.join(' | '));
+    const itemRows = await page.$$eval('#storedItems .row .name', list => list.map(node => node.textContent.trim()));
+    ok('its keys are listed biggest first with their owner, as plain text', itemRows.length === 4 && itemRows[0].startsWith('halo:save') && itemRows[2].startsWith('<img src=x') && itemRows[2].includes('주인 모름')
+        && !(await page.evaluate(() => window.__ran)) && !(await page.$('#stored img, #stored .name b')), itemRows.join(' | '));
+    ok('the stored values themselves are never on the page', !(await page.evaluate(() => document.body.innerHTML.includes('hhhhhhhh'))));
+
     // names are shown as text, never run as markup
     const read2 = await api.readDb();
     const renamed = await api.patchDb([{ op: 'replace', path: '/modules/1/name', value: '<img src=x onerror="window.__ran=1"><b>굵게</b>' }], serverHash(read2.db));
@@ -67,7 +86,7 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     ok('the foot says when it was measured', (await text('#foot')).includes('에 잼'), await text('#foot'));
 
     const after = await api.readDb();
-    ok('looking changed nothing in the save file', serverHash(after.db) === serverHash((await api.readDb()).db) && after.db.modules.length === 2 && after.db.characters.length === 12);
+    ok('looking changed nothing in the save file', serverHash(after.db) === serverHash((await api.readDb()).db) && after.db.modules.length === 2 && after.db.characters.length === 12 && Object.keys(after.db.pluginCustomStorage).length === 4);
     ok('no script error on the page', errors.length === 0, errors.join(' | '));
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/size.png`, fullPage: true });
     await browser.close();

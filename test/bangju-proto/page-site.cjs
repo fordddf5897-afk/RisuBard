@@ -408,9 +408,9 @@ function png(red, green, blue) {
 
     // K1 in the archive page: the same mark and a button to see only those (the bot is stored like any other)
     await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
-    await page.type('#password', 'test1234');
-    await page.click('#loginButton');
+    // this browser has the app open and signed in: the archive page goes by the same sign-in cookie and does not ask for the password
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length > 0, { timeout: 15000 });
+    ok('in a browser where the app is signed in, the archive page opens without asking for the password', await page.$eval('#login', box => box.classList.contains('hidden')) && await page.$eval('#password', input => input.value === ''));
     const siteRows = await until(() => page.$$eval('#list .row', rows => rows.filter(row => row.querySelector('.tags .site')).map(row => row.querySelector('.name').textContent).join()), 15000);
     const button = await page.$eval('#siteOnly', item => (item.classList.contains('hidden') ? '(hidden)' : item.textContent));
     // (the button is among the options: 옵션 is unfolded first, the way a person does)

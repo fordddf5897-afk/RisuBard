@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, CopyPlusIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, CopyPlusIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
@@ -14,7 +14,9 @@
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
     import { makersLine } from 'src/ts/easyMode/makers'
-    import { easyPrefs, openEasyAddons } from 'src/ts/easyMode/state.svelte'
+    import { easyIntro, easyPrefs, openEasyAddons, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
+    import { BOT_MATERIAL_LIMIT, CAST_SHOWN, castMaterial, castSendingLine, type CastPerson } from 'src/ts/easyMode/botIntro'
+    import { askBotCast, askBotLine } from 'src/ts/easyMode/botIntroAsk'
     import { botToModuleQuestion, countBotToModule, goneTies, isKeptShell } from 'src/ts/easyMode/addons'
     import { clearGoneTies, makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
 
@@ -134,6 +136,58 @@
         saveWorkEdit(chara.chaId)
     }
 
+    // ---- 방주: AI 한 줄 소개·등장인물. 보조 모델에 가는 글은 botIntro.ts의 승인받은 지시문과 작품 설정의 일부뿐이다.
+    //      답은 보여 주기만 하고, 사용자가 넣겠다고 할 때만 작품에 넣는다. ----
+    let aiOpen = $state(false)
+    let ai = $state<{ kind: 'line' | 'cast'; busy: boolean; text: string; people: CastPerson[]; error: string } | null>(null)
+    let aiStopper: AbortController | null = null
+    let castOpen = $state(false)
+    const cast = $derived(chara ? readEasyMeta(chara).cast ?? [] : [])
+    // what would go to the model for the cast (worked out only while the box is open)
+    const castInfo = $derived(aiOpen && chara ? castMaterial(chara, BOT_MATERIAL_LIMIT, easyIntro.namesOnly) : null)
+    async function askAi(kind: 'line' | 'cast') {
+        if (!chara || ai?.busy) return
+        const stopper = new AbortController()
+        aiStopper = stopper
+        ai = { kind, busy: true, text: '', people: [], error: '' }
+        const bot = $state.snapshot(chara) as object
+        const outcome = kind === 'line' ? await askBotLine(bot, stopper.signal) : await askBotCast(bot, stopper.signal, easyIntro.namesOnly)
+        // (stopped, or the page moved on: this answer is not shown)
+        if (aiStopper !== stopper || !ai?.busy || ai.kind !== kind) return
+        ai = { kind, busy: false, text: 'text' in outcome && outcome.ok ? outcome.text : '', people: 'people' in outcome && outcome.ok ? outcome.people : [], error: outcome.ok ? '' : outcome.error }
+    }
+    function dropAi() {
+        aiStopper?.abort()
+        aiStopper = null
+        ai = null
+    }
+    async function useAi() {
+        const now = ai
+        if (!chara || !now || now.busy || now.error) return
+        if (now.kind === 'line') {
+            if (!now.text) return
+            const before = readEasyMeta(chara).subtitle?.trim() ?? ''
+            if (before && before !== now.text && !await alertConfirm(`지금 한 줄 소개를 AI가 쓴 것으로 바꿉니다.\n\n지금: ${before}\n\n바꿀까요?`)) return
+            chara.extentions = withEasyMeta(chara.extentions, { subtitle: now.text })
+            saveWorkEdit(chara.chaId)
+            ai = null
+            notifySuccess('한 줄 소개에 넣었습니다.')
+            return
+        }
+        if (!now.people.length) return
+        if (cast.length && !await alertConfirm(`지금 적혀 있는 등장인물 ${cast.length}명을 새로 받은 ${now.people.length}명으로 바꿉니다.\n\n바꿀까요?`)) return
+        chara.extentions = withEasyMeta(chara.extentions, { cast: now.people.map((person) => ({ name: person.name, note: person.note })) })
+        saveWorkEdit(chara.chaId)
+        ai = null
+        notifySuccess(`등장인물 ${now.people.length}명을 넣었습니다.`)
+    }
+    async function clearCast() {
+        if (!chara || !cast.length) return
+        if (!await alertConfirm(`이 작품에 적어 둔 등장인물 ${cast.length}명을 지웁니다.\n\n작품의 설정(로어북, 설명)은 그대로입니다. 지울까요?`)) return
+        chara.extentions = withEasyMeta(chara.extentions, { cast: undefined })
+        saveWorkEdit(chara.chaId)
+    }
+
     async function editSubtitle() {
         if (!chara) return
         const current = readEasyMeta(chara).subtitle ?? ''
@@ -242,7 +296,77 @@
                         <CopyPlusIcon size={12} class="shrink-0" />
                         모듈로 만들기
                     </button>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor" aria-expanded={aiOpen} data-easy-work-ai-open onclick={() => { aiOpen = !aiOpen; if (!aiOpen) dropAi() }}>
+                        <SparklesIcon size={12} class="shrink-0" />
+                        AI 소개
+                    </button>
                 </div>
+
+                <!-- 방주: 보조 모델에게 한 줄 소개와 등장인물을 부탁한다. 답은 먼저 보여 주고, 넣겠다고 할 때만 넣는다. -->
+                {#if aiOpen}
+                    <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-3 text-xs" data-easy-work-ai>
+                        <p class="text-textcolor2">보조 모델에게 부탁합니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 작품에 넣습니다.</p>
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={Boolean(ai?.busy)} data-easy-work-ai-line onclick={() => askAi('line')}>한 줄 소개 받기</button>
+                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={Boolean(ai?.busy) || castInfo?.from === 'none'} data-easy-work-ai-cast onclick={() => askAi('cast')}>등장인물 받기</button>
+                            <label class="inline-flex items-center gap-1 text-textcolor2" title="켜면 등장인물을 받을 때 로어북 항목의 내용은 보내지 않고 이름만 보냅니다. 모델이 내용 때문에 거절할 때 씁니다.">
+                                <input type="checkbox" checked={easyIntro.namesOnly} data-easy-work-ai-names-only onchange={(event) => setIntroNamesOnly(event.currentTarget.checked)} />
+                                항목 이름만 보내기
+                            </label>
+                        </div>
+                        <p class="mt-2 text-textcolor2" data-easy-work-ai-sending>
+                            한 줄 소개: 작품 이름, 설명의 앞부분, 첫 메시지의 앞부분을 보냅니다(합쳐서 6,000자까지).<br />
+                            등장인물: 작품 이름과 {castInfo ? castSendingLine(castInfo, easyIntro.namesOnly) : ''} (합쳐서 6,000자까지. 첫 메시지와 대화는 보내지 않습니다.)
+                        </p>
+                        {#if ai}
+                            <div class="mt-2 rounded-md border border-darkborderc p-2" data-easy-work-ai-box data-easy-work-ai-kind={ai.kind}>
+                                {#if ai.busy}
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="min-w-0 flex-1 text-textcolor2">보조 모델의 답을 기다리는 중입니다.</span>
+                                        <button type="button" class="shrink-0 rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-stop onclick={dropAi}>그만</button>
+                                    </div>
+                                {:else if ai.error}
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="min-w-0 flex-1 break-words text-textcolor2" data-easy-work-ai-error>{ai.kind === 'line' ? '한 줄 소개' : '등장인물'}를 받지 못했습니다: {ai.error}</span>
+                                        <button type="button" class="shrink-0 rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" onclick={dropAi}>닫기</button>
+                                    </div>
+                                {:else}
+                                    <p class="text-textcolor2">보조 모델이 쓴 {ai.kind === 'line' ? '한 줄 소개' : `등장인물 ${ai.people.length}명`}입니다. 아직 어디에도 넣지 않았습니다.</p>
+                                    {#if ai.kind === 'line'}
+                                        <p class="mt-1 whitespace-pre-wrap break-words text-sm text-textcolor" data-easy-work-ai-text>{ai.text}</p>
+                                    {:else}
+                                        <ul class="mt-1 max-h-60 space-y-0.5 overflow-y-auto text-sm text-textcolor" data-easy-work-ai-people>
+                                            {#each ai.people as person, at (at)}
+                                                <li class="break-words"><span class="font-medium">{person.name}</span>{#if person.note}{' '}<span class="text-textcolor2">— {person.note}</span>{/if}</li>
+                                            {/each}
+                                        </ul>
+                                    {/if}
+                                    <div class="mt-2 flex flex-wrap gap-2">
+                                        <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-use onclick={useAi}>{ai.kind === 'line' ? '한 줄 소개에 넣기' : '등장인물에 넣기'}</button>
+                                        <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-drop onclick={dropAi}>버리기</button>
+                                    </div>
+                                {/if}
+                            </div>
+                        {/if}
+                    </div>
+                {/if}
+
+                {#if cast.length}
+                    <section class="mt-6" data-easy-work-cast>
+                        <h2 class="mb-2 text-base font-bold">등장인물 <span class="text-xs font-normal text-textcolor2">{cast.length}명</span></h2>
+                        <ul class="space-y-1 text-sm leading-relaxed">
+                            {#each (castOpen ? cast : cast.slice(0, CAST_SHOWN)) as person, at (at)}
+                                <li class="break-words" data-easy-work-cast-person><span class="font-medium">{person.name}</span>{#if person.note}{' '}<span class="text-textcolor2">— {person.note}</span>{/if}</li>
+                            {/each}
+                        </ul>
+                        <div class="mt-1 flex flex-wrap gap-4">
+                            {#if cast.length > CAST_SHOWN}
+                                <button type="button" class="text-sm font-medium text-primary" data-easy-work-cast-more onclick={() => { castOpen = !castOpen }}>{castOpen ? '접기' : `더 보기 (${cast.length - CAST_SHOWN}명)`}</button>
+                            {/if}
+                            <button type="button" class="text-sm text-textcolor2 hover:text-textcolor" data-easy-work-cast-clear onclick={clearCast}>등장인물 지우기</button>
+                        </div>
+                    </section>
+                {/if}
 
                 {#if chara.creatorNotes?.trim()}
                     <section class="mt-6">

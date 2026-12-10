@@ -359,6 +359,7 @@
   <div class="top-row">
     <h1>방주 보관함</h1>
     <a href="/bangju/size">무엇이 큰가</a>
+    <a href="/bangju/update">업데이트</a>
     <a href="/">앱 열기</a>
   </div>
   <div class="top-row hidden" id="searchRow">
@@ -700,6 +701,7 @@
   <div class="actions"><button type="button" id="folderCancel">닫기</button><button type="button" id="folderApply" class="primary">적용</button></div>
 </dialog>
 
+<script src="/bangju/shared.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -772,18 +774,32 @@
       }
       const json = await response.json();
       if (!json.token) throw new Error('비밀번호가 맞지 않습니다.');
-      token = json.token;
-      setInterval(renewToken, 3 * 60 * 1000);
-      $('login').classList.add('hidden');
-      $('main').classList.remove('hidden');
-      $('searchRow').classList.remove('hidden');
-      await refresh();
-      startHistory();
-      await showLastRun();
-      await loadUndo();
+      await enter(json.token);
+      if (remembering) await remembering.afterLogin(json.token);
     } catch (error) { $('loginError').textContent = error.message; }
     finally { signingIn = false; $('loginButton').disabled = false; }
   }
+  // 로그인표를 받아 들어간다(비밀번호로 받았든, 기억된 브라우저라 서버가 내줬든 같다).
+  let renewing = 0;
+  async function enter(newToken) {
+    const before = token;
+    token = newToken;
+    $('login').classList.add('hidden');
+    $('main').classList.remove('hidden');
+    $('searchRow').classList.remove('hidden');
+    try { await refresh(); }
+    catch (error) {
+      // 들어가지 못했다: 비밀번호 칸으로 돌아간다.
+      token = before;
+      if (!before) { $('login').classList.remove('hidden'); $('main').classList.add('hidden'); $('searchRow').classList.add('hidden'); }
+      throw error;
+    }
+    if (!renewing) renewing = setInterval(renewToken, 3 * 60 * 1000);
+    startHistory();
+    await showLastRun();
+    await loadUndo();
+  }
+  let remembering = null;
 
   async function refresh() {
     const [list, named] = await Promise.all([call('/api/bangju/archive'), call('/api/bangju/names').catch(() => null)]);
@@ -4435,6 +4451,11 @@
 
   $('recheckButton').addEventListener('click', recheck);
   $('loginButton').addEventListener('click', login);
+  // "이 기기 기억하기"(기억된 브라우저면 비밀번호 없이 들어간다)와, "업데이트"를 팝업 창으로 띄우기.
+  if (window.bangjuShared) {
+    remembering = window.bangjuShared.attachLogin({ enter });
+    window.bangjuShared.popupUpdateLinks(() => token);
+  }
   $('password').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.repeat) login(); });
   for (const [id, name] of [['tabActive', 'active'], ['tabArchived', 'archived'], ['tabTrash', 'trash']]) {
     $(id).addEventListener('click', () => visit(() => { switchTab(name); noteEdit(''); render(); }));

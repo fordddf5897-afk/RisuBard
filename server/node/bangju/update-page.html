@@ -38,6 +38,8 @@
   .steps > li { margin: 8px 0; }
   .warn { color: var(--danger); font-weight: 600; }
   .hidden { display: none !important; }
+  /* 팝업 안에 떠 있을 때: 다른 화면으로 가는 링크는 감춘다(팝업을 띄운 화면이 그 일을 한다) */
+  body.embedded header a { display: none; }
 </style>
 </head>
 <body>
@@ -63,6 +65,7 @@
   <p class="note" id="foot"></p>
 </div>
 
+<script src="/bangju/shared.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -92,16 +95,22 @@
       }
       const json = await response.json();
       if (!json.token) throw new Error('비밀번호가 맞지 않습니다.');
-      token = json.token;
-      const answer = await fetch('/api/bangju/update/info', { headers: { 'risu-auth': token } });
-      if (!answer.ok) throw new Error('설치본 정보를 읽지 못했습니다 (' + answer.status + ').');
-      info = await answer.json();
-      $('login').classList.add('hidden');
-      $('main').classList.remove('hidden');
-      await show();
+      await enter(json.token);
+      if (remembering) await remembering.afterLogin(json.token);
     } catch (error) { $('loginError').textContent = error.message; }
     finally { signingIn = false; $('loginButton').disabled = false; }
   }
+  // 로그인표를 받아 들어간다(비밀번호로 받았든, 기억된 브라우저라 서버가 내줬든, 팝업을 띄운 화면이 건네줬든 같다).
+  async function enter(newToken) {
+    const answer = await fetch('/api/bangju/update/info', { headers: { 'risu-auth': newToken } });
+    if (!answer.ok) throw new Error('설치본 정보를 읽지 못했습니다 (' + answer.status + ').');
+    token = newToken;
+    info = await answer.json();
+    $('login').classList.add('hidden');
+    $('main').classList.remove('hidden');
+    await show();
+  }
+  const remembering = window.bangjuShared ? window.bangjuShared.attachLogin({ enter }) : null;
 
   // GitHub에서 읽는 것은 공개 정보뿐이라 로그인 없이 읽는다.
   async function github(url) {

@@ -43,6 +43,24 @@ describe('asking the sub model for a module\'s introduction', () => {
         expect(introMaterial(big, 300).length).toBeLessThanOrEqual(300)
     })
 
+    test('with names only, the content of the entries is not sent: the name, the counts and the entry names go', () => {
+        const module = { name: '세계관', lorebook: [lore('왕국', '왕국의 비밀스러운 내용'), lore('', '열쇠로 불리는 항목의 내용', '열쇠말')], regex: [1], trigger: [] }
+        expect(introMaterial(module, INTRO_MATERIAL_LIMIT, true)).toBe('모듈 이름: 세계관\n정규식 1개, 트리거 0개\n로어북 항목 2개의 이름: 왕국, 열쇠말')
+        const messages = introMessages(module, true)
+        expect(messages).toHaveLength(2)
+        expect(messages[0]).toEqual({ role: 'system', content: MODULE_INTRO_PROMPT })
+        expect(messages[1].content).not.toContain('비밀스러운')
+        expect(messages[1].content).not.toContain('내용의 앞부분')
+        // without it the content goes, as before
+        expect(introMessages(module)[1].content).toContain('왕국의 비밀스러운 내용')
+        // many names: they may take the whole room, and the whole still never passes the limit
+        const many = { name: '큰 모듈', lorebook: Array.from({ length: 2000 }, (_, at) => lore(`항목${at}`, '내용')), regex: [], trigger: [] }
+        const sent = introMaterial(many, INTRO_MATERIAL_LIMIT, true)
+        expect(sent.length).toBeLessThanOrEqual(INTRO_MATERIAL_LIMIT)
+        expect(sent.length).toBeGreaterThan(INTRO_MATERIAL_LIMIT - 100)
+        expect(sent).not.toContain('내용의 앞부분')
+    })
+
     test('the answer is taken as it is, without the blanks around it; nothing but blanks is nothing', () => {
         expect(readIntroAnswer('  숲과 탑의 세계관 모듈입니다.\n')).toBe('숲과 탑의 세계관 모듈입니다.')
         expect(readIntroAnswer('   ')).toBe('')

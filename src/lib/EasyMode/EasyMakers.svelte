@@ -13,6 +13,7 @@
     import { realmCandidates } from 'src/ts/easyMode/realmFill'
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
     import { alertTOS } from 'src/ts/alert'
+    import EasyNameFind from './EasyNameFind.svelte'
 
     interface Props {
         /** chaId: write just this work's two values. */
@@ -229,5 +230,7 @@
                 {/if}
             </div>
         {/if}
+        <!-- 방주: Realm 번호가 없는 작품을 이름으로 찾기(누를 때만, 체크한 것만 적는다) -->
+        <EasyNameFind />
     </div>
 {/if}

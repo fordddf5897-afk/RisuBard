@@ -8,7 +8,11 @@
 //         ② 앱에 같은 이름의 플러그인이 없을 때만 그 기록을 그대로 넣는다(있던 폴더가 남아 있으면 그 폴더로)
 //         ③ 앱이 서버에 저장한 것을 확인한다
 //         ④ 그 뒤에야 보관함에서 지운다. 저장을 확인하지 못하면 보관함의 것은 남긴다(둘 다 있어도 잃는 것은 없다).
-// 플러그인이 저장해 둔 자기 설정값(pluginCustomStorage)은 앱이 지우지 않으므로 그대로 앱에 남아, 불러오면 다시 쓰인다.
+// 플러그인이 앱에 저장해 둔 자료(pluginCustomStorage) 가운데 그 플러그인이 주인으로 기록된 것은 같이 보관함에 맡긴다(종류 plugin-stored):
+//   맡기기: 플러그인 기록을 맡긴 뒤에 저장 자료를 보내고, 다시 읽어 같은지 보고, 플러그인을 앱에서 뺀 다음에야 앱의 저장 자료를 뺀다.
+//           저장 자료를 맡기지 못했거나 뺀 것의 저장을 확인하지 못하면 저장 자료는 앱에 그대로 둔다(플러그인만 보관된다. 예전과 같은 모습이다).
+//   불러오기: 앱에 없는 열쇠는 그대로 넣는다. 앱에 지금 다른 값이 있는 열쇠가 있으면 먼저 묻는다(보관해 둔 값 / 앱의 값).
+//   주인이 기록되지 않은 자료는 누구 것인지 알 수 없으므로 옮기지 않는다.
 //
 // 모듈은 통째로 빼지 않는다. 속(로어북, 정규식, 트리거 …)만 보관함에 맡기고 앱에는 껍데기(이름, 고유 번호, 그림 이름표)를 남긴다:
 //   - 그림 이름표가 앱에 남아 있어서, 앱과 서버의 어떤 정리(파일 정리 버튼, 봇을 지울 때의 정리, 자동 정리)도 그 그림을 지우지 않는다.
@@ -23,7 +27,7 @@ import { forageStorage, requestImmediateSave } from 'src/ts/globalApi.svelte'
 import { loadPlugins } from 'src/ts/plugins/plugins.svelte'
 import { collectNestedAssetReferences } from 'src/ts/storage/assetRefs'
 import { deleteModules, deletePlugins, folderState, moveToFolder } from './addonsApply'
-import { inChunks, isKeptShell, keptModuleState, sameRecord, shellOf, type KeptModuleState } from './addons'
+import { inChunks, isKeptShell, keptModuleState, sameRecord, shellOf, storedAgainst, storedOf, withStored, withoutStored, type KeptModuleState } from './addons'
 
 /** A plugin kept in the archive (what the list shows; the code itself stays on the server until it is restored). */
 export interface KeptPlugin {
@@ -36,6 +40,8 @@ export interface KeptPlugin {
     archivedAt: number
     folder: string
     bytes: number
+    /** What the plugin had stored in the app, kept with it (absent when it had stored nothing that is recorded as its own). */
+    stored?: { count: number; bytes: number }
 }
 
 type Answer = { status: number; json: Record<string, unknown> | null }
@@ -54,12 +60,30 @@ const why = (answer: Answer) => (typeof answer.json?.message === 'string' ? answ
 /** The plugins kept in the archive; null when the list could not be read. */
 export async function listKeptPlugins(): Promise<{ items: KeptPlugin[]; broken: number } | null> {
     try {
-        const answer = await ask('/api/bangju/addons?kind=plugins')
+        const [answer, storedAnswer] = await Promise.all([ask('/api/bangju/addons?kind=plugins'), ask('/api/bangju/addons?kind=plugin-stored')])
         if (answer.status !== 200 || !Array.isArray(answer.json?.items)) return null
-        return { items: answer.json.items as KeptPlugin[], broken: Array.isArray(answer.json.broken) ? answer.json.broken.length : 0 }
+        // stored data kept with a plugin has the same key (both are told apart by the plugin's name)
+        const stored = new Map<string, { count: number; bytes: number }>()
+        if (storedAnswer.status === 200 && Array.isArray(storedAnswer.json?.items)) {
+            for (const item of storedAnswer.json.items as { key: string; count: number; bytes: number }[]) stored.set(item.key, { count: Number(item.count) || 0, bytes: Number(item.bytes) || 0 })
+        }
+        const items = (answer.json.items as KeptPlugin[]).map((item) => (stored.has(item.key) ? { ...item, stored: stored.get(item.key) } : item))
+        return { items, broken: Array.isArray(answer.json.broken) ? answer.json.broken.length : 0 }
     } catch {
         return null
     }
+}
+
+/** How much the given plugins have stored in the app that is recorded as their own (asked before they go to the archive). */
+export function storedOfPlugins(names: readonly string[]): { count: number; bytes: number } {
+    let count = 0
+    let bytes = 0
+    for (const name of new Set(names)) {
+        const mine = storedOf(DBState.db.pluginCustomStorage, DBState.db.pluginStorageMeta, name)
+        count += mine.count
+        if (mine.count) bytes += new Blob([JSON.stringify(mine.stored)]).size
+    }
+    return { count, bytes }
 }
 
 export interface ArchiveOutcome {
@@ -81,6 +105,8 @@ export interface MoveWatch {
 export async function archivePlugins(names: readonly string[], watch: MoveWatch = {}): Promise<ArchiveOutcome> {
     const outcome: ArchiveOutcome = { done: [], failed: [] }
     const all = [...new Set(names)]
+    const notes: string[] = []
+    let storedMoved = 0
     let handled = 0
     for (const name of all) {
         // stopping is between two plugins: the one in hand is always finished, and those already moved stay moved
@@ -105,12 +131,54 @@ export async function archivePlugins(names: readonly string[], watch: MoveWatch 
                 outcome.failed.push({ name, why: '보관함에 적힌 것이 보낸 것과 달라서 옮기지 않았습니다' })
                 continue
             }
+            // what the plugin stored in the app goes with it: sent, read back, and only then taken out of the app
+            const shown = typeof plugin.displayName === 'string' && plugin.displayName ? plugin.displayName : name
+            const mine = storedOf(DBState.db.pluginCustomStorage, DBState.db.pluginStorageMeta, name)
+            let storedKept = false
+            if (mine.count) {
+                const storedRecord = JSON.parse(JSON.stringify({ name, stored: mine.stored, owners: mine.owners })) as Record<string, unknown>
+                try {
+                    // a copy left from an earlier time has no plugin beside it any more (this plugin was not in the archive a moment ago): it is replaced
+                    const keptStored = await ask('/api/bangju/addons/keep', { kind: 'plugin-stored', name, record: storedRecord, replace: true })
+                    const storedBack = keptStored.status === 200 ? await ask(`/api/bangju/addons/record?kind=plugin-stored&key=${key}`) : null
+                    if (storedBack && storedBack.status === 200 && sameRecord(storedBack.json?.record, storedRecord)) storedKept = true
+                    else {
+                        if (keptStored.status === 200) { try { await ask('/api/bangju/addons/drop', { kind: 'plugin-stored', key }) } catch { /* told below */ } }
+                        notes.push(`"${shown}"의 저장 자료 ${mine.count}개는 보관함에 맡기지 못해 앱에 그대로 두었습니다(${keptStored.status === 200 ? '적힌 것이 보낸 것과 다릅니다' : why(keptStored)}).`)
+                    }
+                } catch (error) {
+                    notes.push(`"${shown}"의 저장 자료 ${mine.count}개는 보관함에 맡기지 못해 앱에 그대로 두었습니다(${error instanceof Error ? error.message : String(error)}).`)
+                }
+            }
             await deletePlugins([name])
             outcome.done.push(name)
+            if (storedKept) {
+                const keys = Object.keys(mine.stored)
+                const next = withoutStored(DBState.db.pluginCustomStorage, DBState.db.pluginStorageMeta, keys)
+                DBState.db.pluginCustomStorage = next.storage
+                DBState.db.pluginStorageMeta = next.meta as never
+                try {
+                    await requestImmediateSave({ flushServer: true, rejectOnFailure: true })
+                    storedMoved += keys.length
+                } catch (error) {
+                    // the save is not confirmed: the data goes back into the app (the copy in the archive is the same data, and is taken away again)
+                    DBState.db.pluginCustomStorage ??= {}
+                    DBState.db.pluginStorageMeta ??= {}
+                    for (const storedKey of keys) {
+                        if (storedKey in DBState.db.pluginCustomStorage) continue
+                        DBState.db.pluginCustomStorage[storedKey] = mine.stored[storedKey]
+                        DBState.db.pluginStorageMeta[storedKey] = mine.owners[storedKey]
+                    }
+                    try { await ask('/api/bangju/addons/drop', { kind: 'plugin-stored', key }) } catch { /* a copy that stays is the same data */ }
+                    notes.push(`"${shown}"의 저장 자료는 앱에서 뺀 것의 저장을 확인하지 못해 앱에 그대로 두었습니다(${error instanceof Error ? error.message : String(error)}).`)
+                }
+            }
         } catch (error) {
             outcome.failed.push({ name, why: error instanceof Error ? error.message : String(error) })
         }
     }
+    if (storedMoved) notes.unshift(`저장 자료 ${storedMoved}개도 같이 옮겼습니다.`)
+    if (notes.length) outcome.note = notes.join(' ')
     return outcome
 }
 
@@ -118,10 +186,15 @@ export interface RestoreOutcome {
     ok: boolean
     name: string
     message: string
+    /** Nothing was done yet: stored data kept with the plugin meets other values in the app, and the user has to say which stay. */
+    storedAsk?: { total: number; differ: number }
 }
 
-/** Brings one kept plugin back into the app, as it was. Never throws. */
-export async function restorePlugin(key: string): Promise<RestoreOutcome> {
+/**
+ * Brings one kept plugin back into the app, as it was, with what it had stored. Never throws.
+ * `choice` says what happens to stored keys that hold another value in the app now: without it, such a meeting is only reported (`storedAsk`).
+ */
+export async function restorePlugin(key: string, choice?: 'kept' | 'current'): Promise<RestoreOutcome> {
     let name = ''
     try {
         const got = await ask(`/api/bangju/addons/record?kind=plugins&key=${key}`)
@@ -131,6 +204,25 @@ export async function restorePlugin(key: string): Promise<RestoreOutcome> {
         const shown = typeof record.displayName === 'string' && record.displayName ? record.displayName : name
         if ((DBState.db.plugins ?? []).some((item) => item.name === name)) {
             return { ok: false, name, message: `앱에 같은 이름의 플러그인("${shown}")이 이미 있어 불러오지 않았습니다. 앱의 것을 지우거나 보관한 뒤에 다시 해 주세요.` }
+        }
+        // what the plugin had stored, kept beside it under the same key
+        let keptStored: { stored?: unknown; owners?: unknown } | null = null
+        const storedGot = await ask(`/api/bangju/addons/record?kind=plugin-stored&key=${key}`)
+        if (storedGot.status === 200 && storedGot.json?.record) keptStored = storedGot.json.record as { stored?: unknown; owners?: unknown }
+        else if (storedGot.status !== 404) return { ok: false, name, message: `"${shown}"와(과) 같이 보관한 저장 자료를 읽지 못해 불러오지 않았습니다: ${why(storedGot)}` }
+        let storedPut = 0
+        let storedLeft = 0
+        if (keptStored) {
+            const against = storedAgainst(DBState.db.pluginCustomStorage, keptStored.stored)
+            const total = against.missing.length + against.same.length + against.differ.length
+            if (against.differ.length && !choice) return { ok: false, name: shown, message: '', storedAsk: { total, differ: against.differ.length } }
+            const next = withStored(DBState.db.pluginCustomStorage, DBState.db.pluginStorageMeta, keptStored, choice ?? 'current')
+            if (next.put) {
+                DBState.db.pluginCustomStorage = next.storage
+                DBState.db.pluginStorageMeta = next.meta as never
+            }
+            storedPut = next.put
+            storedLeft = next.left
         }
         DBState.db.plugins = [...(DBState.db.plugins ?? []), record as never]
         const folderId = typeof got.json?.folderId === 'string' ? got.json.folderId : ''
@@ -143,8 +235,14 @@ export async function restorePlugin(key: string): Promise<RestoreOutcome> {
         await loadPlugins()
         const dropped = await ask('/api/bangju/addons/drop', { kind: 'plugins', key })
         const state = record.enabled === true ? '켜진 채로' : '꺼진 채로'
-        if (dropped.status !== 200) return { ok: true, name, message: `"${shown}"을(를) ${state} 불러왔습니다. 보관함의 것은 지우지 못해 남아 있습니다(${why(dropped)}).` }
-        return { ok: true, name, message: `"${shown}"을(를) ${state} 불러왔습니다. 설정값도 그대로입니다.` }
+        let storedNote = ''
+        if (keptStored) {
+            // the stored data is in the app now (or the user chose the app's values): its copy in the archive goes too
+            try { await ask('/api/bangju/addons/drop', { kind: 'plugin-stored', key }) } catch { /* a copy that stays is replaced the next time this plugin is kept */ }
+            storedNote = ` 같이 보관한 저장 자료 ${storedPut}개도 돌려놓았습니다.${storedLeft ? ` ${storedLeft}개는 앱에 있던 값을 그대로 두었습니다.` : ''}`
+        }
+        if (dropped.status !== 200) return { ok: true, name, message: `"${shown}"을(를) ${state} 불러왔습니다.${storedNote} 보관함의 것은 지우지 못해 남아 있습니다(${why(dropped)}).` }
+        return { ok: true, name, message: `"${shown}"을(를) ${state} 불러왔습니다. 설정값도 그대로입니다.${storedNote}` }
     } catch (error) {
         return { ok: false, name, message: `불러오지 못했습니다: ${error instanceof Error ? error.message : String(error)}` }
     }
@@ -152,7 +250,12 @@ export async function restorePlugin(key: string): Promise<RestoreOutcome> {
 
 /** Throws a kept plugin away for good. */
 export async function purgeKeptPlugin(key: string): Promise<boolean> {
-    try { return (await ask('/api/bangju/addons/drop', { kind: 'plugins', key })).status === 200 } catch { return false }
+    try {
+        if ((await ask('/api/bangju/addons/drop', { kind: 'plugins', key })).status !== 200) return false
+        // what it had stored goes with it (there may be none)
+        try { await ask('/api/bangju/addons/drop', { kind: 'plugin-stored', key }) } catch { /* a copy that stays is replaced the next time a plugin of this name is kept */ }
+        return true
+    } catch { return false }
 }
 
 // ---- 모듈 ----

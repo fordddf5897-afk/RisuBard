@@ -304,12 +304,13 @@ function inKeyOrder(value: unknown): unknown {
 }
 
 /** Asked before plugins go to the archive. */
-export function archivePluginsQuestion(names: readonly string[], on: number): string {
+export function archivePluginsQuestion(names: readonly string[], on: number, stored?: { count: number; bytes: number }): string {
     const lines = [
         `플러그인 ${names.length}개를 보관함으로 옮깁니다: ${namesLine(names)}`,
         '',
         '앱에서는 빠집니다. 코드와 설정값, 켜짐 여부는 그대로 NAS의 보관함에 남고, 이 창의 "보관함"에서 다시 불러올 수 있습니다.',
     ]
+    if (stored && stored.count > 0) lines.push(`이 플러그인들이 앱에 저장해 둔 자료 ${stored.count}개(${sizeText(stored.bytes)})도 같이 보관함으로 옮깁니다. 불러오면 같이 돌아옵니다. 주인이 기록되지 않은 자료는 옮기지 않고 앱에 그대로 둡니다.`)
     if (on) lines.push(`이 가운데 ${on}개는 지금 켜져 있습니다. 옮기면 바로 내려갑니다(불러오면 켜진 채로 돌아옵니다).`)
     lines.push('', '옮길까요?')
     return lines.join('\n')
@@ -510,4 +511,85 @@ export function progressText(handled: number, total: number, elapsedMs: number):
     const seconds = Math.ceil(left / perSecond)
     const remaining = seconds >= 90 ? `약 ${Math.round(seconds / 60)}분 남음` : `약 ${seconds}초 남음`
     return `${head} · ${speed} · ${remaining}`
+}
+
+// ---- 플러그인이 저장해 둔 자료 (pluginCustomStorage) ----
+// 플러그인들은 자기 설정과 자료를 앱의 한 곳(열쇠 → 값)에 같이 넣어 둔다. 누가 넣었는지는 새 방식(V3)으로 쓴 것에만 기록된다(pluginStorageMeta).
+// 방주는 주인이 기록된 것만 그 플러그인의 것으로 본다. 기록이 없는 것은 누구 것인지 알 수 없으므로 건드리지 않는다.
+
+export type StoredOwners = Record<string, { plugin: string; updatedAt: number }>
+export interface StoredOfPlugin {
+    stored: Record<string, unknown>
+    owners: StoredOwners
+    count: number
+}
+
+const asMap = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {})
+const sameValue = (a: unknown, b: unknown): boolean => {
+    try { return JSON.stringify(inKeyOrder(a)) === JSON.stringify(inKeyOrder(b)) } catch { return false }
+}
+
+/** What one plugin stored: the keys recorded as written by it that are in the store now. */
+export function storedOf(storage: unknown, meta: unknown, plugin: string): StoredOfPlugin {
+    const store = asMap(storage)
+    const owners: StoredOwners = {}
+    const stored: Record<string, unknown> = {}
+    if (!plugin) return { stored, owners, count: 0 }
+    for (const [key, record] of Object.entries(asMap(meta))) {
+        const owner = record as { plugin?: unknown; updatedAt?: unknown } | null
+        if (!owner || owner.plugin !== plugin || !Object.prototype.hasOwnProperty.call(store, key)) continue
+        stored[key] = store[key]
+        owners[key] = { plugin, updatedAt: Number(owner.updatedAt) || 0 }
+    }
+    return { stored, owners, count: Object.keys(stored).length }
+}
+
+/** The store and its owner records without the given keys. New objects: what was given is not changed. */
+export function withoutStored(storage: unknown, meta: unknown, keys: readonly string[]): { storage: Record<string, unknown>; meta: Record<string, unknown> } {
+    const gone = new Set(keys)
+    const keep = (value: unknown) => Object.fromEntries(Object.entries(asMap(value)).filter(([key]) => !gone.has(key)))
+    return { storage: keep(storage), meta: keep(meta) }
+}
+
+/** How kept stored data stands against the store now: not there, there with the same value, there with another value. */
+export function storedAgainst(storage: unknown, kept: unknown): { missing: string[]; same: string[]; differ: string[] } {
+    const store = asMap(storage)
+    const out = { missing: [] as string[], same: [] as string[], differ: [] as string[] }
+    for (const [key, value] of Object.entries(asMap(kept))) {
+        if (!Object.prototype.hasOwnProperty.call(store, key)) out.missing.push(key)
+        else if (sameValue(store[key], value)) out.same.push(key)
+        else out.differ.push(key)
+    }
+    return out
+}
+
+/**
+ * The store with kept data put back. A key that is not in the store is put in. A key that is there with another value:
+ * 'kept' writes the kept value over it, 'current' leaves what the app holds. New objects: what was given is not changed.
+ */
+export function withStored(storage: unknown, meta: unknown, kept: { stored?: unknown; owners?: unknown }, choice: 'kept' | 'current'): { storage: Record<string, unknown>; meta: Record<string, unknown>; put: number; left: number } {
+    const nextStorage = { ...asMap(storage) }
+    const nextMeta = { ...asMap(meta) }
+    const owners = asMap(kept.owners)
+    const against = storedAgainst(storage, kept.stored)
+    const writing = choice === 'kept' ? [...against.missing, ...against.differ] : against.missing
+    const stored = asMap(kept.stored)
+    for (const key of writing) {
+        nextStorage[key] = stored[key]
+        if (owners[key]) nextMeta[key] = owners[key]
+    }
+    return { storage: nextStorage, meta: nextMeta, put: writing.length, left: choice === 'kept' ? 0 : against.differ.length }
+}
+
+/** The choices when a kept plugin's stored data meets other values in the app (the last one is "do not restore"). */
+export const STORED_CHOICES = ['보관해 둔 값으로 바꾸고 불러오기', '앱에 지금 있는 값을 두고 불러오기', '불러오지 않기'] as const
+
+/** Shown above those choices. */
+export function restoreStoredQuestion(name: string, total: number, differ: number): string {
+    return `"${name}"와(과) 같이 보관해 둔 저장 자료 ${total}개 가운데 ${differ}개는, 앱에 지금 다른 값이 들어 있습니다(보관한 뒤에 다시 쓰인 값입니다). 어느 쪽을 남길까요? 고르지 않은 쪽의 ${differ}개 값은 사라집니다.`
+}
+
+/** One line for a kept plugin's row: what went to the archive with it. */
+export function keptStoredLine(count: number, bytes: number): string {
+    return count > 0 ? `저장 자료 ${count}개 · ${sizeText(bytes)}도 같이 보관됨` : ''
 }

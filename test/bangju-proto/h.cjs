@@ -95,8 +95,10 @@ function client(base, password = 'test1234') {
         async image(url, { signedIn = true, etag = '', header = false } = {}) {
             const r = await rfetch(`${base}${url}`, { headers: { ...(signedIn ? (header ? headers() : { cookie }) : {}), ...(etag ? { 'if-none-match': etag } : {}) } });
             const buffer = Buffer.from(await r.arrayBuffer());
-            return { status: r.status, type: r.headers.get('content-type') || '', etag: r.headers.get('etag') || '', cache: r.headers.get('cache-control') || '', bytes: buffer.length, buffer };
+            return { status: r.status, type: r.headers.get('content-type') || '', etag: r.headers.get('etag') || '', cache: r.headers.get('cache-control') || '', made: r.headers.get('x-bangju-made') || '', bytes: buffer.length, buffer };
         },
+        // the session cookie an <img> request carries (for a test that sends such a request itself, to cut it off midway)
+        sessionCookie: () => cookie,
         // the headers of a signed-in request (for a test that fetches something itself, such as a download)
         signed: (extra = {}) => headers(extra),
         async get(url) {

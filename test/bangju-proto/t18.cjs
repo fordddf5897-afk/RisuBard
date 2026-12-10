@@ -47,6 +47,22 @@ const start = () => execSync(`${path.join(__dirname, 'srv.sh')} ${port} ${root} 
         && !JSON.stringify(measured).includes('secret-value') && !JSON.stringify(measured).includes('zzzz'), JSON.stringify(measured.rest));
     ok('the total is the sum of the parts', measured.bytes === measured.bots.bytes + measured.groups.reduce((sum, group) => sum + group.bytes, 0) + measured.rest.bytes);
 
+    // what plugins stored (pluginCustomStorage), opened up by key and by owner
+    const kept = measureDatabase({
+        characters: [],
+        plugins: [{ name: 'halo', displayName: 'HALO 플러그인', script: 'x' }, { name: 'quiet', script: 'y' }],
+        pluginCustomStorage: { 'halo:save': 'h'.repeat(9000), 'halo:opt': { a: 1 }, 'gone:data': 'g'.repeat(5000), 'old-key': 'o'.repeat(3000), 'secret': 'stored-secret-value' },
+        pluginStorageMeta: { 'halo:save': { plugin: 'halo', updatedAt: 1 }, 'halo:opt': { plugin: 'halo', updatedAt: 2 }, 'gone:data': { plugin: 'gone-plugin', updatedAt: 3 }, 'never-written': { plugin: 'halo', updatedAt: 4 } },
+    });
+    const owners = Object.fromEntries(kept.stored.owners.map(owner => [owner.plugin, owner]));
+    ok('stored plugin data is counted by key, the biggest first', kept.stored.count === 5 && kept.stored.items[0].key === 'halo:save' && kept.stored.items[0].bytes === 9002 + 'halo:save'.length
+        && kept.stored.bytes === kept.stored.items.reduce((sum, item) => sum + item.bytes, 0), JSON.stringify(kept.stored.items.map(item => [item.key, item.bytes])));
+    ok('each key is given to the plugin recorded as its owner; a key with no record has no owner', owners.halo?.count === 2 && owners.halo.name === 'HALO 플러그인' && owners.halo.installed === true
+        && owners['gone-plugin']?.count === 1 && owners['gone-plugin'].installed === false && owners['']?.count === 2 && owners[''].name === '', JSON.stringify(kept.stored.owners));
+    ok('the stored data is the opened-up pluginCustomStorage, not counted twice, and its values are never shown', kept.rest.items.some(item => item.key === 'pluginCustomStorage')
+        && kept.bytes === kept.bots.bytes + kept.groups.reduce((sum, group) => sum + group.bytes, 0) + kept.rest.bytes && !JSON.stringify(kept).includes('stored-secret-value'));
+    ok('a save file with no stored plugin data has an empty list', measured.stored.count === 0 && measured.stored.owners.length === 0 && measured.stored.items.length === 0);
+
     // conversations are not part of what the app receives on opening: a server copy that still holds them is measured as names only
     const heavy = JSON.parse(JSON.stringify(database));
     heavy.characters[1].chats = [full('c2', 'a'), full('c3', 'b')];

@@ -10,6 +10,7 @@ import {
     moduleWays, rangeBetween, splitIds, toggleId, waysText, withIds,
     apiLabel, matchesUse, pluginUse, reconcileSeen, shortDate,
     archivePluginsQuestion, sameRecord, sizeText, orderRows, orderLabel,
+    storedOf, withoutStored, storedAgainst, withStored, restoreStoredQuestion, keptStoredLine, STORED_CHOICES,
     KEPT_NOTICE, shellOf, isKeptShell, shellChanged, keptModuleState, archiveModulesQuestion, restoreModuleQuestion, purgeModuleQuestion,
     goneTies, pictureNamesOf, picturesOf, rollbackPluginQuestion,
     inChunks, progressText,
@@ -451,5 +452,69 @@ describe('many at once', () => {
         expect(progressText(100, 1000, 5000)).toBe('100 / 1000 · 1초에 20개 · 약 45초 남음')
         expect(progressText(2, 50, 10000)).toBe('2 / 50 · 1개에 5초 · 약 4분 남음')
         expect(progressText(150, 150, 30000)).toBe('150 / 150 · 1초에 5개')
+    })
+})
+
+describe('what a plugin stored in the app (pluginCustomStorage)', () => {
+    const storage = { 'halo:save': 'big', 'halo:opt': { b: 2, a: 1 }, 'other:x': 'x', 'old-key': 'no owner', 'halo:zero': 0 }
+    const meta = {
+        'halo:save': { plugin: 'halo', updatedAt: 10 }, 'halo:opt': { plugin: 'halo', updatedAt: 20 }, 'halo:zero': { plugin: 'halo', updatedAt: 30 },
+        'other:x': { plugin: 'other', updatedAt: 40 }, 'halo:never': { plugin: 'halo', updatedAt: 50 },
+    }
+
+    test('only the keys recorded as written by that plugin, and only those that are in the store', () => {
+        const mine = storedOf(storage, meta, 'halo')
+        expect(mine.count).toBe(3)
+        expect(mine.stored).toEqual({ 'halo:save': 'big', 'halo:opt': { b: 2, a: 1 }, 'halo:zero': 0 })
+        expect(mine.owners).toEqual({ 'halo:save': { plugin: 'halo', updatedAt: 10 }, 'halo:opt': { plugin: 'halo', updatedAt: 20 }, 'halo:zero': { plugin: 'halo', updatedAt: 30 } })
+        // a key with no owner record belongs to nobody: it is never taken
+        expect(Object.keys(storedOf(storage, meta, 'nobody').stored)).toEqual([])
+        expect(storedOf(storage, meta, '').count).toBe(0)
+        expect(storedOf(undefined, undefined, 'halo').count).toBe(0)
+        expect(storedOf([], 'x', 'halo').count).toBe(0)
+    })
+
+    test('taking keys out leaves the others and changes nothing that was given', () => {
+        const before = JSON.stringify([storage, meta])
+        const next = withoutStored(storage, meta, ['halo:save', 'halo:opt', 'halo:zero'])
+        expect(next.storage).toEqual({ 'other:x': 'x', 'old-key': 'no owner' })
+        expect(next.meta).toEqual({ 'other:x': { plugin: 'other', updatedAt: 40 }, 'halo:never': { plugin: 'halo', updatedAt: 50 } })
+        expect(JSON.stringify([storage, meta])).toBe(before)
+    })
+
+    test('kept data against the store: not there, the same, another value', () => {
+        const kept = { 'halo:save': 'big', 'halo:opt': { a: 1, b: 2 }, 'halo:zero': 1, 'halo:back': 'gone from the app' }
+        expect(storedAgainst(storage, kept)).toEqual({ missing: ['halo:back'], same: ['halo:save', 'halo:opt'], differ: ['halo:zero'] })
+        expect(storedAgainst(undefined, kept).missing).toHaveLength(4)
+        expect(storedAgainst(storage, null)).toEqual({ missing: [], same: [], differ: [] })
+    })
+
+    test('putting kept data back: missing keys always go in; a key with another value follows the choice', () => {
+        const app = { 'other:x': 'x', 'halo:zero': 0 }
+        const appMeta = { 'other:x': { plugin: 'other', updatedAt: 40 }, 'halo:zero': { plugin: 'halo', updatedAt: 99 } }
+        const kept = { stored: { 'halo:save': 'big', 'halo:zero': 7 }, owners: { 'halo:save': { plugin: 'halo', updatedAt: 10 }, 'halo:zero': { plugin: 'halo', updatedAt: 30 } } }
+        const before = JSON.stringify([app, appMeta])
+        const keepCurrent = withStored(app, appMeta, kept, 'current')
+        expect(keepCurrent.storage).toEqual({ 'other:x': 'x', 'halo:zero': 0, 'halo:save': 'big' })
+        expect(keepCurrent.meta['halo:zero']).toEqual({ plugin: 'halo', updatedAt: 99 })
+        expect([keepCurrent.put, keepCurrent.left]).toEqual([1, 1])
+        const takeKept = withStored(app, appMeta, kept, 'kept')
+        expect(takeKept.storage).toEqual({ 'other:x': 'x', 'halo:zero': 7, 'halo:save': 'big' })
+        expect(takeKept.meta['halo:zero']).toEqual({ plugin: 'halo', updatedAt: 30 })
+        expect([takeKept.put, takeKept.left]).toEqual([2, 0])
+        expect(JSON.stringify([app, appMeta])).toBe(before)
+        // nothing kept: nothing changes
+        expect(withStored(app, appMeta, {}, 'kept')).toEqual({ storage: app, meta: appMeta, put: 0, left: 0 })
+    })
+
+    test('the words', () => {
+        expect(archivePluginsQuestion(['A'], 0, { count: 3, bytes: 2048 })).toContain('저장해 둔 자료 3개(2KB)도 같이 보관함으로 옮깁니다')
+        expect(archivePluginsQuestion(['A'], 0, { count: 3, bytes: 2048 })).toContain('주인이 기록되지 않은 자료는 옮기지 않고 앱에 그대로 둡니다')
+        expect(archivePluginsQuestion(['A'], 0, { count: 0, bytes: 0 })).not.toContain('저장해 둔 자료')
+        expect(archivePluginsQuestion(['A'], 0)).not.toContain('저장해 둔 자료')
+        expect(restoreStoredQuestion('HALO', 5, 2)).toBe('"HALO"와(과) 같이 보관해 둔 저장 자료 5개 가운데 2개는, 앱에 지금 다른 값이 들어 있습니다(보관한 뒤에 다시 쓰인 값입니다). 어느 쪽을 남길까요? 고르지 않은 쪽의 2개 값은 사라집니다.')
+        expect(STORED_CHOICES).toEqual(['보관해 둔 값으로 바꾸고 불러오기', '앱에 지금 있는 값을 두고 불러오기', '불러오지 않기'])
+        expect(keptStoredLine(4, 3 * 1024 * 1024)).toBe('저장 자료 4개 · 3.0MB도 같이 보관됨')
+        expect(keptStoredLine(0, 0)).toBe('')
     })
 })

@@ -5,6 +5,7 @@
 import { toChatPreviewText } from '../risubard/chatPreviewText'
 import { makersOf, type Makers } from './makers'
 import { isSiteBased } from './siteWork'
+import { cleanCast, type CastPerson } from './botIntro'
 
 export const EASY_META_KEY = 'risuEasy'
 
@@ -16,6 +17,8 @@ export interface EasyWorkMeta {
     startTitles?: string[]
     /** Start-situation descriptions, indexed like startTitles. */
     startDescriptions?: string[]
+    /** 방주: the cast shown on the work's page (written by the sub model, put in only when the user says so). */
+    cast?: CastPerson[]
 }
 
 /** The character fields easy mode reads. Kept structural so tests need no full character. */
@@ -78,6 +81,7 @@ export function readEasyMeta(character: Pick<EasyCharacterLike, 'extentions'>): 
         subtitle: typeof value.subtitle === 'string' ? value.subtitle : undefined,
         startTitles: strings(value.startTitles),
         startDescriptions: strings(value.startDescriptions),
+        cast: Array.isArray(value.cast) && cleanCast(value.cast).length ? cleanCast(value.cast) : undefined,
     }
 }
 

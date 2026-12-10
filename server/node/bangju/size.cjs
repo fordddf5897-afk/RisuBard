@@ -100,6 +100,30 @@ function measureDatabase(database) {
     }
     groups.sort((a, b) => b.bytes - a.bytes);
 
+    // 플러그인이 저장해 둔 자료(pluginCustomStorage): 열쇠마다의 크기와, 주인이 기록되어 있으면 그 플러그인.
+    // 주인 기록(pluginStorageMeta)은 플러그인이 새 방식(V3)으로 쓴 것에만 있다. 없는 것은 주인을 알 수 없다.
+    const storage = source.pluginCustomStorage && typeof source.pluginCustomStorage === 'object' && !Array.isArray(source.pluginCustomStorage) ? source.pluginCustomStorage : {};
+    const owners = source.pluginStorageMeta && typeof source.pluginStorageMeta === 'object' ? source.pluginStorageMeta : {};
+    const shownName = new Map((Array.isArray(source.plugins) ? source.plugins : []).filter(item => item && typeof item.name === 'string').map(item => [item.name, title(item.displayName, item.name)]));
+    const storedItems = Object.keys(storage).map(key => {
+        const plugin = typeof owners[key]?.plugin === 'string' ? owners[key].plugin : '';
+        return { key, bytes: bytesOf(storage[key]) + Buffer.byteLength(key, 'utf8'), plugin };
+    }).sort((a, b) => b.bytes - a.bytes);
+    const byOwner = new Map();
+    for (const item of storedItems) {
+        const entry = byOwner.get(item.plugin) || { plugin: item.plugin, name: item.plugin ? (shownName.get(item.plugin) || item.plugin) : '', installed: item.plugin ? shownName.has(item.plugin) : false, count: 0, bytes: 0 };
+        entry.count += 1; entry.bytes += item.bytes;
+        byOwner.set(item.plugin, entry);
+    }
+    const stored = {
+        count: storedItems.length,
+        bytes: storedItems.reduce((sum, item) => sum + item.bytes, 0),
+        // 주인별 합계(큰 것부터). plugin이 ''인 줄은 주인을 모르는 것들이다. installed: 그 플러그인이 지금 앱에 있는지.
+        owners: [...byOwner.values()].sort((a, b) => b.bytes - a.bytes),
+        // 큰 열쇠 60개
+        items: storedItems.slice(0, 60).map(item => ({ ...item, name: item.plugin ? (shownName.get(item.plugin) || item.plugin) : '' })),
+    };
+
     const grouped = new Set(['characters', ...GROUPS.map(group => group.key)]);
     const rest = Object.entries(source).filter(([key]) => !grouped.has(key)).map(([key, value]) => ({ key, bytes: bytesOf(value) })).sort((a, b) => b.bytes - a.bytes);
     const restBytes = rest.reduce((sum, item) => sum + item.bytes, 0);
@@ -110,6 +134,8 @@ function measureDatabase(database) {
         groups,
         // Settings and everything else: only the keys that are worth a line.
         rest: { count: rest.length, bytes: restBytes, items: rest.filter(item => item.bytes >= 1024).slice(0, 12) },
+        // 위의 rest 안에 든 pluginCustomStorage를 펼친 것(합계에 다시 더하지 않는다).
+        stored,
     };
 }
 

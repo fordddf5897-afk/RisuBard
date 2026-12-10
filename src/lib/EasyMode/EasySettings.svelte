@@ -1,7 +1,7 @@
 <script lang="ts">
     import { ArchiveIcon, ArchiveRestoreIcon, CheckIcon, ChevronRightIcon, DownloadIcon, ExternalLinkIcon, ImageIcon, LayoutPanelLeftIcon, PlugIcon, PuzzleIcon, RefreshCwIcon, SettingsIcon, SparklesIcon, UploadIcon } from '@lucide/svelte'
     import { DBState, OtherBotsSubmenuIndex } from 'src/ts/stores.svelte'
-    import { ARCHIVE_PATH, UPDATE_PATH, archiveAvailable, easyPrefs, saveEasyPrefs, setEasyModeEnabled } from 'src/ts/easyMode/state.svelte'
+    import { ARCHIVE_PATH, UPDATE_PATH, archiveAvailable, easyPrefs, openUpdateCheck, saveEasyPrefs, setEasyModeEnabled } from 'src/ts/easyMode/state.svelte'
     import { importAppSkinFile, installAppSkinFromText, isAppSkinSuppressed, listAppSkins, selectAppSkin } from 'src/ts/gui/appSkinRuntime'
     import { appSkinSwatch, defaultAppSkinSwatch } from 'src/ts/gui/appSkinSwatch'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
@@ -85,10 +85,11 @@
                     <span class="min-w-0 flex-1">보관함 관리</span>
                     <ExternalLinkIcon size={16} class="shrink-0 text-textcolor2" />
                 </a>
-                <a class="easy-link" data-easy-open-update href={UPDATE_PATH} target="_blank" rel="noopener">
+                <!-- 방주: 그냥 누르면 앱 위의 팝업 창으로 뜬다. Ctrl·Shift·가운데 버튼으로 누르면 원래대로 새 탭으로 간다. -->
+                <a class="easy-link" data-easy-open-update href={UPDATE_PATH} target="_blank" rel="noopener"
+                    onclick={(event) => { if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return; event.preventDefault(); openUpdateCheck() }}>
                     <RefreshCwIcon size={18} class="shrink-0 text-textcolor2" />
                     <span class="min-w-0 flex-1">업데이트 확인</span>
-                    <ExternalLinkIcon size={16} class="shrink-0 text-textcolor2" />
                 </a>
             </div>
         </section>

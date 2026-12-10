@@ -1,5 +1,6 @@
 // Easy-mode switches and screen state. Preferences are per device (local storage),
 // so nothing is added to the RisuAI database and backups stay upstream-compatible.
+import { openUpdatePopup } from './updatePopup'
 import { writable } from 'svelte/store'
 import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedStore, type MenuDef } from '../stores.svelte'
 import { isNodeServer } from '../platform'
@@ -207,8 +208,9 @@ export function openArchive(): void {
     window.open(ARCHIVE_PATH, '_blank', 'noopener')
 }
 
+/** The update screen, in a popup over the app (it used to open in a tab of its own; the address still works by itself). */
 export function openUpdateCheck(): void {
-    window.open(UPDATE_PATH, '_blank', 'noopener')
+    openUpdatePopup(UPDATE_PATH)
 }
 
 const ARCHIVE_ENTRY_ID = 'bangju-archive-entry'
@@ -243,4 +245,15 @@ if (typeof window !== 'undefined') {
     registerArchiveEntry()
     // 방주: 보관함 화면이 부탁하는 이름 번역을 이 앱이 보조 모델로 해 준다(앱이 열려 있는 동안, 어느 화면에서든).
     if (archiveAvailable) void import('./nameTranslateBridge').then((bridge) => bridge.startNameTranslateBridge()).catch(() => {})
+}
+
+// 방주: AI 소개글·등장인물을 부탁할 때, 로어북 항목의 내용은 빼고 이름만 보낼지. 이 브라우저에 기억한다(모듈과 작품이 같이 쓴다).
+const INTRO_NAMES_ONLY_KEY = 'bangju.easy.introNamesOnly'
+function readIntroNamesOnly(): boolean {
+    try { return localStorage.getItem(INTRO_NAMES_ONLY_KEY) === '1' } catch { return false }
+}
+export const easyIntro = $state({ namesOnly: readIntroNamesOnly() })
+export function setIntroNamesOnly(on: boolean) {
+    easyIntro.namesOnly = on
+    try { localStorage.setItem(INTRO_NAMES_ONLY_KEY, on ? '1' : '0') } catch { /* it is kept for this visit only */ }
 }

@@ -21,6 +21,7 @@
         PLUGIN_USE_LABELS, pluginUse, rangeBetween, reconcileSeen, shortDate, splitIds, waysText, type PluginPlaces, type SeenEntry,
         archivePluginsQuestion, sizeText, orderLabel, orderRows, type AddonOrder,
         archiveModulesQuestion, isKeptShell, keptModuleState, pictureNamesOf, picturesOf, progressText, purgeModuleQuestion, restoreModuleQuestion, rollbackPluginQuestion,
+        keptStoredLine, restoreStoredQuestion, STORED_CHOICES,
         type KeptModuleState,
     } from 'src/ts/easyMode/addons'
     import {
@@ -29,10 +30,10 @@
     } from 'src/ts/easyMode/addonsApply'
     import {
         archiveModules, archivePlugins, dropPreviousPlugin, keepPreviousPlugin, listKeptModules, listKeptPlugins, listPreviousPlugins, pictureSizes,
-        purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin,
+        purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin, storedOfPlugins,
         type KeptModule, type KeptPlugin, type PreviousPlugin,
     } from 'src/ts/easyMode/addonArchive'
-    import { archiveAvailable, easyAddons, openEasyModuleEdit } from 'src/ts/easyMode/state.svelte'
+    import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
     import { askModuleIntro } from 'src/ts/easyMode/moduleIntroAsk'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
@@ -438,7 +439,7 @@
         const stopper = new AbortController()
         introStopper = stopper
         intro = { id, busy: true, text: '', error: '' }
-        const outcome = await askModuleIntro($state.snapshot(module) as object, stopper.signal)
+        const outcome = await askModuleIntro($state.snapshot(module) as object, stopper.signal, easyIntro.namesOnly)
         // (stopped, or another one was asked for meanwhile: this answer is not shown)
         if (introStopper !== stopper || intro?.id !== id || !intro.busy) return
         intro = { id, busy: false, text: outcome.ok ? outcome.text : '', error: outcome.ok ? '' : outcome.error }
@@ -569,7 +570,7 @@
             if (!await alertConfirm(archiveModulesQuestion(names, moduleUse(keys)))) return
         } else {
             const rows = pluginRows.filter((row) => keys.includes(row.plugin.name))
-            if (!await alertConfirm(archivePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length))) return
+            if (!await alertConfirm(archivePluginsQuestion(rows.map((row) => row.plugin.displayName || row.plugin.name), rows.filter((row) => row.plugin.enabled).length, storedOfPlugins(keys)))) return
         }
         const what = tab === 'modules' ? '모듈' : '플러그인'
         archiving = true
@@ -623,7 +624,13 @@
         if (restoring) return
         restoring = item.key
         try {
-            const outcome = await restorePlugin(item.key)
+            let outcome = await restorePlugin(item.key)
+            if (outcome.storedAsk) {
+                // stored data kept with it meets other values in the app: the user says which stay (or leaves it)
+                const answer = await alertSelect([...STORED_CHOICES], restoreStoredQuestion(item.displayName || item.name, outcome.storedAsk.total, outcome.storedAsk.differ))
+                if (String(answer) !== '0' && String(answer) !== '1') return
+                outcome = await restorePlugin(item.key, String(answer) === '0' ? 'kept' : 'current')
+            }
             if (outcome.ok) notifySuccess(outcome.message)
             else notifyError(outcome.message)
         } finally {
@@ -632,7 +639,7 @@
         await refreshKept()
     }
     async function purge(item: KeptPlugin) {
-        if (!await alertConfirm(`보관함의 플러그인 "${item.displayName || item.name}"을(를) 영구히 지웁니다.\n\n되돌릴 수 없습니다. 앱에도 보관함에도 남지 않습니다.\n\n지울까요?`)) return
+        if (!await alertConfirm(`보관함의 플러그인 "${item.displayName || item.name}"을(를) 영구히 지웁니다.${item.stored?.count ? `\n\n같이 보관한 저장 자료 ${item.stored.count}개(${sizeText(item.stored.bytes)})도 지웁니다.` : ''}\n\n되돌릴 수 없습니다. 앱에도 보관함에도 남지 않습니다.\n\n지울까요?`)) return
         if (await purgeKeptPlugin(item.key)) notifySuccess('보관함에서 지웠습니다.')
         else notifyError('보관함에서 지우지 못했습니다.')
         await refreshKept()
@@ -857,6 +864,10 @@
                         <button type="button" class="easy-addon-action" disabled={Boolean(intro?.busy)}
                             title="보조 모델에게 이 모듈의 소개글을 부탁합니다. 모듈 이름, 로어북 항목의 이름들, 내용의 앞부분(합쳐서 6,000자까지), 정규식과 트리거의 개수가 보조 모델로 갑니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 설명 칸에 넣습니다"
                             data-easy-module-intro onclick={() => writeIntro(row.module.id)}>AI 소개글</button>
+                        <label class="inline-flex items-center gap-1 text-xs text-textcolor2" title="켜면 로어북 항목의 내용은 보내지 않고, 모듈 이름과 항목 이름들, 정규식과 트리거의 개수만 보냅니다. 모델이 내용 때문에 거절할 때 씁니다.">
+                            <input type="checkbox" checked={easyIntro.namesOnly} data-easy-intro-names-only onchange={(event) => setIntroNamesOnly(event.currentTarget.checked)} />
+                            항목 이름만 보내기
+                        </label>
                         <button type="button" class="easy-addon-action" disabled={Boolean(row.module.mcp)} data-easy-module-to-bot onclick={() => toBot(row.module.id)}>작품으로 만들기</button>
                         {#if row.module.mcp}
                             <span class="text-xs text-textcolor2">바깥 도구에 연결하는 모듈(MCP)은 작품으로 만들 수 없습니다.</span>
@@ -887,6 +898,9 @@
                         <span class="block truncate text-xs text-textcolor2" data-easy-kept-facts>
                             {api}{api && item.versionOfPlugin ? ' · ' : ''}{item.versionOfPlugin ? `v${item.versionOfPlugin}` : ''} · 보관 {shortDate(item.archivedAt)} · {sizeText(item.bytes)} · {item.enabled ? '켜져 있던 것' : '꺼져 있던 것'}{item.folder ? ` · 폴더: ${item.folder}` : ''}
                         </span>
+                        {#if item.stored?.count}
+                            <span class="block truncate text-xs text-textcolor2" data-easy-kept-stored>{keptStoredLine(item.stored.count, item.stored.bytes)}</span>
+                        {/if}
                     </span>
                     <button type="button" class="easy-addon-action shrink-0" disabled={Boolean(restoring)} data-easy-kept-restore onclick={() => restore(item)}>{restoring === item.key ? '불러오는 중' : '불러오기'}</button>
                     <button type="button" class="easy-addon-action is-danger shrink-0" disabled={Boolean(restoring)} data-easy-kept-purge onclick={() => purge(item)}>영구 삭제</button>

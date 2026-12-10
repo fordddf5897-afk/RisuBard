@@ -55,10 +55,12 @@
   <div class="box" id="bots"></div>
   <div id="groups"></div>
   <div class="box" id="rest"></div>
+  <div class="box hidden" id="stored"></div>
   <p class="note"><button id="again" class="small">다시 재기</button> <span id="foot"></span></p>
   <p class="note" id="autoClean"></p>
 </div>
 
+<script src="/bangju/shared.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -88,13 +90,22 @@
       }
       const json = await response.json();
       if (!json.token) throw new Error('비밀번호가 맞지 않습니다.');
-      token = json.token;
-      await load();
-      $('login').classList.add('hidden');
-      $('main').classList.remove('hidden');
+      await enter(json.token);
+      if (remembering) await remembering.afterLogin(json.token);
     } catch (error) { $('loginError').textContent = error.message; }
     finally { signingIn = false; $('loginButton').disabled = false; }
   }
+  // 로그인표를 받아 들어간다(비밀번호로 받았든, 기억된 브라우저라 서버가 내줬든 같다).
+  async function enter(newToken) {
+    const before = token;
+    token = newToken;
+    try { await load(); } catch (error) { token = before; throw error; }
+    $('login').classList.add('hidden');
+    $('main').classList.remove('hidden');
+  }
+  const remembering = window.bangjuShared ? window.bangjuShared.attachLogin({ enter }) : null;
+  // "업데이트" 링크는 새 화면으로 가지 않고 팝업 창으로 띄운다.
+  if (window.bangjuShared) window.bangjuShared.popupUpdateLinks(() => token);
 
   async function load() {
     const answer = await fetch('/api/bangju/size', { headers: { 'risu-auth': token }, cache: 'no-store' });
@@ -144,6 +155,22 @@
     $('rest').innerHTML = '<details><summary><b>설정과 그 밖의 것</b> <span class="note">' + size(rest.bytes) + ' · 전체의 ' + percent(share(rest.bytes, whole)) + '</span></summary>'
       + (rest.items.length ? '<p class="note">저장 파일 안의 칸 이름 그대로입니다. 1KB보다 작은 칸은 뺐습니다.</p><ul class="rows">' + rest.items.map(item => row('<code>' + esc(item.key) + '</code>', item.bytes, whole)).join('') + '</ul>' : '<p class="note">눈에 띄게 큰 것이 없습니다.</p>')
       + '</details>';
+
+    // 플러그인이 저장해 둔 자료: 위 "설정과 그 밖의 것"의 pluginCustomStorage를 펼쳐서 보여 준다(읽기만 한다).
+    const stored = data.stored;
+    $('stored').classList.toggle('hidden', !(stored && stored.count));
+    if (stored && stored.count) {
+      const ownerName = owner => owner.plugin
+        ? esc(owner.name) + (owner.installed ? '' : ' <span class="note">(지금 앱에 없는 플러그인)</span>')
+        : '주인 모름 <span class="note">(주인이 기록되지 않은 자료)</span>';
+      $('stored').innerHTML = '<details id="storedDetails"><summary><b>플러그인이 저장해 둔 자료</b> <span class="note" id="storedSummary">' + stored.count + '개 · ' + size(stored.bytes) + ' · 전체의 ' + percent(share(stored.bytes, whole)) + '</span></summary>'
+        + '<p class="note">위 "설정과 그 밖의 것"의 <code>pluginCustomStorage</code>를 펼친 것입니다(크기를 두 번 세지 않습니다). 플러그인들이 자기 설정이나 자료를 넣어 두는 곳이고, 앱을 열 때마다 같이 받습니다. '
+        + '주인은 플러그인이 새 방식(V3)으로 저장한 것에만 기록되어 있습니다. 주인이 기록된 자료는 간편 모드에서 그 플러그인을 보관함으로 옮길 때 같이 맡겨지고, 주인을 모르는 자료는 건드리지 않습니다.</p>'
+        + '<h3>플러그인별</h3><ul class="rows" id="storedOwners">' + stored.owners.map(owner => row(ownerName(owner), owner.bytes, whole, owner.count + '개')).join('') + '</ul>'
+        + '<h3>큰 항목</h3><ul class="rows" id="storedItems">' + stored.items.map(item => row('<code>' + esc(item.key.length > 80 ? item.key.slice(0, 80) + '…' : item.key) + '</code>', item.bytes, whole, item.plugin ? esc(item.name) : '주인 모름')).join('') + '</ul>'
+        + (stored.count > stored.items.length ? '<p class="note">큰 것 ' + stored.items.length + '개만 보입니다.</p>' : '')
+        + '</details>';
+    }
 
     $('autoClean').textContent = '그림 자동 정리(앱이 시작할 때 안 쓰는 그림 파일을 스스로 지우는 설정): ' + (data.autoCleanAssets === true
       ? '켜짐. 앱을 열 때마다 어디에도 안 쓰는 그림 파일이 지워집니다. 보관 중인 모듈은 앱에 남은 껍데기가 그림을 가리키고 있어 해당하지 않습니다.'

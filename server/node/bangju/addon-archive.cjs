@@ -7,15 +7,18 @@
 //   종류 plugins          앱에서 뺀 플러그인. 이름으로 가린다.
 //   종류 modules          속을 맡긴 모듈(앱에는 껍데기가 남는다). 고유 번호(id)로 가린다: 이름이 같은 모듈이 둘일 수 있다.
 //   종류 plugin-previous  업데이트하기 바로 전의 플러그인 하나(이름마다 한 자리. 다음 업데이트 때 덮는다).
+//   종류 plugin-stored    보관한 플러그인이 앱에 저장해 두었던 자료(pluginCustomStorage 가운데 그 플러그인이 주인으로 기록된 것). 플러그인 이름으로 가린다.
+//                         기록의 모양: { name, stored: { 열쇠: 값 }, owners: { 열쇠: { plugin, updatedAt } } }
 //   <가리는 값의 sha256 앞 32자>.json = { version: 1, kind, name, archivedAt, folder: { id, name } | null, record: <기록 그대로> }
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
 const VERSION = 1;
-const KINDS = new Set(['plugins', 'modules', 'plugin-previous']);
+const KINDS = new Set(['plugins', 'modules', 'plugin-previous', 'plugin-stored']);
 const MAX_ID = 300;
 const MAX_RECORD_BYTES = 32 * 1024 * 1024;
+const MAX_STORED_BYTES = 80 * 1024 * 1024;   // 플러그인이 저장한 자료는 수십 MB인 것이 있다(요청 하나의 한도 100MB 안쪽)
 const MAX_NAME = 300;
 
 class AddonArchiveError extends Error {
@@ -40,7 +43,13 @@ function createAddonArchive({ directory, logger = console }) {
         if (!kept || kept.version !== VERSION || !kept.record || typeof kept.record !== 'object') throw new Error('not an archived item');
         return { kept, bytes: Buffer.byteLength(text, 'utf8') };
     }
-    const summary = (key, kept, bytes) => (kept.kind === 'modules' ? {
+    const summary = (key, kept, bytes) => (kept.kind === 'plugin-stored' ? {
+        key,
+        name: String(kept.name || ''),
+        archivedAt: Number(kept.archivedAt) || 0,
+        bytes,
+        count: kept.record.stored && typeof kept.record.stored === 'object' ? Object.keys(kept.record.stored).length : 0,
+    } : kept.kind === 'modules' ? {
         key,
         id: String(kept.record.id || ''),
         name: String(kept.name || ''),
@@ -89,7 +98,9 @@ function createAddonArchive({ directory, logger = console }) {
         if (typeof name !== 'string' || (!name && !isModule) || name.length > MAX_NAME || /[\u0000-\u001f]/.test(name)) throw new AddonArchiveError('BANGJU_ADDON_NAME', 'Invalid name');
         if (!record || typeof record !== 'object' || Array.isArray(record)) throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'The record must be an object');
         if (record.name !== name) throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'The record is not the item named');
-        if (!isModule && typeof record.script !== 'string') throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'A plugin record has its script');
+        const isStored = kind === 'plugin-stored';
+        if (isStored && (!record.stored || typeof record.stored !== 'object' || Array.isArray(record.stored))) throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'Stored data is an object of keys and values');
+        if (!isModule && !isStored && typeof record.script !== 'string') throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'A plugin record has its script');
         if (isModule && (typeof record.id !== 'string' || !record.id || record.id.length > MAX_ID)) throw new AddonArchiveError('BANGJU_ADDON_RECORD', 'A module record has its id');
         const kept = {
             version: VERSION, kind, name, archivedAt: now,
@@ -98,7 +109,7 @@ function createAddonArchive({ directory, logger = console }) {
         };
         const text = JSON.stringify(kept);
         const bytes = Buffer.byteLength(text, 'utf8');
-        if (bytes > MAX_RECORD_BYTES) throw new AddonArchiveError('BANGJU_ADDON_TOO_BIG', 'The record is too big', 413);
+        if (bytes > (isStored ? MAX_STORED_BYTES : MAX_RECORD_BYTES)) throw new AddonArchiveError('BANGJU_ADDON_TOO_BIG', 'The record is too big', 413);
         const key = keyOf(isModule ? record.id : name);
         const file = fileOf(kind, key);
         if (!replace && fs.existsSync(file)) throw new AddonArchiveError('BANGJU_ADDON_EXISTS', 'This item is kept already', 409);
@@ -134,4 +145,4 @@ function createAddonArchive({ directory, logger = console }) {
     return { list, keep, read, drop };
 }
 
-module.exports = { createAddonArchive, AddonArchiveError, keyOf, MAX_RECORD_BYTES };
+module.exports = { createAddonArchive, AddonArchiveError, keyOf, MAX_RECORD_BYTES, MAX_STORED_BYTES };
