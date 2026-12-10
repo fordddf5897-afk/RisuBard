@@ -4757,7 +4757,7 @@ require('./bangju/size-routes.cjs').registerBangjuSizeRoutes(app, {
 });
 
 // bangju: 간편 모드 홈의 작은 표지(E2). 원본 그림은 그대로 두고 줄인 그림을 따로 내준다. 코드는 server/node/bangju/에 있다.
-require('./bangju/cover-routes.cjs').registerBangjuCoverRoutes(app, { sessionAuth: sessionAuthMiddleware, kv: { get: kvGet, updatedAt: kvGetUpdatedAt }, vips: getVips, dataRoot: savePath, logger });
+require('./bangju/cover-routes.cjs').registerBangjuCoverRoutes(app, { sessionAuth: sessionAuthMiddleware, auth: checkAuth, kv: { get: kvGet, updatedAt: kvGetUpdatedAt }, vips: getVips, dataRoot: savePath, logger });
 
 require('./asset-store-routes.cjs').registerAssetStoreRoutes(app, {
     auth: checkAuth,

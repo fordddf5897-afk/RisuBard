@@ -1,19 +1,23 @@
 'use strict';
 // 에셋 미리보기의 작은 그림 — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
-//   · 모듈 편집 화면의 그림 탭(미리보기를 켠 상태): 줄마다의 작은 칸이 원본이 아니라 서버가 줄인 작은 그림(256)을 받는지,
-//     미리 보는 동안 원본은 한 장도 받지 않는지
-//   · 줄일 수 없는 그림(깨진 파일)은 원본 주소로 돌아가는지(한 번만)
-//   · 그림 뷰어: 격자는 작은 그림, 눌러서 크게 볼 때는 원본을 받는지
+// 그림이 많은 모듈을 미리 볼 때 앱이 멈춘 것처럼 되던 것(그림 요청 수백 개가 서버에서 차례를 기다리며 앱의 다른 요청을 막던 것)을 본다.
+//   · 그림 탭과 그림 뷰어의 칸이 원본이 아니라 서버가 줄인 작은 그림(256)을 받는지
+//   · 그림을 만드는 동안: 브라우저가 "아직 없는 그림"을 서버에 청해 놓고 기다리지 않는지(받는 그림은 모두 만들어져 있던 것),
+//     앱의 다른 요청이 바로 답을 받는지, 남은 장수가 화면에 보이는지
+//   · 줄일 수 없는 그림(깨진 파일)은 원본을 보여 주는지, 작은 그림이 있는 그림의 원본은 받지 않는지
+//   · 중간에 나가면 서버가 나머지를 만들지 않는지, 다시 들어오면 만들어 둔 것은 바로 보이고 이어서 만드는지
+//   · 그림 뷰어에서 눌러 크게 볼 때는 원본을 받는지
+//   · 서버가 새 물음을 모르면(옛 서버) 예전 방식으로 돌아가는지
 // 대화 본문 안의 그림은 여기서 다루지 않는다(원본 그대로다).
-// 사용: node page-asset-preview.cjs <base> <root>   (서버는 seed2 자료 12개)
+// 사용: node page-asset-preview.cjs <base> <root>   (서버는 BANGJU_COVER_PAUSE_MS=300 으로 띄운다: 그림 한 장에 시간이 걸리는 기계를 흉내 낸다. seed2 자료 12개)
+const fs = require('node:fs');
 const path = require('node:path');
-const puppeteer = require('puppeteer-core');
 const { client, serverHash, hex } = require('./h.cjs');
+const { appPage, until, sleep } = require('./app-page.cjs');
 const Vips = require(path.join(__dirname, '../../node_modules/wasm-vips'));
-const [base] = process.argv.slice(2);
+const [base, root] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) { const value = await check(); if (value) return value; if (Date.now() > end) return value; await sleep(200); } }
+const MANY = 80;
 
 (async () => {
     const vips = await Vips();
@@ -22,66 +26,126 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const read = await api.readDb();
     const wrote = [await api.writeKey('assets/pic-a.png', picture(600, 800)), await api.writeKey('assets/pic-b.png', picture(1000, 500)),
         await api.writeKey('assets/broken.png', Buffer.from('89504e470d0a1a0a' + '00'.repeat(64), 'hex'))];
-    const module = { name: '그림 묶음', id: 'm-pics', description: '', lorebook: [], regex: [], trigger: [], assets: [['숲', 'assets/pic-a.png', 'png'], ['들', 'assets/pic-b.png', 'png'], ['깨진 그림', 'assets/broken.png', 'png']] };
+    const assets = [['숲', 'assets/pic-a.png', 'png'], ['들', 'assets/pic-b.png', 'png'], ['깨진 그림', 'assets/broken.png', 'png']];
+    for (let index = 0; index < MANY; index += 1) { await api.writeKey(`assets/many-${index}.png`, picture(200, 200)); assets.push([`그림${index}`, `assets/many-${index}.png`, 'png']); }
+    const module = { name: '그림 묶음', id: 'm-pics', description: '', lorebook: [], regex: [], trigger: [], assets };
     const patched = await api.patchDb([{ op: 'add', path: '/modules', value: [module] }, { op: 'add', path: '/useAdditionalAssetsPreview', value: true }], serverHash(read.db));
-    ok('a module with two real pictures and one broken file is put in, with the app\'s "preview of assets" setting on', patched.status === 200 && wrote.every(status => status === 200), `${patched.status} ${wrote.join()}`);
-
-    const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
-    page.on('dialog', dialog => dialog.accept().catch(() => {}));
-    // every picture the browser asks the server for, in order
-    const asked = [];
-    page.on('request', request => { const url = request.url().replace(base, ''); if (url.startsWith('/api/asset/') || url.startsWith('/api/bangju/cover/')) asked.push(url); });
-    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
-    await page.goto(`${base}/?easy`, { waitUntil: 'domcontentloaded' });
-    const opened = await until(async () => {
-        if (await page.$('[data-easy-home]')) return true;
-        if (await page.$('#alert-input')) { await page.type('#alert-input', 'test1234'); await page.keyboard.press('Enter'); await sleep(600); }
-        return false;
-    }, 90000);
-    ok('the app opens in easy mode', opened);
-    await sleep(800);
-    const press = selector => page.$eval(selector, item => item.click());
+    ok(`a module with ${MANY + 2} real pictures and one broken file is put in, with the app's "preview of assets" setting on`, patched.status === 200 && wrote.every(status => status === 200), `${patched.status} ${wrote.join()}`);
+    const covers = path.join(root, 'bangju', 'covers');
+    const kept = () => (fs.existsSync(covers) ? fs.readdirSync(covers).filter(name => name.endsWith('.webp')).length : 0);
     const original = name => `/api/asset/${hex(name)}`;
     const small = name => `/api/bangju/cover/${hex(name)}?side=256`;
-    const pictures = selector => page.$$eval(selector, list => list.map(img => ({ alt: img.alt, src: img.currentSrc.replace(location.origin, ''), width: img.naturalWidth, height: img.naturalHeight, done: img.complete })));
 
-    // --- 모듈 편집 화면의 그림 탭
-    await press('[data-easy-addons-handle]');
-    await until(() => page.$('[data-easy-module="m-pics"]'), 8000);
-    await press('[data-easy-module="m-pics"] [data-easy-module-open]');
-    await sleep(250);
-    await press('[data-easy-module-edit-open]');
-    await until(() => page.$('[data-easy-module-edit]'), 8000);
-    await sleep(300);
-    asked.length = 0;
-    // the fifth tab of the app's editor: the pictures ("Additional Assets" / "추가 에셋")
-    const tabbed = await page.evaluate(() => { const tab = [...document.querySelectorAll('[data-easy-module-edit] button')].find(button => /additional assets|추가 에셋/i.test(button.textContent)); if (tab) tab.click(); return Boolean(tab); });
-    const rows = await until(async () => { const list = await pictures('[data-easy-module-edit] table img'); return list.length === 3 && list.every(item => item.done) && list.find(item => item.alt === '깨진 그림').src === original('assets/broken.png') ? list : null; }, 20000);
-    const row = alt => (rows || []).find(item => item.alt === alt) || {};
-    ok('the picture tab of the module editor shows the small version of each picture (256 on its long side), not the original', tabbed && !!rows
-        && row('숲').src === small('assets/pic-a.png') && row('숲').width === 192 && row('숲').height === 256 && row('들').src === small('assets/pic-b.png') && row('들').width === 256 && row('들').height === 128,
-        JSON.stringify(rows));
-    ok('a picture the server cannot make small falls back to its original address, once', row('깨진 그림').src === original('assets/broken.png')
-        && asked.filter(url => url === small('assets/broken.png')).length === 1 && asked.filter(url => url === original('assets/broken.png')).length === 1, JSON.stringify(asked));
-    ok('while previewing, no original of a picture that has a small version is fetched', !asked.includes(original('assets/pic-a.png')) && !asked.includes(original('assets/pic-b.png')), JSON.stringify(asked));
+    // the pictures of this module, by the addresses the browser would ask for (the home behind asks for the bots' covers: not counted here)
+    const ours = new Set(assets.flatMap(asset => [original(asset[1]), small(asset[1])]));
+    // what the browser asks the server for: pictures (in order), the questions, and where each small picture it received was made
+    const asked = [];
+    const questions = [];
+    const received = [];
+    const old = { server: false };
+    const app = await appPage(base, {
+        onRequest: (request, url) => {
+            const at = url.replace(base, '');
+            if (at === '/api/bangju/cover/ask') {
+                if (old.server) { request.respond({ status: 404, contentType: 'application/json', body: '{}' }).catch(() => {}); return true; }
+                try { questions.push(JSON.parse(request.postData()).keys.length); } catch { questions.push(-1); }
+            } else if (ours.has(at)) asked.push(at);
+            return false;
+        },
+    });
+    const { page, press } = app;
+    page.on('response', response => { const at = response.url().replace(base, ''); if (ours.has(at) && at.startsWith('/api/bangju/cover/')) received.push({ at, status: response.status(), made: response.headers()['x-bangju-made'] || '' }); });
+    const pictures = selector => page.$$eval(selector, list => list.map(img => ({ alt: img.alt, src: (img.getAttribute('src') || ''), state: img.dataset.bangjuPreview || '', width: img.naturalWidth, height: img.naturalHeight, done: img.complete })));
+    const badge = () => page.evaluate(() => document.getElementById('bangju-preview-badge')?.textContent || '');
+    // a request of the app itself, from the same tab, while pictures are being made
+    const fromTheTab = () => page.evaluate(async () => { const start = performance.now(); await fetch('/api/test_auth', { cache: 'no-store' }).then(r => r.text()).catch(() => ''); return Math.round(performance.now() - start); });
+    const TABLE = '[data-easy-module-edit] table img';
+    const GRID = '.fixed.inset-0.z-50 .grid button img';
+    const openEditor = async () => {
+        await app.openPanel();
+        await until(() => page.$('[data-easy-module="m-pics"]'), 8000);
+        if (!(await page.$('[data-easy-module-edit-open]'))) { await press('[data-easy-module="m-pics"] [data-easy-module-open]'); await sleep(250); }
+        await press('[data-easy-module-edit-open]');
+        await until(() => page.$('[data-easy-module-edit]'), 8000);
+        await sleep(300);
+        // the fifth tab of the app's editor: the pictures ("Additional Assets" / "추가 에셋")
+        return page.evaluate(() => { const tab = [...document.querySelectorAll('[data-easy-module-edit] button')].find(button => /additional assets|추가 에셋/i.test(button.textContent)); if (tab) tab.click(); return Boolean(tab); });
+    };
+    const openViewer = () => page.evaluate(() => { const button = [...document.querySelectorAll('[data-easy-module-edit] button')].find(item => /asset viewer|에셋 뷰어|뷰어/i.test(item.textContent)); if (button) button.click(); return Boolean(button); });
+    const leave = async () => {
+        await page.keyboard.press('Escape');                       // the viewer
+        await until(async () => !(await page.$('.fixed.inset-0.z-50 .grid')), 5000);
+        await page.keyboard.press('Escape');                       // the editor
+        return until(async () => !(await page.$('[data-easy-module-edit]')), 5000);
+    };
 
-    // --- 그림 뷰어: 격자는 작은 그림, 크게 볼 때는 원본
+    ok('the app opens in easy mode', await app.open());
+    await sleep(800);
     asked.length = 0;
-    const viewer = await page.evaluate(() => { const button = [...document.querySelectorAll('[data-easy-module-edit] button')].find(item => /asset viewer|에셋 뷰어|뷰어/i.test(item.textContent)); if (button) button.click(); return Boolean(button); });
-    const grid = await until(async () => { const list = await pictures('.fixed.inset-0.z-50 .grid button img'); return list.length === 3 && list.filter(item => item.alt !== '깨진 그림').every(item => item.done && item.width > 0) ? list : null; }, 20000);
-    const cell = alt => (grid || []).find(item => item.alt === alt) || {};
-    ok('the picture viewer\'s grid shows the small versions too', viewer && !!grid && cell('숲').src === small('assets/pic-a.png') && cell('숲').width === 192 && cell('들').src === small('assets/pic-b.png')
-        && !asked.includes(original('assets/pic-a.png')) && !asked.includes(original('assets/pic-b.png')), JSON.stringify(grid));
+
+    // --- 그림 탭: 처음에는 빈 칸, 만들어지는 대로 작은 그림
+    const tabbed = await openEditor();
+    await sleep(500);
+    const atFirst = await pictures(TABLE);
+    const waitsOnNothing = asked.length;
+    const noticed = await until(() => badge(), 4000);
+    const firstReady = await until(async () => { const list = await pictures(TABLE); const a = list.find(item => item.alt === '숲'); const b = list.find(item => item.alt === '들'); return a && b && a.state === 'ready' && b.state === 'ready' && a.done && b.done && a.width > 1 && b.width > 1 ? list : null; }, 20000);
+    const row = alt => (firstReady || []).find(item => item.alt === alt) || {};
+    ok('the picture tab starts with empty boxes and asks the server for no picture yet: nothing is left waiting on the server', tabbed && atFirst.length === 24 && atFirst.every(item => item.state === 'making' && item.src.startsWith('data:image/gif')) && waitsOnNothing === 0 && questions.length >= 1,
+        `${atFirst.length} boxes, states ${[...new Set(atFirst.map(item => item.state))].join()}, picture requests ${waitsOnNothing}, questions ${questions.length}`);
+    ok('each picture shows its small version (256 on its long side) as soon as the server has made it, not the original', !!firstReady && row('숲').src === small('assets/pic-a.png') && row('숲').width === 192 && row('숲').height === 256
+        && row('들').src === small('assets/pic-b.png') && row('들').width === 256 && row('들').height === 128, JSON.stringify([row('숲'), row('들')]));
+    const lags = [];
+    for (let round = 0; round < 6; round += 1) { lags.push(await fromTheTab()); await sleep(150); }
+    ok('while the rest are being made, the app\'s own requests from this tab are answered at once', Math.max(...lags) < 250, `${lags.join(', ')} ms`);
+    ok('a small notice says how many are left', /^작은 그림을 만드는 중입니다 · 남은 것 \d+장/.test(noticed), noticed);
+    const brokenShown = await until(async () => { const list = await pictures(TABLE); const found = list.find(item => item.alt === '깨진 그림'); return found && found.state === 'original' ? found : null; }, 20000);
+    ok('a picture the server cannot make small shows its original, and its small version is never asked for', !!brokenShown && brokenShown.src === original('assets/broken.png')
+        && !asked.includes(small('assets/broken.png')) && asked.filter(at => at === original('assets/broken.png')).length === 1, JSON.stringify(brokenShown));
+
+    // --- 그림 뷰어: 격자도 같은 방식. 중간에 나간다.
+    const viewer = await openViewer();
+    const some = await until(async () => { const list = await pictures(GRID); return list.length === MANY + 3 && list.filter(item => item.state === 'ready').length >= 8 ? list : null; }, 30000);
+    const readyBefore = (some || []).filter(item => item.state === 'ready').length;
+    const makingBefore = (some || []).filter(item => item.state === 'making').length;
+    ok('the picture viewer\'s grid fills in the same way: some ready, the rest still empty', viewer && !!some && readyBefore >= 8 && makingBefore >= 20, `ready ${readyBefore}, still making ${makingBefore} of ${(some || []).length}`);
+    ok('every small picture the browser received had been made already: no request sat on the server waiting for a picture', received.length > 0 && received.every(item => item.status === 200 && item.made === ''), JSON.stringify(received.filter(item => item.status !== 200 || item.made).slice(0, 3)));
+    const left = await leave();
+    await sleep(1500);
+    const keptAfterLeaving = kept();
+    const lastQuestion = questions[questions.length - 1];
+    await sleep(2500);
+    ok('leaving midway works at once, and the server stops making the rest', left === true && lastQuestion === 0 && kept() === keptAfterLeaving && keptAfterLeaving < MANY + 2 && (await badge()) === '',
+        `kept small pictures ${keptAfterLeaving} of ${MANY + 2}, then ${kept()}; last question asked for ${lastQuestion}`);
+    ok('after leaving, the app\'s requests are answered at once', (await fromTheTab()) < 250);
+
+    // --- 다시 들어오면: 만들어 둔 것은 바로, 나머지는 이어서
+    await openEditor();
+    await openViewer();
+    await sleep(700);
+    const backAtOnce = (await pictures(GRID)).filter(item => item.state === 'ready').length;
+    const onScreen = await until(async () => { const list = await pictures(GRID); const seen = await page.$$eval(GRID, nodes => nodes.filter(node => { const box = node.getBoundingClientRect(); return box.top < innerHeight && box.bottom > 0; }).map(node => node.dataset.bangjuPreview)); return seen.length > 0 && seen.every(state => state === 'ready' || state === 'original') ? list : null; }, 60000);
+    const cell = alt => (onScreen || []).find(item => item.alt === alt) || {};
+    ok('coming back, the pictures made before are there at once and the rest of what is on screen follows', backAtOnce >= readyBefore && !!onScreen && cell('숲').src === small('assets/pic-a.png') && cell('숲').width === 192 && (await until(async () => (await badge()) === '', 10000)) === true, `at once ${backAtOnce} (before leaving ${readyBefore})`);
+    ok('while previewing, no original of a picture that has a small version was fetched', !asked.some(at => at.startsWith('/api/asset/') && at !== original('assets/broken.png')), JSON.stringify(asked.filter(at => at.startsWith('/api/asset/') && at !== original('assets/broken.png')).slice(0, 4)));
+    ok('pictures far below the screen are not asked for until they are scrolled to', kept() < MANY + 2, `kept ${kept()} of ${MANY + 2}`);
+
+    // --- 크게 보기: 원본
     await page.evaluate(() => [...document.querySelectorAll('.fixed.inset-0.z-50 .grid button')].find(button => button.querySelector('img[alt="숲"]')).click());
     const big = await until(async () => { const list = await pictures('.asset-zoom-track img'); const shown = list.find(item => item.alt === '숲'); return shown && shown.done && shown.width > 0 ? shown : null; }, 20000);
-    ok('pressing a picture shows it large from the original (the full size), and only now is the original fetched', !!big && big.src === original('assets/pic-a.png') && big.width === 600 && big.height === 800
-        && asked.includes(original('assets/pic-a.png')), JSON.stringify(big));
-    ok('no script errors', errors.length === 0, errors.join(' | '));
+    ok('pressing a picture shows it large from the original (the full size), and only now is the original fetched', !!big && big.src === original('assets/pic-a.png') && big.width === 600 && big.height === 800 && asked.includes(original('assets/pic-a.png')), JSON.stringify(big));
+    ok('no script errors', app.errors.length === 0, app.errors.join(' | '));
     const after = await api.readDb();
     ok('looking at pictures changed nothing in the module', JSON.stringify(after.db.modules.find(item => item.id === 'm-pics').assets) === JSON.stringify(module.assets));
 
-    await browser.close();
-})().catch(error => { console.error('CRASH', error); process.exit(1); });
+    // --- 옛 서버(새 물음을 모름): 예전 방식으로 돌아간다
+    old.server = true;
+    asked.length = 0;
+    ok('the app opens again (with a server that does not know the new question)', await app.open());
+    await openEditor();
+    const plain = await until(async () => { const list = await pictures(TABLE); const a = list.find(item => item.alt === '숲'); const b = list.find(item => item.alt === '깨진 그림'); return a && b && a.state === 'plain' && a.done && a.width === 192 && b.state === 'original' ? list : null; }, 30000);
+    ok('where the server does not know the new question, the small pictures are asked for directly as before, and a broken one falls back to its original', !!plain && plain.find(item => item.alt === '숲').src === small('assets/pic-a.png')
+        && plain.find(item => item.alt === '깨진 그림').src === original('assets/broken.png') && (await badge()) === '', JSON.stringify((plain || []).slice(0, 3)));
+
+    await app.browser.close();
+})().catch(error => { console.error('CRASH', error); console.log('TEST CRASHED'); process.exit(1); });

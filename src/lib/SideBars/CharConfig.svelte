@@ -17,7 +17,7 @@
     import { exportChar } from "src/ts/characterCards";
     import { getElevenTTSVoices, getWebSpeechTTSVoices, getVOICEVOXVoices, oaiVoices, getNovelAIVoices } from "src/ts/process/tts";
     import { getFileSrc, assetFolderScan, scanCharacterAssetFolder } from "src/ts/globalApi.svelte";
-    import { previewUrl, showOriginalOnError } from 'src/ts/easyMode/smallCover'; // bangju: 에셋 미리보기는 작은 그림으로
+    import { preview } from 'src/ts/easyMode/previews'; // bangju: 에셋 미리보기는 작은 그림으로(서버를 기다리게 하지 않고 받는다)
     import { isNodeServer } from "src/ts/platform";
     import { tooltip } from "src/ts/gui/tooltip";
 import { openAssetViewer, hasImageAssets } from "src/ts/assetViewer.svelte";
@@ -708,7 +708,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                                         {:else if assetFileExtensions[i] === 'mp3'}
                                             <audio controls class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={assetFilePath[i]} type="audio/mpeg"></audio>
                                         {:else if ['png', 'webp', 'jpeg', 'jpg', 'gif'].includes(assetFileExtensions[i])}
-                                            <img src={previewUrl(assetFilePath[i])} onerror={showOriginalOnError(assetFilePath[i])} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
+                                            <img use:preview={assetFilePath[i]} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
                                         {/if}
                                     {/if}
                                     <ShInput className="mb-4" autocomplete="off" bind:value={DBState.db.characters[$selectedCharID].additionalAssets[i][0]} placeholder="..." />

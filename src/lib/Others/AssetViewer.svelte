@@ -3,7 +3,7 @@
   import { ChevronLeft, ChevronRight, X, Search as SearchIcon } from '@lucide/svelte'
   import { language } from 'src/lang'
   import { getFileSrc } from 'src/ts/globalApi.svelte'
-  import { previewUrl, showOriginalOnError } from 'src/ts/easyMode/smallCover' // bangju: 격자는 작은 그림으로, 크게 볼 때는 원본
+  import { preview } from 'src/ts/easyMode/previews' // bangju: 격자는 작은 그림으로(서버를 기다리게 하지 않고 받는다), 크게 볼 때는 원본
   import { assetViewerStore, closeAssetViewer } from 'src/ts/assetViewer.svelte'
 
   let search = $state('')
@@ -113,7 +113,7 @@
             onclick={() => (zoomIndex = i)}
           >
             {#if srcs[item.origIndex]}
-              <img alt={item.name} class="w-full h-full object-cover" src={previewUrl(srcs[item.origIndex])} onerror={showOriginalOnError(srcs[item.origIndex])} loading="lazy" />
+              <img alt={item.name} class="w-full h-full object-cover" use:preview={srcs[item.origIndex]} loading="lazy" />
             {/if}
             <div class="absolute inset-x-0 bottom-0 pt-6 pb-1.5 px-2 bg-gradient-to-t from-media-bg/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-150">
               <p class="text-media-text text-[11px] truncate leading-tight">{item.name}</p>

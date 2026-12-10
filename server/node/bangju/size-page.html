@@ -58,6 +58,7 @@
   <div class="box hidden" id="stored"></div>
   <p class="note"><button id="again" class="small">다시 재기</button> <span id="foot"></span></p>
   <p class="note" id="autoClean"></p>
+  <p class="note" id="coverStatus"></p>
 </div>
 
 <script src="/bangju/shared.js"></script>
@@ -94,6 +95,21 @@
       if (remembering) await remembering.afterLogin(json.token);
     } catch (error) { $('loginError').textContent = error.message; }
     finally { signingIn = false; $('loginButton').disabled = false; }
+  }
+  async function showCoverStatus() {
+    const line = $('coverStatus');
+    line.textContent = '작은 그림 만들기: 확인하는 중입니다…';
+    try {
+      const response = await fetch('/api/bangju/cover-status', { headers: { 'risu-auth': token }, cache: 'no-store' });
+      if (!response.ok) throw new Error(String(response.status));
+      const status = await response.json();
+      const how = status.maker === 'ready' ? '별도 프로그램으로 만듭니다(준비됨). 그림을 만드는 동안에도 서버가 다른 요청에 바로 답합니다'
+        : status.maker === 'starting' ? '별도 프로그램이 아직 준비되는 중입니다. 잠시 뒤에 이 화면을 새로 고쳐 주세요'
+        : '서버가 직접 만듭니다(별도 프로그램을 쓸 수 없는 곳입니다). 그림을 만드는 동안 다른 요청이 조금 느려질 수 있습니다';
+      const speed = status.measured ? ' · 최근 한 장에 약 ' + (status.perPictureMs >= 950 ? (status.perPictureMs / 1000).toFixed(1) + '초' : '1초 미만') : ' · 서버가 켜진 뒤로 아직 만든 그림이 없습니다';
+      line.textContent = '작은 그림 만들기: ' + how + ' · 만들어 둔 작은 그림 ' + status.kept + '장' + speed + '.';
+      line.dataset.maker = status.maker;
+    } catch (error) { line.textContent = '작은 그림 만들기: 상태를 읽지 못했습니다 (' + error.message + ').'; }
   }
   // 로그인표를 받아 들어간다(비밀번호로 받았든, 기억된 브라우저라 서버가 내줬든 같다).
   async function enter(newToken) {
@@ -171,6 +187,9 @@
         + (stored.count > stored.items.length ? '<p class="note">큰 것 ' + stored.items.length + '개만 보입니다.</p>' : '')
         + '</details>';
     }
+
+    // 작은 그림(표지, 에셋 미리보기)을 어디서 만드는지: 물으면 서버가 별도 프로그램을 띄워 보고 답한다.
+    void showCoverStatus();
 
     $('autoClean').textContent = '그림 자동 정리(앱이 시작할 때 안 쓰는 그림 파일을 스스로 지우는 설정): ' + (data.autoCleanAssets === true
       ? '켜짐. 앱을 열 때마다 어디에도 안 쓰는 그림 파일이 지워집니다. 보관 중인 모듈은 앱에 남은 껍데기가 그림을 가리키고 있어 해당하지 않습니다.'

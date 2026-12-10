@@ -66,6 +66,12 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     ok('opened, the group lists its items biggest first', moduleRows.join(',') === '아주 큰 모듈,작은 모듈', moduleRows.join(','));
     ok('settings and the rest are a closed section of their own', (await text('#rest summary')).startsWith('설정과 그 밖의 것'), await text('#rest summary'));
 
+    // where small pictures are made: asked of the server when the page opens (the server starts the separate maker to see that it gets ready)
+    let coverLine = '';
+    for (let round = 0; round < 100 && !/준비됨|서버가 직접|읽지 못했습니다/.test(coverLine); round += 1) { coverLine = await text('#coverStatus'); await new Promise(resolve => setTimeout(resolve, 200)); }
+    ok('the page says where small pictures are made (the separate maker, ready) and how many are kept', coverLine.startsWith('작은 그림 만들기: 별도 프로그램으로 만듭니다(준비됨)') && /만들어 둔 작은 그림 \d+장/.test(coverLine)
+        && (await page.$eval('#coverStatus', node => node.dataset.maker)) === 'ready', coverLine);
+
     // what plugins stored: its own closed section, by plugin and by key
     ok('what plugins stored has a closed section of its own, with its count and size', (await text('#storedSummary')).startsWith('4개 · ') && !(await page.$eval('#storedDetails', node => node.open)), await text('#storedSummary'));
     await page.$eval('#storedDetails summary', node => node.click());
