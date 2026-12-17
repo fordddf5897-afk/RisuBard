@@ -711,7 +711,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const asker = await browser.newPage();
     await asker.goto(`${base}/bangju/update`, { waitUntil: 'domcontentloaded' });
     await asker.bringToFront();
-    const bridged = await asker.evaluate(() => new Promise(resolve => {
+    const askNames = tab => tab.evaluate(() => new Promise(resolve => {
         const channel = new BroadcastChannel('bangju-translate');
         const id = 'test-' + Date.now();
         const got = { here: 0, parts: [], done: null, failed: null };
@@ -726,7 +726,21 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         };
         channel.postMessage({ type: 'ask', id });
     }));
-    ok('the open app (in a tab behind) answers the archive page: the names go to its sub model and come back in order', bridged.here === 1 && bridged.failed === null && bridged.done === 0
+    // which model translates is chosen by the user (간편 설정 → AI 도우미 모델). While none is chosen the app sends nothing and says so.
+    const unchosen = await askNames(asker);
+    ok('while no model is chosen for the AI helper, the open app refuses to translate and says where to choose one (it does not pick a model by itself)', unchosen.here === 1 && unchosen.parts.length === 0 && unchosen.done === null
+        && unchosen.failed === 'AI 도우미에 쓸 모델을 고르지 않았습니다. 모델을 골라 주세요(간편 설정 → AI 도우미 모델, 또는 AI 소개 상자의 맨 앞).', JSON.stringify(unchosen));
+    await page.bringToFront();
+    await page.evaluate(() => document.querySelector('button[aria-label="간편 모드 설정"]').click());
+    await page.waitForSelector('[data-easy-helper-section] [data-easy-helper-select]', { timeout: 10000 });
+    await page.select('[data-easy-helper-section] [data-easy-helper-select]', '@legacy');
+    await sleep(300);
+    const helperLine = await page.$eval('[data-easy-helper-section] [data-easy-helper-line]', item => item.textContent.trim());
+    await page.evaluate(() => document.querySelector('[data-easy-sheet] header button[aria-label="닫기"]').click());
+    await sleep(300);
+    await asker.bringToFront();
+    const bridged = await askNames(asker);
+    ok('with the app\'s own sub model chosen as the default in the easy-mode settings, the open app (in a tab behind) answers the archive page: the names go to that model and come back in order', helperLine === '쓰는 모델: 앱의 보조 모델 (레거시 설정) (기본값)' && bridged.here === 1 && bridged.failed === null && bridged.done === 0
         && JSON.stringify(bridged.parts) === '[{"at":0,"names":["에코 하나","에코 둘"],"done":2,"total":2}]', JSON.stringify(bridged));
     // an answer that is not the list asked for (three names for two) is not trusted: nothing is made up
     const apiT3 = await client(base).login();
@@ -764,13 +778,19 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const links = await page.evaluate(() => ({
         modules: document.querySelector('[data-easy-open-modules]')?.textContent.trim(),
         plugins: document.querySelector('[data-easy-open-plugins]')?.textContent.trim(),
-        archive: document.querySelector('[data-easy-open-archive]')?.getAttribute('href'),
-        target: document.querySelector('[data-easy-open-archive]')?.getAttribute('target'),
+        // (the archive is opened from the home's "작품 관리" row, and the classic screen by the house button: neither is doubled here)
+        archiveLinks: document.querySelectorAll('[data-easy-open-archive]').length,
+        classicButtons: [...document.querySelectorAll('[data-easy-settings] button, button')].filter(button => button.textContent.trim() === '기존 화면으로 전환').length,
+        classicNote: document.querySelector('[data-easy-classic-note]')?.textContent.replace(/\s+/g, ' ').trim() || '',
+        helper: document.querySelector('[data-easy-helper-section] h3')?.textContent.trim() || '',
         update: document.querySelector('[data-easy-open-update]')?.getAttribute('href'),
         updateName: document.querySelector('[data-easy-open-update]')?.textContent.trim(),
         updateTarget: document.querySelector('[data-easy-open-update]')?.getAttribute('target'),
     }));
-    ok('easy-mode settings link to module and plugin management and to the archive', links.modules === '모듈 관리' && links.plugins === '플러그인 관리' && links.archive === '/bangju/archive' && links.target === '_blank', JSON.stringify(links));
+    ok('easy-mode settings link to module and plugin management', links.modules === '모듈 관리' && links.plugins === '플러그인 관리', JSON.stringify(links));
+    ok('what the home already has is not doubled in the settings: no archive link and no "기존 화면으로 전환" button, but a line saying where the house button is', links.archiveLinks === 0 && links.classicButtons === 0
+        && links.classicNote.includes('홈 왼쪽 위의 집 버튼') && links.helper === 'AI 도우미 모델', JSON.stringify(links));
+    ok('the home has the house button to the classic screen and "보관함 열기" under "작품 관리"', await page.evaluate(() => Boolean(document.querySelector('[data-easy-open-classic]'))));
     const updatePage = await page.evaluate(async href => { const response = await fetch(href); return { status: response.status, title: /<title>([^<]*)/.exec(await response.text())?.[1] }; }, links.update || '/missing');
     ok('they also link to the update check, which the server serves', links.update === '/bangju/update' && links.updateName.startsWith('업데이트 확인') && links.updateTarget === '_blank' && updatePage.status === 200 && updatePage.title === '방주 업데이트', JSON.stringify({ links, updatePage }));
     await page.click('[data-easy-open-modules]');

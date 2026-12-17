@@ -5,6 +5,7 @@ import { writable } from 'svelte/store'
 import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedStore, type MenuDef } from '../stores.svelte'
 import { isNodeServer } from '../platform'
 import { startStartupWatch } from './startupWatch'
+import { cleanHelperId } from './helperModel'
 
 // 방주: 들어갈 때 얼마나 받았는지 보여 준다(지켜보기만 한다: startupWatch.ts). 이 파일은 앱의 코드가 처음 실행될 때
 // 함께 실행되므로(App.svelte가 불러온다), 앱이 저장 자료를 읽기 시작하기 전에 켜진다.
@@ -35,7 +36,7 @@ export interface EasyPrefs {
     /** 방주: how many cards go in a row of the home (on a wide screen: small 10, middle 5, large 3). */
     homeCardSize: 's' | 'm' | 'l'
     /**
-     * 방주: which of the four boxes of the home (폴더 · 태그 · 정렬 · 옵션) is unfolded; '' when all are folded.
+     * 방주: which of the four boxes of the home (폴더 · 태그 · 정렬 · 작품 관리) is unfolded; '' when all are folded.
      * 'all' unfolds them all at once: it cannot be chosen on the screen (the automatic tests use it).
      */
     homePanel: '' | 'folder' | 'tag' | 'sort' | 'tools' | 'all'
@@ -47,6 +48,8 @@ export interface EasyPrefs {
     topButtons: 'right' | 'left'
     /** 방주: how far down the screen edge the handle of the modules · plugins panel sits (0 top … 1 bottom). */
     handleY: number
+    /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
+    helperModel: string
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -59,6 +62,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     homePanel: '',
     topButtons: 'right',
     handleY: 0.5,
+    helperModel: '',
 }
 
 /** The handle stays on the screen: between 12% and 88% of its height (the middle when the kept value is broken). */
@@ -83,6 +87,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             homePanel: value.homePanel === 'folder' || value.homePanel === 'tag' || value.homePanel === 'sort' || value.homePanel === 'tools' || value.homePanel === 'all' ? value.homePanel : '',
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
             handleY: clampHandleY(value.handleY),
+            helperModel: cleanHelperId(value.helperModel),
         }
     } catch {
         return { ...defaultEasyPrefs }
@@ -110,6 +115,9 @@ export function urlModeOverride(search: string): boolean | null {
 }
 
 export const easyPrefs = $state<EasyPrefs>(readPrefs())
+
+/** 방주: the model chosen on the spot for the AI helper ('' = follow the default). Lasts until the app is opened anew. */
+export const easyHelper = $state({ here: '' })
 
 export function saveEasyPrefs(): void {
     try {

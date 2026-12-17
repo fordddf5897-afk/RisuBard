@@ -76,9 +76,31 @@ export function progressLine(progress: StartupProgress): string {
  * The line about the whole start: how long since the page was opened, and how long the program itself took to come.
  * (Which stage the app is at is told by the app's own line above; it is not counted here, because stages that pass
  * quickly would be missed and the number would be wrong.)
+ *
+ * `asleepMs`: time this tab could not work — it was behind another tab, or the device slept. A browser slows down or
+ * stops a tab it does not show, so the start does not go on then; counting that time made the line say "165분".
+ * It is left out of "들어온 지", and said apart so that the number can be trusted.
  */
-export function elapsedLine(nowMs: number, bootMs: number): string {
-    return `들어온 지 ${formatSeconds(nowMs)} · 프로그램 받기 ${formatSeconds(bootMs)}`
+export function elapsedLine(nowMs: number, bootMs: number, asleepMs = 0): string {
+    const asleep = Math.max(0, Math.min(asleepMs, nowMs))
+    const line = `들어온 지 ${formatSeconds(nowMs - asleep)} · 프로그램 받기 ${formatSeconds(bootMs)}`
+    return asleep >= ASLEEP_SHOWN_MS ? `${line} · 탭이 뒤에 있거나 기기가 쉰 시간(${formatSeconds(asleep)})은 뺐습니다. 그동안은 브라우저가 일을 멈춥니다` : line
+}
+
+/** Shorter stretches of sleep are not worth a remark. */
+export const ASLEEP_SHOWN_MS = 5000
+/** The watch looks every 250ms; a longer gap between two looks means the tab was held back. */
+export const TICK_MS = 250
+const HELD_BACK_MS = 2000
+
+/**
+ * How much of the gap between two looks was sleep. A tab behind another one is looked at about once a second at best
+ * (then once a minute), a frozen tab or a sleeping device not at all; a tab in front every 250ms.
+ */
+export function asleepIn(gapMs: number, hidden: boolean): number {
+    if (!Number.isFinite(gapMs) || gapMs <= 0) return 0
+    if (hidden) return gapMs
+    return gapMs > HELD_BACK_MS ? gapMs - TICK_MS : 0
 }
 
 const hexOf = (text: string) => [...new TextEncoder().encode(text)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -183,11 +205,20 @@ export function startStartupWatch(deps: WatchDeps): () => void {
             const [first, second] = box.children
             const line = progressLine(progress)
             if (first.textContent !== line) first.textContent = line
-            const whole = elapsedLine(performance.now(), bootMs)
+            const whole = elapsedLine(performance.now(), bootMs, asleepMs)
             if (second.textContent !== whole) second.textContent = whole
         } catch { /* nothing shown this time */ }
     }
-    const timer = setInterval(draw, 250)
+    // Time the tab could not work (behind another tab, or the device asleep) is measured by the gaps between looks.
+    let asleepMs = 0
+    let lookedAt = performance.now()
+    const look = () => {
+        const at = performance.now()
+        try { asleepMs += asleepIn(at - lookedAt, document.hidden) } catch { /* counted as awake */ }
+        lookedAt = at
+        draw()
+    }
+    const timer = setInterval(look, TICK_MS)
 
     const stop = () => {
         if (stopped) return
@@ -197,7 +228,7 @@ export function startStartupWatch(deps: WatchDeps): () => void {
         try { box?.remove() } catch { /* already gone */ }
         try {
             sessionStorage.setItem(LAST_RUN_KEY, JSON.stringify({
-                bytes: progress.received, done: progress.done, receiveMs: Math.round(progress.receiveMs), bootMs: Math.round(bootMs), totalMs: Math.round(performance.now()),
+                bytes: progress.received, done: progress.done, receiveMs: Math.round(progress.receiveMs), bootMs: Math.round(bootMs), totalMs: Math.round(performance.now() - asleepMs), asleepMs: Math.round(asleepMs),
             }))
         } catch { /* not kept */ }
     }

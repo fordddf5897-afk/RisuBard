@@ -129,7 +129,7 @@
     let moving = $state(false)
     const pickedSet = $derived(new Set(pickedIds))
 
-    // 방주: 위쪽의 네 버튼(폴더 · 태그 · 정렬 · 옵션). 누르면 그 항목들이 아래에 펼쳐지고, 한 번에 하나만 펼쳐진다.
+    // 방주: 위쪽의 네 버튼(폴더 · 태그 · 정렬 · 작품 관리). 누르면 그 항목들이 아래에 펼쳐지고, 한 번에 하나만 펼쳐진다.
     // 펼쳐 둔 것은 이 기기에 기억한다. 접혀 있어도 알 수 있게 버튼에 지금 값이 적힌다.
     type HomePanel = 'folder' | 'tag' | 'sort' | 'tools'
     const panelOpen = (name: HomePanel) => easyPrefs.homePanel === 'all' || easyPrefs.homePanel === name
@@ -142,7 +142,7 @@
         { key: 'folder', label: '폴더', value: activeFolderInfo ? activeFolderInfo.name : activeFolder === NO_FOLDER ? '폴더 없음' : '' },
         { key: 'tag', label: '태그', value: activeTag ? `#${activeTag}` : '' },
         { key: 'sort', label: '정렬', value: `${activeSort.label} ${sortArrow(easyPrefs.homeSort, easyPrefs.homeFlip)}` },
-        { key: 'tools', label: '옵션', value: picking ? '고르는 중' : siteOnly ? '걸러 보는 중' : '' },
+        { key: 'tools', label: '작품 관리', value: picking ? '고르는 중' : siteOnly ? '걸러 보는 중' : '' },
     ])
 
     // 방주: 카드 크기. 넓은 화면에서 한 줄에 작게 10장 · 중간 5장 · 크게 3장(좁은 화면에서는 그보다 적게).
@@ -247,7 +247,7 @@
         </div>
     </header>
 
-    <!-- 방주: 네 버튼(폴더 · 태그 · 정렬 · 옵션)와 카드 크기. 버튼을 누르면 그 항목들이 아래에 펼쳐진다(한 번에 하나).
+    <!-- 방주: 네 버튼(폴더 · 태그 · 정렬 · 작품 관리)과 카드 크기. 버튼을 누르면 그 항목들이 아래에 펼쳐진다(한 번에 하나).
          On touch screens the bar stays under the header, and a row of chips is one line to swipe. -->
     <div class="easy-filters bg-bgcolor/95 backdrop-blur-sm" style:top="{headerHeight}px" data-easy-filters>
         <div class="mx-auto max-w-6xl px-4 pb-3">
@@ -295,7 +295,7 @@
                             #{item.tag}
                         </button>
                     {/each}
-                    {#if !tags.length}<span class="self-center text-xs text-textcolor2">아직 태그가 없어요. 옵션의 "태그 관리"에서 넣을 수 있어요.</span>{/if}
+                    {#if !tags.length}<span class="self-center text-xs text-textcolor2">아직 태그가 없어요. 작품 관리의 "태그 관리"에서 넣을 수 있어요.</span>{/if}
                 </div>
             {/if}
             {#if panelOpen('sort')}
@@ -311,7 +311,7 @@
                 </div>
             {/if}
             {#if panelOpen('tools')}
-                <div class="easy-chip-row no-scrollbar -mx-4 mt-3 flex gap-2 px-4" role="group" aria-label="옵션" data-easy-tools>
+                <div class="easy-chip-row no-scrollbar -mx-4 mt-3 flex gap-2 px-4" role="group" aria-label="작품 관리" data-easy-tools>
                     {#if works.length}
                         <button type="button" class="easy-chip easy-chip--add" data-easy-tag-manage onclick={() => { managingTags = true }}>
                             <TagsIcon size={14} class="-mt-0.5 mr-1 inline" />태그 관리

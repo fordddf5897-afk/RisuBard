@@ -12,6 +12,7 @@ import { requestChatData } from 'src/ts/process/request/request'
 import { DBState } from 'src/ts/stores.svelte'
 import { translateNames, type NameMessage } from './nameTranslate'
 import { loadTranslatedNames } from './translatedNames'
+import { helperForRequest } from './helperModelNow'
 
 const CHANNEL = 'bangju-translate'
 const MAX_NAMES = 400
@@ -25,9 +26,13 @@ function ready(): boolean {
     }
 }
 
-/** Sends one batch to the app's sub model (보조 모델) and returns its text. Throws with the app's own reason when it fails. */
+/** Sends one batch to the chosen AI helper model and returns its text. Throws with the reason when it fails. */
 async function askSubModel(messages: NameMessage[], signal: AbortSignal): Promise<string> {
+    // Which model: the AI helper model the user chose in the app (helperModel.ts). Nothing chosen: nothing is sent.
+    const helper = helperForRequest()
+    if (!helper.target) throw new Error(helper.refusal)
     const answer = await requestChatData({
+        modelBindingTarget: helper.target,
         formated: messages.map((message) => ({ role: message.role, content: message.content })),
         bias: {},
         useStreaming: false,

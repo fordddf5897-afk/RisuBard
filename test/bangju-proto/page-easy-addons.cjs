@@ -51,6 +51,8 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         { op: 'add', path: '/enabledModules', value: [] },
         { op: 'add', path: `/characters/${at}/desc`, value: '숲에 사는 봇의 설명' },
         { op: 'add', path: `/characters/${at}/firstMessage`, value: '안녕, 여행자.' },
+        // a bot whose maker set a licence under which RisuBard does not offer exporting
+        { op: 'add', path: `/characters/${read.db.characters.findIndex(c => c.name === 'Bot 0004')}/license`, value: 'CC BY-NC-ND 4.0' },
     ], serverHash(read.db));
     ok('modules, plugins and a described bot are put in for the test', patched.status === 200, `status ${patched.status} ${patched.text || ''}`);
     // (one signed-in reader for the whole test: signing in again and again is refused after a while)
@@ -334,6 +336,68 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0001')).click());
     await until(() => page.$('[data-easy-detail]'), 8000);
     await sleep(400);
+    // --- 작품 화면: 카드 내보내기 (모듈 묶기 앞). 파일은 RisuBard의 내보내기가 만든다.
+    const chipRow = await page.$$eval('[data-easy-work-addons] > button', list => list.map(item => item.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    const exportTitle = await page.$eval('[data-easy-work-export]', item => `${item.disabled} / ${item.title}`);
+    const botNow = async () => { const bot = (await db()).characters.find(c => c.name === 'Bot 0001'); return JSON.stringify({ ...bot, chats: (bot.chats || []).length }); };
+    const botBeforeExport = await botNow();
+    const orderBeforeExport = (await db()).characters.find(c => c.name === 'Bot 0001').lastInteraction;
+    const fs = require('node:fs');
+    const downloads = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'bangju-export-'));
+    const session = await page.createCDPSession();
+    await session.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }).catch(() => session.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }));
+    const DIALOGS = '[role="alertdialog"], [role="dialog"]';
+    const exportWindow = () => page.evaluate(selector => { const box = [...document.querySelectorAll(selector)].find(item => item.textContent.includes('어떤 파일로 내보낼까요')); return box ? { words: box.textContent.replace(/\s+/g, ' ').trim().slice(0, 120), lines: [...box.querySelectorAll('button')].map(item => item.textContent.trim()).filter(Boolean) } : null; }, DIALOGS);
+    const chooseLine = words => page.evaluate((selector, wanted) => { const box = [...document.querySelectorAll(selector)].find(item => item.textContent.includes('어떤 파일로 내보낼까요')); const button = box && [...box.querySelectorAll('button')].find(item => item.textContent.trim().startsWith(wanted)); if (button) button.click(); return Boolean(button); }, DIALOGS, words);
+    await press('[data-easy-work-export]');
+    const exportAsked = await until(exportWindow, 8000);
+    ok('the work\'s page has "카드 내보내기" right before "모듈 묶기", and it asks which kind of file (the kinds RisuBard\'s own window has) — without anything breaking', chipRow.startsWith('카드 내보내기 | 모듈 묶기') && exportTitle.startsWith('false / 이 작품을 캐릭터 카드 파일')
+        && Boolean(exportAsked) && exportAsked.words.includes('"Bot 0001"을(를) 어떤 파일로 내보낼까요? 작품은 바뀌지 않습니다.')
+        && exportAsked.lines.join(' | ') === 'CHARX — 그림과 에셋까지 한 파일에 (권장) | CHARX-JPEG — CHARX와 같은 내용, 그림 파일(.jpeg) 모양 | PNG 카드 — 표지 그림에 설정을 담은 카드 | JSON — 글 파일 하나 | PNG 카드 (옛 V2 형식) — 옛 프로그램용, 일부 내용이 빠질 수 있음 | 취소'
+        && errors.length === 0, `${chipRow} / ${exportTitle} / ${JSON.stringify(exportAsked)} / ${errors.join(' | ')}`);
+    await chooseLine('취소');
+    await until(async () => !(await exportWindow()), 6000);
+    await sleep(1200);
+    ok('"취소" exports nothing, and the button can be pressed again', fs.readdirSync(downloads).length === 0 && (await page.$eval('[data-easy-work-export]', item => item.disabled)) === false, fs.readdirSync(downloads).join(','));
+    await press('[data-easy-work-export]');
+    await until(exportWindow, 8000);
+    await chooseLine('JSON');
+    const exported = await until(() => { const files = fs.readdirSync(downloads).filter(name => name.endsWith('.json')); return files.length ? files[0] : ''; }, 30000);
+    let card = null;
+    try { card = JSON.parse(fs.readFileSync(require('node:path').join(downloads, exported), 'utf8')); } catch { /* told below */ }
+    await sleep(1500);
+    const afterExport = (await db()).characters.find(c => c.name === 'Bot 0001');
+    ok('choosing a kind gives the card as a file with the bot in it; the bot itself is not changed, not even its place in "최근 대화", and no character is left selected', Boolean(card) && card.data?.name === 'Bot 0001' && card.data?.description === '숲에 사는 봇의 설명'
+        && (await botNow()) === botBeforeExport && afterExport.lastInteraction === orderBeforeExport && Boolean(await page.$('[data-easy-detail]')) && errors.length === 0,
+        `${exported} / ${JSON.stringify(card || {}).slice(0, 160)} / ${afterExport.lastInteraction} vs ${orderBeforeExport} / ${errors.join(' | ')}`);
+    await press('[data-easy-work-export]');
+    await until(exportWindow, 8000);
+    await chooseLine('CHARX —');
+    const charx = await until(() => { const files = fs.readdirSync(downloads).filter(name => name.endsWith('.charx')); return files.length ? files[0] : ''; }, 40000);
+    const charxBytes = charx ? fs.readFileSync(require('node:path').join(downloads, charx)) : Buffer.alloc(0);
+    await until(async () => !(await page.evaluate(selector => [...document.querySelectorAll(selector)].some(item => /Loading\.\.\./.test(item.textContent)), DIALOGS)), 20000);
+    ok('CHARX gives a .charx file (a zip) named after the bot', charx === 'Bot 0001.charx' && charxBytes.length > 200 && charxBytes.subarray(0, 2).toString() === 'PK', `${charx} ${charxBytes.length}`);
+    // (any window the export left open is closed)
+    await page.evaluate(selector => [...document.querySelectorAll(selector)].flatMap(box => [...box.querySelectorAll('button')]).find(item => /^(ok|확인)$/i.test(item.textContent.trim()))?.click(), DIALOGS);
+    await sleep(400);
+
+    // a bot under a licence that forbids it: the button is there but cannot be pressed, and says why (the same rule as RisuBard's classic screen)
+    await press('button[aria-label="뒤로"]');
+    await until(() => page.$('[data-easy-work-card]'), 8000);
+    await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0004')).click());
+    await until(() => page.$('[data-easy-work-export]'), 8000);
+    await sleep(300);
+    const barred = await page.$eval('[data-easy-work-export]', item => `${item.disabled} / ${item.title}`);
+    await press('[data-easy-work-export]');
+    await sleep(800);
+    ok('a bot whose maker set a licence that forbids exporting cannot be exported here either, and the button says why', barred === 'true / 만든 사람이 건 라이선스(CC BY-NC-ND 4.0) 때문에 내보낼 수 없습니다. 기존 화면에서도 같은 규칙입니다.'
+        && !(await exportWindow()), barred);
+    await press('button[aria-label="뒤로"]');
+    await until(() => page.$('[data-easy-work-card]'), 8000);
+    await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0001')).click());
+    await until(() => page.$('[data-easy-detail]'), 8000);
+    await sleep(400);
+
     const chipBefore = await page.$eval('[data-easy-work-modules]', item => item.textContent.replace(/\s+/g, ' ').trim());
     await press('[data-easy-work-modules]');
     await until(() => page.$('[data-easy-addons="modules"]'), 6000);
@@ -479,9 +543,14 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(600);
     const chatTop = await page.evaluate(() => { const box = document.querySelector('[data-easy-chat] [data-easy-top-actions]'); const rect = box.getBoundingClientRect(); return { side: box.dataset.easyTopActions, right: Math.round(rect.right), window: window.innerWidth }; });
     ok('in the chat the buttons of the top row are at the right end (as before)', chatTop.side === 'right' && chatTop.right > chatTop.window - 20, JSON.stringify(chatTop));
+    // 방주의 윗줄 버튼은 글자 버튼 "채팅창 관리"다(세 줄 아이콘이 아니다: 입력창 옆에 RisuBard의 세 줄 버튼이 따로 있어 헷갈렸다).
+    const menuButton = await page.$eval('[data-easy-chat] header [data-easy-chat-menu]', item => ({ words: item.textContent.trim(), icons: item.querySelectorAll('svg').length, wide: Math.round(item.getBoundingClientRect().width) }));
     await press('[data-easy-chat-menu]');
     await until(() => page.$('[data-easy-side]'), 6000);
     await sleep(350);
+    const menuWords = await page.evaluate(() => ({ title: document.querySelector('[data-easy-chat-menu-title]')?.textContent.trim(), chats: [...document.querySelectorAll('[data-easy-chat-menu-list] button')].map(item => item.textContent.trim()).find(words => words.startsWith('대화 목록')) }));
+    ok('the chat\'s top row has a button with the words "채팅창 관리" (no three-line icon), and the panel it opens has the same name; the line that leads to the chat\'s model says so', menuButton.words === '채팅창 관리' && menuButton.icons === 0 && menuButton.wide > 60
+        && menuWords.title === '채팅창 관리' && menuWords.chats === '대화 목록 · 모델 · 채팅 설정', `${JSON.stringify(menuButton)} / ${JSON.stringify(menuWords)}`);
     const menuSide = await side();
     ok('the chat menu has no lines for 모듈 and 플러그인 any more (a plain menu again)', !(await page.$('[data-easy-menu-modules]')) && !(await page.$('[data-easy-menu-plugins]')) && !(await page.$('[data-easy-addons]')) && menuSide.width <= 330, JSON.stringify(menuSide));
     await page.keyboard.press('Escape');

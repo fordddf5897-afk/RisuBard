@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { elapsedLine, formatBytes, formatSeconds, isDatabaseRead, progressLine, recentSpeed, type StartupProgress } from './startupWatch'
+import { asleepIn, elapsedLine, formatBytes, formatSeconds, isDatabaseRead, progressLine, recentSpeed, type StartupProgress } from './startupWatch'
 
 const MB = 1024 * 1024
 const base: StartupProgress = { received: 0, lastTotal: 0, done: false, started: false, speed: 0, receiveMs: 0 }
@@ -55,6 +55,12 @@ describe('the numbers shown while the app starts', () => {
     it('the other line: how long since the page was opened, and how long the program itself took to come', () => {
         expect(elapsedLine(23000, 4200)).toBe('들어온 지 23초 · 프로그램 받기 4.2초')
         expect(elapsedLine(5000, 4200)).toBe('들어온 지 5.0초 · 프로그램 받기 4.2초')
+        // time the tab spent behind another tab (or the device asleep) is not counted as waiting: the 165 minutes a user saw
+        expect(elapsedLine(165 * 60000 + 9000, 4200, 165 * 60000)).toBe('들어온 지 9.0초 · 프로그램 받기 4.2초 · 탭이 뒤에 있거나 기기가 쉰 시간(165분 0초)은 뺐습니다. 그동안은 브라우저가 일을 멈춥니다')
+        // a short stretch is left out without a remark, and a broken number cannot make the time negative
+        expect(elapsedLine(23000, 4200, 3000)).toBe('들어온 지 20초 · 프로그램 받기 4.2초')
+        expect(elapsedLine(5000, 4200, 999999)).toBe('들어온 지 0.0초 · 프로그램 받기 4.2초 · 탭이 뒤에 있거나 기기가 쉰 시간(5.0초)은 뺐습니다. 그동안은 브라우저가 일을 멈춥니다')
+        expect(elapsedLine(5000, 4200, -5)).toBe('들어온 지 5.0초 · 프로그램 받기 4.2초')
     })
 })
 
@@ -71,5 +77,14 @@ describe('which request is the app reading its save data', () => {
         expect(isDatabaseRead('/api/write', { headers: { 'file-path': dbKey } })).toBe(false)
         expect(isDatabaseRead('/api/read')).toBe(false)
         expect(isDatabaseRead(undefined)).toBe(false)
+    })
+
+    it('how much of the gap between two looks the tab was asleep: all of it while hidden, the excess of a long gap while shown, nothing otherwise', () => {
+        expect(asleepIn(250, false)).toBe(0)
+        expect(asleepIn(1900, false)).toBe(0)
+        expect(asleepIn(60000, false)).toBe(59750)
+        expect(asleepIn(1000, true)).toBe(1000)
+        expect(asleepIn(-5, true)).toBe(0)
+        expect(asleepIn(Number.NaN, false)).toBe(0)
     })
 })

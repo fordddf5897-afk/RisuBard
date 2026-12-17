@@ -340,10 +340,19 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     const PROMPT = '아래는 캐릭터 챗봇 프로그램에서 쓰는 "모듈"(여러 봇에 덧붙여 쓰는 설정 묶음)의 내용 일부입니다. 이 모듈이 무엇을 하는지 한국어로 2~3문장의 소개글을 써 주세요.\n- 내용에 있는 것만 씁니다. 없는 내용을 지어내지 않습니다.\n- 무엇에 쓰는 모듈인지(세계관, 문체, 상태창, 그림 묶음 등)와 눈에 띄는 특징을 적습니다.\n- 인사말, 머리말, 따옴표, 목록 기호 없이 소개글만 출력합니다.';
     await press(`${row('m-world')} [data-easy-module-open]`);
     await sleep(250);
-    net.modelFails = true;
+    // which model: the user chooses it. While none is chosen nothing is sent, and the box that says so has the choice at its head.
     net.sent = [];
     await press(`[data-easy-module-more] [data-easy-module-intro]`);
-    const introError = await until(async () => { const item = await page.$('[data-easy-module-intro-error]'); return item ? page.$eval('[data-easy-module-intro-error]', node => node.textContent.trim()) : ''; }, 30000);
+    const needModel = await until(async () => { const item = await page.$('[data-easy-module-intro-error]'); return item ? page.$eval('[data-easy-module-intro-error]', node => node.textContent.trim()) : ''; }, 30000);
+    await sleep(800);
+    ok('while no model is chosen for the AI helper nothing is sent, and the box says to choose one — with the choice right there', needModel === '소개글을 받지 못했습니다: AI 도우미에 쓸 모델을 고르지 않았습니다. 모델을 골라 주세요(간편 설정 → AI 도우미 모델, 또는 AI 소개 상자의 맨 앞).'
+        && net.sent.length === 0 && Boolean(await page.$('[data-easy-module-intro-box] [data-easy-helper-model="here"] [data-easy-helper-select]')), `${needModel} / sent ${net.sent.length}`);
+    await page.select('[data-easy-module-intro-box] [data-easy-helper-select]', '@legacy');
+    await sleep(300);
+    net.modelFails = true;
+    net.sent = [];
+    await press('[data-easy-module-intro-again]');
+    const introError = await until(async () => { const item = await page.$('[data-easy-module-intro-error]'); const words = item ? await page.$eval('[data-easy-module-intro-error]', node => node.textContent.trim()) : ''; return words && !words.includes('고르지 않았습니다') ? words : ''; }, 30000);
     ok('when the model fails, the row says that no introduction came and why, and the module is untouched', introError.startsWith('소개글을 받지 못했습니다:') && same((await db()).modules.find(item => item.id === 'm-world'), original('m-world')), introError.slice(0, 200));
     net.modelFails = false;
     net.modelAnswer = '  숲과 탑이 나오는 세계관 모듈입니다. 로어북 두 항목으로 배경을 알려 줍니다.\n';

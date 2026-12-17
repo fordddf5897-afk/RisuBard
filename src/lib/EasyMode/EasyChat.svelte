@@ -5,7 +5,7 @@
     import { untrack } from 'svelte'
     import {
         ArrowLeftIcon, BookMarkedIcon, BookOpenIcon, BrushIcon, FolderOpenIcon, ListIcon, LoaderCircleIcon,
-        MenuIcon, PaletteIcon, PlusIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
+        PaletteIcon, PlusIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
     } from '@lucide/svelte'
     import { DBState, openPersonaManager, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
     import { doingChat } from 'src/ts/process/generationState'
@@ -118,8 +118,9 @@
             <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="세이브" title="세이브" onclick={() => requestSaveSlots('save')}>
                 <SaveIcon size={19} />
             </button>
-            <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="메뉴" aria-expanded={menuOpen} data-easy-chat-menu onclick={() => { menuOpen = true }}>
-                <MenuIcon size={20} />
+            <!-- 방주: 글자 버튼이다. 세 줄 아이콘은 쓰지 않는다 — 아래 입력창 옆에 RisuBard의 세 줄 버튼(입력 메뉴)이 따로 있어서 둘이 헷갈렸다. -->
+            <button type="button" class="flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-darkborderc px-3 text-sm font-medium hover:bg-selected" aria-expanded={menuOpen} data-easy-chat-menu onclick={() => { menuOpen = true }}>
+                채팅창 관리
             </button>
         </div>
     </header>
@@ -132,9 +133,9 @@
 </div>
 
 {#if menuOpen}
-    <EasySidePanel label="채팅 메뉴" onClose={() => close()}>
+    <EasySidePanel label="채팅창 관리" onClose={() => close()}>
             <div class="flex h-14 shrink-0 items-center gap-2 border-b border-darkborderc px-4">
-                <span class="flex-1 text-base font-semibold">메뉴</span>
+                <span class="flex-1 text-base font-semibold" data-easy-chat-menu-title>채팅창 관리</span>
                 <button type="button" class="flex h-9 w-9 items-center justify-center rounded-full hover:bg-selected" aria-label="닫기" onclick={() => close()}>
                     <XIcon size={18} />
                 </button>
@@ -143,7 +144,7 @@
                 <div class="easy-menu-group">
                     <p class="easy-menu-label">대화</p>
                     <button type="button" class="easy-menu-item" onclick={() => close(onNewChat)}><PlusIcon size={18} />새 대화 (시작 상황 고르기)</button>
-                    <button type="button" class="easy-menu-item" onclick={() => close(onOpenChats)}><ListIcon size={18} />대화 목록 · 채팅 설정</button>
+                    <button type="button" class="easy-menu-item" onclick={() => close(onOpenChats)}><ListIcon size={18} />대화 목록 · 모델 · 채팅 설정</button>
                     <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('save'))}><SaveIcon size={18} />세이브</button>
                     <button type="button" class="easy-menu-item" onclick={() => close(() => requestSaveSlots('load'))}><FolderOpenIcon size={18} />불러오기</button>
                     <button type="button" class="easy-menu-item" onclick={() => close(requestQuickSave)}><ZapIcon size={18} />빠른 세이브</button>

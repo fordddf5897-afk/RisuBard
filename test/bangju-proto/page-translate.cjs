@@ -147,20 +147,20 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     // the archive page is the tab in front, the app is a tab behind it (as when one works in the table)
     await page.bringToFront();
     await press('#translateAi');
-    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 보조 모델): 이름'));
+    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름'));
     const heard = await app.evaluate(() => window.heard.filter(message => message.type === 'go').map(message => message.names));
     ok('with the app open, it is asked for the names that need it and its answers fill the boxes part by part', (await lines()) === 'Bot 0001 → 봇 하나 | Bot 0002 → 에이아이:Bot 0002 | Bot 0003 → 에이아이:Bot 0003 | 이미 한국어 이름 → '
-        && (await text('translateStatus')).startsWith('AI 번역(앱의 보조 모델): 이름 2개를 보내 2개를 채웠습니다. 걸린 시간 ') && JSON.stringify(heard) === '[["Bot 0002","Bot 0003"]]',
+        && (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름 2개를 보내 2개를 채웠습니다. 걸린 시간 ') && JSON.stringify(heard) === '[["Bot 0002","Bot 0003"]]',
         `${await lines()} / ${await text('translateStatus')} / ${JSON.stringify(heard)}`);
     // translating again over names that are there: only when the box is unticked
     await press('#translateSkip');
     await press('#translateAi');
-    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 보조 모델): 이름 3개를 보내'));
+    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름 3개를 보내'));
     ok('with "건너뛰기" off, bots that have a name are translated again too', (await lines()) === 'Bot 0001 → 에이아이:Bot 0001 | Bot 0002 → 에이아이:Bot 0002 | Bot 0003 → 에이아이:Bot 0003 | 이미 한국어 이름 → ', await lines());
     await app.evaluate(() => { window.mode = 'fail'; });
     await press('#translateAi');
     await until(async () => (await text('translateStatus')).startsWith('앱이 번역하지 못했습니다'));
-    ok('when the app cannot translate, its reason is shown and the boxes keep what they had', (await text('translateStatus')).startsWith('앱이 번역하지 못했습니다: API 키가 없습니다 — 앱의 보조 모델 설정과 키를 확인해 주세요.')
+    ok('when the app cannot translate, its reason is shown and the boxes keep what they had', (await text('translateStatus')).startsWith('앱이 번역하지 못했습니다: API 키가 없습니다 — 앱의 간편 설정에서 AI 도우미 모델을 골랐는지와, 그 모델의 키를 확인해 주세요.')
         && (await lines()).startsWith('Bot 0001 → 에이아이:Bot 0001'), await text('translateStatus'));
     await press('#translateApply');
     await until(() => page.evaluate(() => !document.getElementById('translateDialog').open), 10000);

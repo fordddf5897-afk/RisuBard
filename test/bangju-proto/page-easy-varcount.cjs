@@ -1,6 +1,6 @@
 'use strict';
 // 변수를 쓰는 작품 세기(상태창 패널 준비) — 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
-//   · 간편 홈 → 옵션 줄에 "변수 쓰는 작품" 버튼이 있고, 창을 열어도 "세기"를 누르기 전에는 아무것도 세지 않는지
+//   · 간편 홈 → 작품 관리 줄에 "변수 쓰는 작품" 버튼이 있고, 창을 열어도 "세기"를 누르기 전에는 아무것도 세지 않는지
 //   · 값이 든 작품 / 변수를 적기만 하는 작품 / 변수를 쓰지 않는 작품(그 가운데 HTML로 꾸미는 정규식이 있는 작품)을 맞게 세는지
 //   · 앱이 열어 보지 않은 채팅에 든 값도 세는지(서버가 저장된 채팅에서 이름만 읽어 준다), 방주가 스스로 적는 값은 세지 않는지
 //   · 서버가 답하지 못하면 세지 않고 까닭을 말하는지
@@ -103,7 +103,7 @@ let opened = null;
 
     // 1. the button, and nothing is counted before "세기"
     if (!(await page.$('[data-easy-var-count-open]'))) { await press('[data-easy-menu="tools"]'); await until(() => page.$('[data-easy-var-count-open]'), 5000); }
-    ok('the home\'s "옵션" row has the "변수 쓰는 작품" button', (await text('[data-easy-var-count-open]')) === '변수 쓰는 작품');
+    ok('the home\'s "작품 관리" row has the "변수 쓰는 작품" button', (await text('[data-easy-var-count-open]')) === '변수 쓰는 작품');
     await realClick('[data-easy-var-count-open]');
     ok('a real mouse click opens the window', !!(await until(() => page.$('[data-easy-var-count]'), 8000)));
     const note = await text('[data-easy-var-count-note]');

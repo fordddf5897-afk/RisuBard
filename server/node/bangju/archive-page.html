@@ -627,9 +627,9 @@
 <dialog id="translateDialog">
   <h2>이름 번역</h2>
   <p class="note">고른 봇의 이름을 한국어로 옮겨 <b>번역 이름</b>으로 따로 적습니다. 봇의 <b>원래 이름과 봇 파일(설명, 로어북, 에셋)은 바뀌지 않습니다.</b> 번역 이름은 이 표와 앱의 간편 홈에서 원래 이름과 같이 보이고, 검색에서도 찾아집니다.</p>
-  <p class="note">번역할 때는 봇의 <b>이름만</b> 보냅니다. <b>AI 번역</b>은 이 브라우저의 다른 탭에 열려 있는 앱이 앱의 <b>보조 모델</b>로 해 줍니다(<a href="/" target="_blank" rel="noopener">앱 열기</a>). <b>구글 번역</b>은 앱이 열려 있지 않아도 됩니다. 이미 한국어인 이름은 보내지 않습니다.</p>
+  <p class="note">번역할 때는 봇의 <b>이름만</b> 보냅니다. <b>AI 번역</b>은 이 브라우저의 다른 탭에 열려 있는 앱이 앱에서 고른 <b>AI 도우미 모델</b>로 해 줍니다(앱의 간편 설정 → AI 도우미 모델)(<a href="/" target="_blank" rel="noopener">앱 열기</a>). <b>구글 번역</b>은 앱이 열려 있지 않아도 됩니다. 이미 한국어인 이름은 보내지 않습니다.</p>
   <div class="chips-row">
-    <button type="button" class="chip" id="translateAi">AI로 번역 (앱의 보조 모델)</button>
+    <button type="button" class="chip" id="translateAi">AI로 번역 (앱의 AI 도우미 모델)</button>
     <button type="button" class="chip" id="translateGoogle">구글 번역으로</button>
     <label class="chip"><input type="checkbox" id="translateSkip" checked> 번역 이름이 이미 있는 봇은 건너뛰기</label>
   </div>
@@ -1875,7 +1875,7 @@
         + (share >= 100 ? ' — 한도를 넘었습니다. 지금은 봇을 넣거나 지울 수 없습니다.' : share >= 80 ? ' — 한도에 가깝습니다.' : '') + '</span><br>' : '<br>')
       + '보관함 <b>' + t.archived + '개</b> · 글 데이터 합계 ' + mb(t.archivedCardBytes) + '<br>'
       + (t.unprotectedBots ? '<span class="warn">보관된 봇 ' + t.unprotectedBots + '개의 그림에 보호 이름표가 없습니다. 아래 \'보관된 봇 다시 확인\'을 눌러 주세요.</span><br>' : '')
-      + '<span class="note">서버 보관 사본(채팅 포함) ' + mb(t.storedCopyBytes) + '</span>';
+      + '<span class="note" id="storedCopyNote">서버 보관 사본(채팅 포함) ' + (typeof t.storedCopyBytes === 'number' ? mb(t.storedCopyBytes) : '— (방금 옮긴 것을 서버가 정리한 뒤에 나옵니다)') + '</span>';
     $('tabActive').setAttribute('aria-selected', String(tab === 'active'));
     $('tabArchived').setAttribute('aria-selected', String(tab === 'archived'));
     $('tabActive').textContent = '쓰는 것 ' + t.active;
@@ -3200,7 +3200,7 @@
   // --- 번역 이름 ---
   // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 따로 적는다(서버가 봇 파일 밖에 둔다: bangju/names.json).
   // 표의 "번역 이름" 칸에 바로 적거나, 봇을 고르고 "이름 번역"으로 옮긴다. 번역할 때는 봇의 이름만 나간다:
-  //   AI 번역 - 이 브라우저의 다른 탭에 열려 있는 앱에게 부탁한다(앱이 보조 모델로 옮긴다). 이 화면은 모델을 부르지 않는다.
+  //   AI 번역 - 이 브라우저의 다른 탭에 열려 있는 앱에게 부탁한다(앱이 사용자가 고른 AI 도우미 모델로 옮긴다). 이 화면은 모델을 부르지 않는다.
   //   구글 번역 - 서버가 구글 번역에 묻는다.
   // 옮긴 것은 먼저 보여 주고, "적용"을 눌러야 적는다.
   // (aliases, aliasUndo, aliasOf 는 화면 맨 위의 다른 상태들과 같이 있다)
@@ -3328,7 +3328,7 @@
     job.working = true;
     drawTranslateButtons();
     const began = performance.now();
-    const word = kind === 'google' ? '구글 번역' : 'AI 번역(앱의 보조 모델)';
+    const word = kind === 'google' ? '구글 번역' : 'AI 번역(앱의 AI 도우미 모델)';
     let filled = 0;
     let same = 0;
     let none = 0;
@@ -3369,7 +3369,7 @@
       sayTranslate(reason === 'NO_APP' ? '번역해 줄 앱을 찾지 못했습니다. 이 브라우저의 다른 탭에 앱(RisuBard)을 열고, 앱이 다 뜬 뒤에 다시 눌러 주세요. (위의 "앱 열기"로 열 수 있습니다. 구글 번역은 앱 없이도 됩니다.)'
         : reason === 'NO_CHANNEL' ? '이 브라우저는 다른 탭의 앱과 이야기하는 기능(BroadcastChannel)이 없어 AI 번역을 쓸 수 없습니다. 구글 번역을 쓰거나 다른 브라우저에서 해 주세요.'
         : reason === 'APP_SILENT' ? '앱이 3분 동안 답하지 않아 그만두었습니다. 앱 탭이 열려 있는지 보고 다시 눌러 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
-        : reason.startsWith('APP:') ? '앱이 번역하지 못했습니다: ' + (reason.slice(4) || '까닭을 알 수 없습니다') + ' — 앱의 보조 모델 설정과 키를 확인해 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
+        : reason.startsWith('APP:') ? '앱이 번역하지 못했습니다: ' + (reason.slice(4) || '까닭을 알 수 없습니다') + ' — 앱의 간편 설정에서 AI 도우미 모델을 골랐는지와, 그 모델의 키를 확인해 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
         : reason === 'BANGJU_GOOGLE_UNREACHABLE' ? 'NAS에서 구글 번역에 닿지 못했습니다. 잠시 뒤에 다시 하거나 AI 번역을 써 주세요.'
         : '번역하지 못했습니다: ' + (EDIT_ERRORS[reason] || reason));
     } finally {

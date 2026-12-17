@@ -3,7 +3,7 @@
 //   · 네 버튼(폴더 · 태그 · 정렬 · 옵션): 처음에는 접혀 있고, 누르면 하나씩 펼쳐지고, 버튼에 지금 값이 적히고, 펼쳐 둔 것을 기억하는지
 //   · 정렬: 쓰는 순서대로 놓였는지, 쓰고 있는 정렬을 한 번 더 누르면 뒤집히는지(▲/▼), 다른 정렬은 보통 방향으로 시작하는지
 //   · 카드 크기: 넓은 화면에서 한 줄에 작게 10 · 중간 5 · 크게 3장, 폰에서는 4 · 3 · 2장, 작게는 그림과 이름만, 기억하는지
-//   · 옵션: 태그 관리 · 만든 사람 · 변수 쓰는 작품 · 보관함으로 옮기기 · 보관함 열기. 가장자리의 손잡이가 모듈·플러그인 창을 열고, 거기서 앱의 원래 관리 화면으로 갈 수 있는지
+//   · 작품 관리(예전 이름 옵션): 태그 관리 · 만든 사람 · 변수 쓰는 작품 · 보관함으로 옮기기 · 보관함 열기. 가장자리의 손잡이가 모듈·플러그인 창을 열고, 거기서 앱의 원래 관리 화면으로 갈 수 있는지
 //   · 보관함으로 옮기기: 고르는 중에는 카드를 눌러도 열리지 않고 골라지는지, 옮기면 앱이 스스로 다시 불러와지고 그 작품이 없고
 //     보관함에 있으며 알림이 뜨는지, 그 뒤 앱이 저장 충돌 없이 그대로 쓰이는지. (서버는 평소 방식: 옮긴 뒤 정리는 나중에)
 //   · 들어갈 때의 진행 표시: 느린 선(가짜)에서 받은 양·속도가 보이는지, 두 번째에는 지난번 크기에 견준 %와 남은 시간이 보이는지,
@@ -53,7 +53,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const all = await names();
 
     // --- the four buttons
-    ok('the home has four buttons — 폴더, 태그, 정렬(with the sort in use and its direction), 옵션 — and nothing is unfolded at first', (await menus()) === '폴더 | 태그 | 정렬 최근 대화 ▼ | 옵션' && (await shownBoxes()) === ''
+    ok('the home has four buttons — 폴더, 태그, 정렬(with the sort in use and its direction), 작품 관리 — and nothing is unfolded at first', (await menus()) === '폴더 | 태그 | 정렬 최근 대화 ▼ | 작품 관리' && (await shownBoxes()) === ''
         && !(await page.$('[role=radiogroup][aria-label="정렬"]')) && !(await page.$('[data-easy-home-flip]')), `${await menus()} / ${await shownBoxes()}`);
     await press('[data-easy-menu="folder"]');
     await sleep(250);
@@ -61,7 +61,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-menu="sort"]');
     await sleep(250);
     const sortOpen = [await menus(), await shownBoxes()];
-    ok('a button unfolds its box under the buttons, one at a time', folderOpen.join(' / ') === '폴더* | 태그 | 정렬 최근 대화 ▼ | 옵션 / folders' && sortOpen.join(' / ') === '폴더 | 태그 | 정렬 최근 대화 ▼* | 옵션 / sorts', `${folderOpen.join(' / ')} → ${sortOpen.join(' / ')}`);
+    ok('a button unfolds its box under the buttons, one at a time', folderOpen.join(' / ') === '폴더* | 태그 | 정렬 최근 대화 ▼ | 작품 관리 / folders' && sortOpen.join(' / ') === '폴더 | 태그 | 정렬 최근 대화 ▼* | 작품 관리 / sorts', `${folderOpen.join(' / ')} → ${sortOpen.join(' / ')}`);
 
     // --- the order
     const sortChips = () => page.$$eval('[data-easy-sort]', list => list.map(button => button.textContent.trim() + (button.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' | '));
@@ -101,7 +101,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     // --- what was chosen is there again the next time
     ok('the app opens again', await open());
     await sleep(600);
-    ok('the unfolded box, the sort with its direction and the card size are remembered', (await menus()) === '폴더 | 태그 | 정렬 이름 ▲* | 옵션' && (await shownBoxes()) === 'sorts' && (await perRow()) === 10
+    ok('the unfolded box, the sort with its direction and the card size are remembered', (await menus()) === '폴더 | 태그 | 정렬 이름 ▲* | 작품 관리' && (await shownBoxes()) === 'sorts' && (await perRow()) === 10
         && JSON.stringify([(await prefs()).homePanel, (await prefs()).homeSort, (await prefs()).homeCardSize]) === '["sort","name","s"]', `${await menus()} / ${await shownBoxes()} / ${await perRow()}`);
     await press('[data-easy-size="m"]');
 
@@ -109,7 +109,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-menu="tools"]');
     await sleep(300);
     const tools = await page.$$eval('[data-easy-tools] > *', list => list.map(item => item.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
-    ok('옵션 holds tag and maker management, the count of works that use variables, moving to the archive and the link to the archive (modules and plugins are behind the handle at the screen edge)', tools === '태그 관리 | 만든 사람 | 변수 쓰는 작품 | 보관함으로 옮기기 | 보관함 열기'
+    ok('작품 관리 holds tag and maker management, the count of works that use variables, moving to the archive and the link to the archive (modules and plugins are behind the handle at the screen edge)', tools === '태그 관리 | 만든 사람 | 변수 쓰는 작품 | 보관함으로 옮기기 | 보관함 열기'
         && (await page.$eval('[data-easy-home-archive]', link => link.getAttribute('href') + ' ' + link.getAttribute('target'))) === '/bangju/archive _blank', tools);
     await press('[data-easy-addons-handle]');
     const modulePanel = await until(async () => !!(await page.$('[data-easy-side] [data-easy-addons="modules"]')), 6000);
@@ -133,7 +133,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const picking = { bar: await page.$eval('[data-easy-archive-count]', item => item.textContent.replace(/\s+/g, ' ').trim()), marks: await page.$$eval('[data-easy-card-picked="1"]', list => list.length),
         stillHome: Boolean(await page.$('[data-easy-home]')), menu: await menus(), recent: Boolean(await page.$('#easy-recent-title')) };
     ok('while picking, a press on a card picks it instead of opening it (a second press lets it go); the bar at the bottom counts', picking.bar === '2개 고름 — 보관함으로 옮길 작품을 눌러 고르세요.' && picking.marks === 2 && picking.stillHome
-        && picking.menu.includes('옵션 고르는 중*') && !picking.recent, JSON.stringify(picking));
+        && picking.menu.includes('작품 관리 고르는 중*') && !picking.recent, JSON.stringify(picking));
     await press('[data-easy-archive-cancel]');
     await sleep(300);
     ok('"그만두기" leaves picking and moves nothing', !(await page.$('[data-easy-archive-bar]')) && (await names()).length === all.length && !fs.existsSync(path.join(root, 'risubard/bangju-archive/characters')));

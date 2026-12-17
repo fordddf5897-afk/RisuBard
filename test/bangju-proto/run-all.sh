@@ -46,6 +46,7 @@ start && seeded && check "t19 작은 표지" node t19.cjs "$BASE" "$ROOT"; finis
 start BANGJU_COVER_PAUSE_MS=150 BANGJU_COVER_TICKET_MS=1500 && seeded && check "t31 작은 그림을 기다리지 않고 받기(물으면 바로 답, 나가면 만들지 않음), 그림 줄이는 별도 프로그램과 못 쓸 때의 예전 방식" node t31.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t32 이 기기 기억하기(앱의 로그인 쿠키 그대로)와 기억 지우기, 방주 화면의 공용 스크립트" node t32.cjs "$BASE"; finish
 start && seeded && check "t33 채팅에 값이 든 변수의 이름 알려 주기(이름과 개수만, 값은 내보내지 않음, 읽기만 함)" node t33.cjs "$BASE"; finish
+start && seeded && check "t34 대화를 저장한 직후에 보관해도 실패로 나오지 않기(서버 보관 사본이 없는 동안 크기를 묻지 않음)" node t34.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish

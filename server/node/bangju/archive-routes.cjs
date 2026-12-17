@@ -67,6 +67,20 @@ function registerBangjuArchiveRoutes(app, {
     // 옮겼지만 서버가 아직 다시 읽지 않은 묶음들. 다시 읽기가 실패하면 이것을 되돌린다.
     let unsettled = [];
     const opposite = direction => (direction === 'archive' ? 'restore' : 'archive');
+    // 서버 보관 사본(database.bin)의 크기. 화면에 보여 주기만 하는 숫자다.
+    // RisuBard는 대화를 저장하면 그 사본을 지워 두었다가, 누가 사본을 찾을 때(크기를 묻는 것도 포함) 봇 폴더들에서
+    // 다시 만든다. 방주가 폴더를 옮긴 직후, 서버가 목록을 다시 읽기 전(unsettled)에는 목록에 있는 봇의 폴더가
+    // 제자리에 없어서 그 다시 만들기가 "파일 없음(ENOENT)"으로 실패한다. 그래서
+    //   · 옮긴 것이 정리되기 전에는 묻지 않고(null: 화면은 "정리 뒤에 나옵니다"라고 적는다),
+    //   · 그 밖의 경우에도 이 숫자 때문에 요청이 실패하게 두지 않는다.
+    const storedCopyBytes = () => {
+        if (unsettled.length) return null;
+        try { return databaseBytes(); }
+        catch (error) {
+            logger?.warn?.('[Bangju archive] The size of the stored copy could not be read (shown without it)', error);
+            return null;
+        }
+    };
     // 검증 스크립트용: 'now'이면 옮긴 요청 안에서 정리까지 끝내고 답한다.
     const settleNowByDefault = process.env.BANGJU_ARCHIVE_SETTLE === 'now';
     const settleDelayMs = Math.max(0, Number(process.env.BANGJU_ARCHIVE_SETTLE_DELAY_MS ?? 5000) || 0);
@@ -495,7 +509,7 @@ function registerBangjuArchiveRoutes(app, {
             const adopted = hasExternalChanges() ? await adopt() : null;
             unsettled = [];
             logger?.info?.(`[Bangju archive] settled ${bots} bot(s) in ${elapsed(startedAt)}ms`);
-            return finish({ status: 'done', adopted: Boolean(adopted), etag: adopted?.etag ?? null, storedCopyBytes: databaseBytes() });
+            return finish({ status: 'done', adopted: Boolean(adopted), etag: adopted?.etag ?? null, storedCopyBytes: storedCopyBytes() });
         } catch (error) {
             // The server could not reload its list: put every unsettled folder back, newest batch first.
             let rolledBack = 0;
@@ -580,7 +594,7 @@ function registerBangjuArchiveRoutes(app, {
                         // 그림 이름표가 아직 없는 보관 봇(백업을 되돌린 직후 등). 화면이 '다시 확인'을 권한다.
                         unprotectedBots: archive.unprotectedCount(stored),
                         // 서버가 보관하는 전체 사본(채팅 포함). 앱이 열 때 받는 양이 아니다.
-                        storedCopyBytes: databaseBytes(),
+                        storedCopyBytes: storedCopyBytes(),
                         serverRequestLimitBytes: SERVER_REQUEST_LIMIT_BYTES,
                     },
                     listMs: elapsed(startedAt),
@@ -1449,7 +1463,8 @@ function registerBangjuArchiveRoutes(app, {
                     // 'pending': 목록 다시 읽기는 조금 뒤(또는 앱이 열릴 때) 한다.
                     settle: settled ? settled.status : (result.moved.length ? 'pending' : 'nothing'),
                     adopted: Boolean(settled?.adopted), etag: settled?.etag ?? null,
-                    databaseBytes: databaseBytes(),
+                    // 방금 옮겨서 아직 정리 전이면 null이다(위 storedCopyBytes의 설명).
+                    databaseBytes: storedCopyBytes(),
                 });
             });
         } catch (error) {

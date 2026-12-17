@@ -202,7 +202,7 @@
         {/key}
     </EasySheet>
 {:else if sheet === 'chats' && $selectedCharID >= 0}
-    <EasySheet title="대화 목록 · 채팅 설정" onClose={closeSheet}>
+    <EasySheet title="대화 목록 · 모델 · 채팅 설정" onClose={closeSheet}>
         <div class="p-3">
             <SideChatList bind:chara={DBState.db.characters[$selectedCharID]} />
         </div>

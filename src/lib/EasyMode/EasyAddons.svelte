@@ -35,6 +35,7 @@
     } from 'src/ts/easyMode/addonArchive'
     import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
     import { askModuleIntro } from 'src/ts/easyMode/moduleIntroAsk'
+    import EasyHelperModel from './EasyHelperModel.svelte'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
@@ -429,7 +430,7 @@
             updating = ''
         }
     }
-    // ---- AI 소개글: 보조 모델에게 모듈의 소개글을 부탁한다(모델에 가는 글은 moduleIntro.ts의 승인받은 글과 모듈 내용의 일부뿐).
+    // ---- AI 소개글: 고른 모델(AI 도우미 모델)에게 모듈의 소개글을 부탁한다(모델에 가는 글은 moduleIntro.ts의 승인받은 글과 모듈 내용의 일부뿐).
     //      답은 보여 주기만 하고, 사용자가 넣겠다고 할 때만 모듈의 설명 칸에 넣는다. ----
     let intro = $state<{ id: string; busy: boolean; text: string; error: string } | null>(null)
     let introStopper: AbortController | null = null
@@ -839,21 +840,26 @@
                     <p class="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-textcolor2" data-easy-module-description>{row.module.description?.trim() || '설명이 없습니다.'}</p>
                     {#if intro?.id === row.module.id}
                         <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-2" data-easy-module-intro-box>
+                            <!-- 어느 모델에게 부탁할지. 결과가 마음에 안 들면 여기서 바꾸고 "AI 소개글"을 다시 누른다(기본값은 간편 설정에서 정한다). -->
+                            <div class="mb-2"><EasyHelperModel here showLine /></div>
                             {#if intro.busy}
                                 <div class="flex flex-wrap items-center gap-2">
-                                    <span class="min-w-0 flex-1 text-xs text-textcolor2">보조 모델에 이 모듈 내용의 일부를 보내 소개글을 받는 중입니다.</span>
+                                    <span class="min-w-0 flex-1 text-xs text-textcolor2">고른 모델에 이 모듈 내용의 일부를 보내 소개글을 받는 중입니다.</span>
                                     <button type="button" class="easy-addon-action shrink-0" data-easy-module-intro-stop onclick={dropIntro}>그만</button>
                                 </div>
                             {:else if intro.error}
                                 <div class="flex flex-wrap items-center gap-2">
                                     <span class="min-w-0 flex-1 break-words text-xs text-textcolor2" data-easy-module-intro-error>소개글을 받지 못했습니다: {intro.error}</span>
+                                    <button type="button" class="easy-addon-action shrink-0" data-easy-module-intro-again onclick={() => writeIntro(row.module.id)}>다시 받기</button>
                                     <button type="button" class="easy-addon-action shrink-0" onclick={dropIntro}>닫기</button>
                                 </div>
                             {:else}
-                                <p class="text-xs text-textcolor2">보조 모델이 쓴 소개글입니다. 아직 어디에도 넣지 않았습니다.</p>
+                                <p class="text-xs text-textcolor2">모델이 쓴 소개글입니다. 아직 어디에도 넣지 않았습니다.</p>
                                 <p class="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed" data-easy-module-intro-text>{intro.text}</p>
                                 <div class="mt-2 flex flex-wrap gap-2">
                                     <button type="button" class="easy-addon-action" data-easy-module-intro-use onclick={useIntro}>설명 칸에 넣기</button>
+                                    <!-- 결과가 마음에 안 들 때: 위에서 모델을 바꾸고 다시 받는다(지금 보이는 답은 버려진다. 아직 어디에도 넣지 않은 답이다). -->
+                                    <button type="button" class="easy-addon-action" data-easy-module-intro-again onclick={() => writeIntro(row.module.id)}>다시 받기</button>
                                     <button type="button" class="easy-addon-action" data-easy-module-intro-drop onclick={dropIntro}>버리기</button>
                                 </div>
                             {/if}
@@ -862,7 +868,7 @@
                     <div class="mt-2 flex flex-wrap items-center gap-2">
                         <button type="button" class="easy-addon-action" title="이름, 설명, 로어북, 정규식, 트리거, 그림을 팝업에서 고칩니다" data-easy-module-edit-open onclick={() => openEasyModuleEdit(row.module.id)}>수정</button>
                         <button type="button" class="easy-addon-action" disabled={Boolean(intro?.busy)}
-                            title="보조 모델에게 이 모듈의 소개글을 부탁합니다. 모듈 이름, 로어북 항목의 이름들, 내용의 앞부분(합쳐서 6,000자까지), 정규식과 트리거의 개수가 보조 모델로 갑니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 설명 칸에 넣습니다"
+                            title="고른 모델(AI 도우미 모델)에게 이 모듈의 소개글을 부탁합니다. 모듈 이름, 로어북 항목의 이름들, 내용의 앞부분(합쳐서 6,000자까지), 정규식과 트리거의 개수가 그 모델로 갑니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 설명 칸에 넣습니다"
                             data-easy-module-intro onclick={() => writeIntro(row.module.id)}>AI 소개글</button>
                         <label class="inline-flex items-center gap-1 text-xs text-textcolor2" title="켜면 로어북 항목의 내용은 보내지 않고, 모듈 이름과 항목 이름들, 정규식과 트리거의 개수만 보냅니다. 모델이 내용 때문에 거절할 때 씁니다.">
                             <input type="checkbox" checked={easyIntro.namesOnly} data-easy-intro-names-only onchange={(event) => setIntroNamesOnly(event.currentTarget.checked)} />
