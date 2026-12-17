@@ -13,7 +13,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolv
 
 /** The works Realm finds for a name. Throws when Realm refuses or cannot be reached (that is not "none found"). */
 export async function searchRealmByName(name: string, nsfw: boolean): Promise<RealmCard[]> {
-    const response = await fetch(`${hubURL}/realm/${encodeURIComponent(realmSearchAsk(name, nsfw))}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+    // RisuBard 1.1부터 이 길(/hub-proxy)은 앱의 로그인 쿠키가 있어야 답한다. 쿠키는 이 서버까지만 가고, 서버가 Realm으로 넘길 때 지운다.
+    const response = await fetch(`${hubURL}/realm/${encodeURIComponent(realmSearchAsk(name, nsfw))}`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' })
     if (!response.ok) throw new Error(`Realm answered ${response.status}`)
     return readRealmCards(await response.json())
 }

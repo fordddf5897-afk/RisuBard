@@ -2,7 +2,8 @@
     import { language } from "src/lang";
     import SettingPage from "src/lib/UI/GUI/SettingPage.svelte";
     import { forageStorage } from "src/ts/globalApi.svelte";
-    import { alertConfirm } from "src/ts/alert";
+    import { alertConfirm, alertInput } from "src/ts/alert";
+    import { digestPassword } from "src/ts/storage/nodeStorage";
     import { isSecureContext } from "src/ts/secureContext";
     import ShButton from "src/lib/UI/GUI/ShButton.svelte";
     import ShInput from "src/lib/UI/GUI/ShInput.svelte";
@@ -16,6 +17,7 @@
     let qrDataUrl = $state<string | null>(null);
     let copied = $state(false);
     let platform = $state<string | null>(null);
+    let passwordSet = $state<boolean>(true);
     let pollTimer: ReturnType<typeof setInterval> | null = null;
 
     async function authHeaders() {
@@ -23,13 +25,20 @@
         return { 'risu-auth': auth };
     }
 
+    let destroyed = false;
+
     async function fetchStatus() {
         try {
             const res = await fetch('/api/tunnel/status', { headers: await authHeaders() });
+            if (destroyed) return;
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const data = await res.json();
+            if (destroyed) return;
 
             platform = data.platform ?? null;
+            if (typeof data.passwordSet === 'boolean') {
+                passwordSet = data.passwordSet;
+            }
             if (data.disabled) {
                 status = 'disabled';
             } else {
@@ -40,14 +49,16 @@
 
                 if (data.status === 'running' && data.url) {
                     if (urlChanged || !qrDataUrl) {
-                        qrDataUrl = await QRCode.toDataURL(data.url, { width: 200, margin: 2 });
+                        const nextQr = await QRCode.toDataURL(data.url, { width: 200, margin: 2 });
+                        if (destroyed) return;
+                        qrDataUrl = nextQr;
                     }
                 } else {
                     qrDataUrl = null;
                 }
 
                 const shouldPoll = data.status === 'starting' || data.status === 'downloading' || data.status === 'running';
-                if (shouldPoll && !pollTimer) {
+                if (shouldPoll && !pollTimer && !destroyed) {
                     pollTimer = setInterval(fetchStatus, 2000);
                 } else if (!shouldPoll && pollTimer) {
                     clearInterval(pollTimer);
@@ -55,6 +66,7 @@
                 }
             }
         } catch {
+            if (destroyed) return;
             status = 'error';
             tunnelUrl = null;
             qrDataUrl = null;
@@ -63,10 +75,30 @@
         }
     }
 
+    async function ensurePasswordBeforeTunnel(): Promise<boolean> {
+        if (passwordSet) return true;
+        const raw = await alertInput(language.setNodePassword);
+        if (destroyed) return false;
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        const hashed = await digestPassword(raw);
+        const res = await fetch('/api/set_password', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ password: hashed }),
+        });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({ error: 'Failed to set password' }));
+            throw new Error(data.error || 'Failed to set password');
+        }
+        passwordSet = true;
+        return true;
+    }
+
     async function startTunnel() {
-        status = 'starting';
         tunnelError = null;
         try {
+            if (!await ensurePasswordBeforeTunnel()) return;
+            status = 'starting';
             const res = await fetch('/api/tunnel/start', {
                 method: 'POST',
                 headers: await authHeaders(),
@@ -75,7 +107,9 @@
                 const data = await res.json().catch(() => ({ error: 'Unknown error' }));
                 throw new Error(data.error);
             }
+            if (destroyed) return;
             const data = await res.json();
+            if (destroyed) return;
             if (data.status === 'downloading') status = 'downloading';
             if (pollTimer) clearInterval(pollTimer);
             pollTimer = setInterval(fetchStatus, 2000);
@@ -110,8 +144,10 @@
     }
 
     $effect(() => {
+        destroyed = false;
         fetchStatus();
         return () => {
+            destroyed = true;
             if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         };
     });

@@ -53,6 +53,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.pickedTop')) { localStorage.setItem('bangju.pickedTop', '0'); localStorage.setItem('bangju.panel', 'all'); localStorage.setItem('bangju.sort', 'size'); localStorage.setItem('bangju.folderView', '0'); } } catch {} });
     const asked = [];
     let refuse = false;   // the stand-in for Realm answers every search with an error
+    let turnedAway = false;   // this server turns the question away (RisuBard 1.1: no sign-in cookie)
     await page.setRequestInterception(true);
     page.on('request', request => {
         const url = request.url();
@@ -63,6 +64,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
         const name = (said.match(/^search==(.*) __shared&&page==0&&nsfw==(true|false)&&sort==recommended&&web==other$/) || [])[1];
         const nsfw = said.includes('nsfw==true');
         asked.push({ said, name, nsfw, headers: request.headers() });
+        if (turnedAway) return request.respond({ status: 401, contentType: 'text/plain', body: '' });
         if (refuse) return request.respond({ status: 503, contentType: 'text/plain', body: 'unavailable' });
         return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(realm(name, nsfw)) });
     });
@@ -107,7 +109,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
         && lines.some(line => line.startsWith('Bot 0003 — 같은 이름의 작품이 Realm에 여러 사람 것으로 있어 건너뜁니다 (by x1, by x2)')) && !lines.some(line => line.startsWith('Bot 0004')), `${lineOf('Bot 0008')} / ${lines.find(line => line.startsWith('Bot 0003'))}`);
     const fifth = asked.filter(item => item.name === 'Bot 0005').map(item => item.nsfw).join();
     ok('a work that is only in the list for all ages is found with a second look', fifth === 'true,false' && lineOf('Bot 0005').startsWith('Bot 0005 | open | 이름만 같 | by author_e') && asked.filter(item => item.name === 'Bot 0001').length === 1, `${fifth} / ${lineOf('Bot 0005')}`);
-    ok('only the name goes out (no login, no cookie, not this page\'s address)', asked.length > 0 && asked.every(item => item.name && !item.headers['risu-auth'] && !item.headers.cookie && !item.headers.referer && !item.headers.authorization),
+    ok('only the name goes out to Realm (no login header, not this page\'s address; the sign-in cookie goes to this server only, which strips it)', asked.length > 0 && asked.every(item => item.name && !item.headers['risu-auth'] && !item.headers.referer && !item.headers.authorization),
         JSON.stringify(asked.slice(0, 2).map(item => [item.said, Object.keys(item.headers).filter(key => !key.startsWith('sec-'))])));
     ok('nothing is written yet', names.every(name => realmOf(name) === (name === 'Bot 0006' ? '이미있음' : '-')) && (await text('nameFindApply')) === '체크한 2개 적기');
 
@@ -165,6 +167,20 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     await sleep(300);
     ok('when Realm refuses or fails, the search stops after three tries in a row and no bot is remembered as "not found"', asked.length - askedBefore === 3
         && (await page.evaluate(() => localStorage.getItem('bangju.nameFindSkipped') || '[]')) === '[]' && (await text('nameFindChip')) === '이름으로 Realm에서 찾기 7개', `${asked.length - askedBefore} / ${await page.evaluate(() => localStorage.getItem('bangju.nameFindSkipped'))} / ${await text('nameFindChip')}`);
+    // --- this server turning the question away (no sign-in cookie in this browser) stops at once and says what to do
+    refuse = false;
+    turnedAway = true;
+    const askedBeforeTurn = asked.length;
+    await press('#nameFindChip');
+    await page.waitForFunction(() => document.getElementById('nameFindDialog').open);
+    await press('#nameFindStart');
+    const turnedSaid = await until(async () => { const said = await text('nameFindStatus'); return said.startsWith('Realm에 묻지 못했습니다') ? said : ''; }, 20000);
+    await press('#nameFindCancel');
+    await sleep(300);
+    ok('when this server turns the question away, the search stops at the first bot, says the browser must be signed in to the app, and remembers no bot as "not found"', !!turnedSaid && turnedSaid.includes('이 브라우저가 앱에 로그인돼 있어야 합니다')
+        && turnedSaid.includes('"이 기기 기억하기"') && asked.length - askedBeforeTurn === 1 && (await page.evaluate(() => localStorage.getItem('bangju.nameFindSkipped') || '[]')) === '[]'
+        && (await text('nameFindChip')) === '이름으로 Realm에서 찾기 7개', `${String(turnedSaid).slice(0, 70)} / asked ${asked.length - askedBeforeTurn} / ${await text('nameFindChip')}`);
+    turnedAway = false;
     ok('no script errors', errors.length === 0, errors.join(' | '));
     await browser.close();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

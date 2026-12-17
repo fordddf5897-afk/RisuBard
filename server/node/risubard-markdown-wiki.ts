@@ -15,11 +15,11 @@ import {
     normalizeMemoryRetrievalMetadata,
     type MemoryRetrievalMetadata,
     type MemoryStoryTime,
-} from './risubard-memory-metadata'
+} from '../../packages/risubard-core/src/memoryMetadata'
 
 import { normalizeWikiLinkKey } from '../../src/ts/risubard/wikiLink'
 
-export { eventSequences } from './risubard-event-sequence'
+export { eventSequences, eventStoryOrders } from '../../packages/risubard-core/src/eventSequence'
 
 export interface MarkdownWikiDocument {
     id: string
@@ -36,6 +36,8 @@ export interface MarkdownWikiDocument {
     created?: string
     /** Story order of an event, assigned once when it is first saved. */
     sequence?: number
+    /** Fractional chronological rank when a historical event is backfilled between existing events. */
+    storyOrder?: number
     authoring?: 'automatic' | 'ai-assisted' | 'manual'
     contextMode: MarkdownWikiContextMode
     /** Optional importance score 0-9 (0-1 none, 2-3 D, 4-5 C, 6 B, 7 A, 8 S, 9 EX). */
@@ -409,6 +411,9 @@ function serializeDocument(
         ...(document.sequence !== undefined
             ? [`sequence: ${document.sequence}`]
             : []),
+        ...(document.storyOrder !== undefined && Number.isFinite(document.storyOrder) && document.storyOrder > 0
+            ? [`story_order: ${document.storyOrder}`]
+            : []),
         `updated: ${yamlString(document.updated)}`,
         ...(document.authoring
             ? [`authoring: ${document.authoring}`]
@@ -440,9 +445,10 @@ function serializeDocument(
 }
 
 function parseDocument(
-    contents: string,
+    rawContents: string,
     relativePath: string
 ): MarkdownWikiDocument {
+    const contents = rawContents.replace(/\r\n/g, '\n')
     const boundary = contents.indexOf('\n---\n', 4)
     if (!contents.startsWith('---\n') || boundary < 0) {
         throw new Error('Invalid Markdown wiki frontmatter')
@@ -487,6 +493,7 @@ function parseDocument(
     }
     const updated = scalar('updated')
     const sequence = Number(optionalScalar('sequence'))
+    const storyOrder = Number(optionalScalar('story_order'))
     const authoring = optionalScalar('authoring')
     const context = optionalScalar('context')
     const reviewStatus = optionalScalar('review_status')
@@ -535,6 +542,7 @@ function parseDocument(
         links: list('links'),
         created: optionalScalar('created') ?? updated,
         ...(type === 'event' && Number.isSafeInteger(sequence) && sequence > 0 ? { sequence } : {}),
+        ...(type === 'event' && Number.isFinite(storyOrder) && storyOrder > 0 ? { storyOrder } : {}),
         authoring: (['automatic', 'ai-assisted', 'manual'].includes(
             authoring ?? ''
         ) ? authoring : type === 'event' ? 'automatic' : 'ai-assisted') as
@@ -813,21 +821,20 @@ export function createMarkdownNarrativeWiki(
         files: BardChatUndoFile[]
         signature: string
     }
-    let bardChatUndoSnapshot: BardChatUndoSnapshot | null = null
-    let pendingBardChatUndo: Omit<BardChatUndoSnapshot, 'signature'> & {
+    const bardChatUndoSnapshots = new Map<string, BardChatUndoSnapshot>()
+    const pendingBardChatUndos = new Map<string, Omit<BardChatUndoSnapshot, 'signature'> & {
         beforeSignature: string
-    } | null = null
-
+    }>()
     const cleanupLegacySnapshots = async (
         characterId: string,
         chatId: string
     ): Promise<void> => {
+        const workspace = workspaceFor(characterId, chatId)
         const memory = resolveMemoryWorkspace(
             userDataDirectory,
             characterId,
             chatId
         )
-        const workspace = workspaceFor(characterId, chatId)
         let memoryStatus: Awaited<ReturnType<WikiFileSystem['lstat']>>
         let wikiStatus: Awaited<ReturnType<WikiFileSystem['lstat']>>
         try {
@@ -1107,7 +1114,6 @@ export function createMarkdownNarrativeWiki(
         chatId: string
     ): Promise<MarkdownWikiDocument[]> => {
         const workspace = workspaceFor(characterId, chatId)
-        await cleanupLegacySnapshots(characterId, chatId)
         const key = workspace.directory
         const cached = documentCache.get(key) ?? documentLoads.get(key)
         if (cached) return cached
@@ -1179,6 +1185,9 @@ export function createMarkdownNarrativeWiki(
         writtenIndexes.set(workspace.directory, index)
     }
 
+    const undoScopeKey = (characterId: string, chatId: string): string =>
+        workspaceFor(characterId, chatId).directory
+
     return {
         invalidateCache(characterId: string, chatId: string): void {
             invalidateDocuments(workspaceFor(characterId, chatId).directory)
@@ -1190,12 +1199,12 @@ export function createMarkdownNarrativeWiki(
             const characterId = required(input.characterId, 'Character ID')
             const chatId = required(input.chatId, 'Chat ID')
             const captured = await captureBardChatFiles(characterId, chatId)
-            pendingBardChatUndo = {
+            pendingBardChatUndos.set(undoScopeKey(characterId, chatId), {
                 characterId,
                 chatId,
                 files: captured.files,
                 beforeSignature: captured.signature,
-            }
+            })
             return { started: true }
         },
         async finalizeBardChatUndo(input: {
@@ -1204,24 +1213,23 @@ export function createMarkdownNarrativeWiki(
         }): Promise<{ available: boolean }> {
             const characterId = required(input.characterId, 'Character ID')
             const chatId = required(input.chatId, 'Chat ID')
-            const pending = pendingBardChatUndo
-            if (!pending || pending.characterId !== characterId
-                || pending.chatId !== chatId) {
+            const scopeKey = undoScopeKey(characterId, chatId)
+            const pending = pendingBardChatUndos.get(scopeKey)
+            if (!pending) {
                 throw new Error('BARDCHAT undo snapshot was not started')
             }
             const current = await captureBardChatFiles(characterId, chatId)
             if (current.signature !== pending.beforeSignature) {
-                bardChatUndoSnapshot = {
+                bardChatUndoSnapshots.set(scopeKey, {
                     characterId,
                     chatId,
                     files: pending.files,
                     signature: current.signature,
-                }
+                })
             }
-            pendingBardChatUndo = null
+            pendingBardChatUndos.delete(scopeKey)
             return {
-                available: bardChatUndoSnapshot?.characterId === characterId
-                    && bardChatUndoSnapshot.chatId === chatId,
+                available: bardChatUndoSnapshots.has(scopeKey),
             }
         },
         async getBardChatUndoStatus(input: {
@@ -1231,8 +1239,7 @@ export function createMarkdownNarrativeWiki(
             const characterId = required(input.characterId, 'Character ID')
             const chatId = required(input.chatId, 'Chat ID')
             return {
-                available: bardChatUndoSnapshot?.characterId === characterId
-                    && bardChatUndoSnapshot.chatId === chatId,
+                available: bardChatUndoSnapshots.has(undoScopeKey(characterId, chatId)),
             }
         },
         async restoreBardChatUndo(input: {
@@ -1241,9 +1248,9 @@ export function createMarkdownNarrativeWiki(
         }): Promise<{ restored: true }> {
             const characterId = required(input.characterId, 'Character ID')
             const chatId = required(input.chatId, 'Chat ID')
-            const snapshot = bardChatUndoSnapshot
-            if (!snapshot || snapshot.characterId !== characterId
-                || snapshot.chatId !== chatId) {
+            const scopeKey = undoScopeKey(characterId, chatId)
+            const snapshot = bardChatUndoSnapshots.get(scopeKey)
+            if (!snapshot) {
                 throw new Error('No BARDCHAT undo snapshot is available')
             }
             const workspace = workspaceFor(characterId, chatId)
@@ -1270,8 +1277,8 @@ export function createMarkdownNarrativeWiki(
                 ), { force: true })
             }
             await rebuildIndex(characterId, chatId)
-            bardChatUndoSnapshot = null
-            pendingBardChatUndo = null
+            bardChatUndoSnapshots.delete(scopeKey)
+            pendingBardChatUndos.delete(scopeKey)
             return { restored: true }
         },
         async recoverRebootBatch(input: {
@@ -1604,6 +1611,7 @@ export function createMarkdownNarrativeWiki(
             append?: boolean
             writingLanguage?: WikiWritingLanguage
             retrievalMetadata?: MemoryRetrievalMetadata
+            storyOrder?: number
         }): Promise<MarkdownWikiDocument> {
             const sourceMessageIds = input.sourceMessageIds.map((id) =>
                 required(id, 'sourceMessageId')
@@ -1647,6 +1655,12 @@ export function createMarkdownNarrativeWiki(
                 ].filter(Boolean).join('\n\n'))
             }
             const sequence = existingEvent?.sequence ?? nextEventSequence(knownDocuments)
+            const requestedStoryOrder = input.storyOrder !== undefined
+                && Number.isFinite(input.storyOrder)
+                && input.storyOrder > 0
+                ? input.storyOrder
+                : undefined
+            const storyOrder = existingEvent?.storyOrder ?? requestedStoryOrder
             normalized = normalizeMarkdown(distinctEventTitle(
                 normalized.content, knownDocuments, `event.${suffix}`, sequence))
             normalized = normalizeMarkdown(appendKnownDocumentLinks(
@@ -1658,6 +1672,7 @@ export function createMarkdownNarrativeWiki(
             const prepared = prepareDocument({
                 id: `event.${suffix}`,
                 sequence,
+                ...(storyOrder !== undefined ? { storyOrder } : {}),
                 type: 'event',
                 status: 'active',
                 title: normalized.title,
@@ -1997,6 +2012,7 @@ export function createMarkdownNarrativeWiki(
                 sourceMessageIds: existing?.sourceMessageIds ?? [],
                 created: existing?.created ?? operationTime,
                 ...(existing?.sequence !== undefined ? { sequence: existing.sequence } : {}),
+                ...(existing?.storyOrder !== undefined ? { storyOrder: existing.storyOrder } : {}),
                 updated: operationTime,
                 authoring: 'manual',
                 content,

@@ -6,7 +6,7 @@ import { hubURL } from 'src/ts/characterCards'
 import { applyMakers } from './makersApply'
 import { knownPairs, makersOf, pairFor } from './makers'
 import { loadArchivedMakers } from './archivedMakers'
-import { REALM_FILL_LIMIT, REALM_TRIED_KEY, readTried, realmCandidates, realmNameOf } from './realmFill'
+import { REALM_FILL_LIMIT, REALM_TRIED_KEY, isRefusal, readTried, realmCandidates, realmNameOf } from './realmFill'
 
 const TOS_KEY = 'tos2'
 const PAUSE_BETWEEN = 150
@@ -23,6 +23,8 @@ export interface RealmFillResult {
     missed: number
     /** Realm could not be reached (the run stopped there). */
     unreachable: boolean
+    /** This server refused to pass the question on (the app's sign-in was not accepted). Nothing was marked as asked. */
+    refused: boolean
 }
 
 export interface RealmFillOptions {
@@ -44,7 +46,7 @@ export async function fillRealmMakers(options: RealmFillOptions = {}): Promise<R
 }
 
 async function run(options: RealmFillOptions): Promise<RealmFillResult> {
-    const result: RealmFillResult = { asked: 0, filled: 0, missed: 0, unreachable: false }
+    const result: RealmFillResult = { asked: 0, filled: 0, missed: 0, unreachable: false, refused: false }
     let tried: Record<string, number>
     try {
         if (localStorage.getItem(TOS_KEY) !== 'true') return result
@@ -59,8 +61,12 @@ async function run(options: RealmFillOptions): Promise<RealmFillResult> {
     for (const { chaId, realmId } of candidates) {
         let name = ''
         try {
-            // No login, no cookies and not this page's address: only the number of the entry goes out.
-            const response = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmId)}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+            // Only the number of the entry goes out to Realm, and not this page's address. From RisuBard 1.1 this server
+            // answers on this path only with the app's sign-in cookie; the cookie stops at this server (it strips it
+            // before passing the question on).
+            const response = await fetch(`${hubURL}/hub/info/${encodeURIComponent(realmId)}`, { credentials: 'same-origin', referrerPolicy: 'no-referrer' })
+            // Refused by this server is not "Realm has no name": stop, and do not mark the bot as asked.
+            if (isRefusal(response.status)) { result.unreachable = true; result.refused = true; break }
             name = response.ok ? realmNameOf(await response.json()) : ''
         } catch {
             // Realm cannot be reached right now: stop, and ask again on a later visit.

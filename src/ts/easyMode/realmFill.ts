@@ -64,3 +64,9 @@ export function readTried(stored: string | null | undefined, now: number): Recor
         return {}
     }
 }
+
+/**
+ * The answers with which this server itself turns a question to Realm away (RisuBard 1.1: 401 without the app's
+ * sign-in cookie, 403 for an address it does not allow). That is not "Realm has no name for it": the bot is not marked as asked.
+ */
+export const isRefusal = (status: number): boolean => status === 401 || status === 403

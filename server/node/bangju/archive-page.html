@@ -3137,7 +3137,11 @@
   // --- Realm 아이디 채우기 ---
   // 앱 안에서 Realm으로 받은 봇에는 Realm 번호가 남아 있다(ri). 그 번호로 Realm에 물어, by 뒤에 나오는 이름을
   // Realm 아이디 칸이 비어 있는 보관 봇에 적는다. 이름으로 찾지는 않는다(다른 작품과 헷갈릴 수 있다).
-  // Realm에는 앱이 쓰는 길(/hub-proxy)로 묻고, 로그인 정보나 이 페이지의 주소는 보내지 않는다.
+  // Realm에는 앱이 쓰는 길(/hub-proxy)로 묻고, 이 페이지의 주소는 보내지 않는다.
+  // RisuBard 1.1부터 그 길은 앱의 로그인 쿠키가 있어야 답한다(이 브라우저에서 앱에 로그인했거나 "이 기기 기억하기"를 켰을 때 있다).
+  // 쿠키는 이 서버까지만 가고, 서버가 Realm으로 넘길 때 지운다. 쿠키가 없어 거절되면(401·403) "못 찾음"으로 치지 않고 멈춘다.
+  const REALM_NEEDS_SIGN_IN = 'Realm에 묻지 못했습니다: 이 브라우저가 앱에 로그인돼 있어야 합니다. 같은 브라우저에서 앱을 한 번 열어 로그인하거나, 이 화면에 들어올 때 "이 기기 기억하기"를 켠 뒤 다시 눌러 주세요. 아무 봇도 "찾지 못함"으로 적지 않았습니다.';
+  const realmRefused = status => status === 401 || status === 403;
   let afterTerms = null;   // 약관에 동의한 뒤 이어서 할 일(누가 물었는지에 따라)
   const realmMissed = new Set();
   const realmWaiting = () => data.archived.filter(item => { const measure = measures.archived[item.id]; return measure && measure.ri && !measure.mr && !realmMissed.has(item.id); });
@@ -3151,14 +3155,15 @@
     try { agreed = localStorage.getItem('tos2') === 'true'; } catch {}
     if (!agreed) { noteEdit(''); afterTerms = fillRealm; $('tosDialog').showModal(); return; }
     const realmOf = {};
-    let asked = 0, missed = 0, unreachable = 0;
+    let asked = 0, missed = 0, unreachable = 0, refused = false;
     busy = true; count();
     try {
       for (const item of items) {
         asked += 1;
         $('editNote').textContent = 'Realm에 묻는 중입니다… ' + asked + ' / ' + items.length;
         try {
-          const response = await fetch('/hub-proxy/hub/info/' + encodeURIComponent(measures.archived[item.id].ri), { credentials: 'omit', referrerPolicy: 'no-referrer' });
+          const response = await fetch('/hub-proxy/hub/info/' + encodeURIComponent(measures.archived[item.id].ri), { credentials: 'same-origin', referrerPolicy: 'no-referrer' });
+          if (realmRefused(response.status)) { refused = true; break; }
           const info = response.ok ? await response.json() : null;
           const name = info ? String(info.authorname || info.creatorName || '').replace(/\s+/g, ' ').trim() : '';
           unreachable = 0;
@@ -3172,6 +3177,7 @@
       }
     } finally { busy = false; count(); }
     const found = Object.keys(realmOf);
+    if (refused && !found.length) { noteEdit(REALM_NEEDS_SIGN_IN); return; }
     if (!found.length) {
       noteEdit(unreachable >= 3 ? 'Realm에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.' : 'Realm 아이디 채우기: Realm에서 만든 사람 이름을 찾지 못했습니다(' + missed + '개. Realm에서 내려간 작품일 수 있습니다).');
       return;
@@ -3185,7 +3191,7 @@
         'Realm 아이디 채우기: 채운 봇 ' + answer.changed + '개' + (answer.kept ? ', 이미 값이 있어 그대로 둔 봇 ' + answer.kept + '개' : '')
           + (paired ? ', 짝인 커뮤 아이디도 같이 채운 봇 ' + paired + '개' : '')
           + (missed ? ', Realm에서 찾지 못한 봇 ' + missed + '개' : '') + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
-          + (unreachable >= 3 ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : ''),
+          + (refused ? ' (도중에 이 서버가 로그인을 확인하지 못해 멈췄습니다. 앱에 로그인한 뒤 다시 누르면 이어서 합니다)' : unreachable >= 3 ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : ''),
         'Realm의 by 뒤에 나오는 이름을 Realm 아이디 칸에 적었습니다(칸이 비어 있던 봇만). "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
       ];
     });
@@ -4044,13 +4050,13 @@
     drawNameFind('찾을 봇 ' + nameWaiting().length + '개' + (chosen ? ' (고른 봇 ' + chosen + '개 가운데)' : '') + '. "찾기"를 누르면 시작합니다. 누르기 전에는 아무것도 나가지 않습니다.');
     $('nameFindDialog').showModal();
   }
-  // Realm에서 그 이름으로 찾은 작품들(앱의 Realm 검색과 같은 길). 로그인 정보와 이 페이지의 주소는 싣지 않는다.
+  // Realm에서 그 이름으로 찾은 작품들(앱의 Realm 검색과 같은 길). 이 페이지의 주소는 싣지 않는다. 로그인 쿠키는 이 서버까지만 간다(위 설명).
   async function searchRealm(name, nsfw) {
     const words = name.replace(/&&|==/g, ' ').replace(/\s+/g, ' ').trim();
     const ask = 'search==' + words + ' __shared&&page==0&&nsfw==' + nsfw + '&&sort==recommended&&web==other';
-    const response = await fetch('/hub-proxy/realm/' + encodeURIComponent(ask), { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    const response = await fetch('/hub-proxy/realm/' + encodeURIComponent(ask), { credentials: 'same-origin', referrerPolicy: 'no-referrer' });
     // 거절이나 오류는 "못 찾음"이 아니다: 묻지 못한 것으로 친다(그 봇을 넘긴 봇으로 적지 않는다).
-    if (!response.ok) throw new Error('Realm answered ' + response.status);
+    if (!response.ok) { const failed = new Error('Realm answered ' + response.status); failed.refused = realmRefused(response.status); throw failed; }
     const got = await response.json();
     const cards = Array.isArray(got) ? got : (got && Array.isArray(got.cards) ? got.cards : []);
     return cards.filter(card => card && typeof card.name === 'string' && typeof card.id === 'string');
@@ -4130,7 +4136,7 @@
     if (!batch.length) return;
     find.running = true;
     find.stop = false;
-    let none = 0, many = 0, found = 0, unreachable = 0, done = 0;
+    let none = 0, many = 0, found = 0, unreachable = 0, done = 0, refused = false;
     drawNameFind('Realm에서 찾는 중입니다… 0 / ' + batch.length);
     try {
       // 봇의 제작자 노트 앞부분(작품 설명과 견줄 것)을 서버에서 받는다. 못 받아도 찾기는 한다(그러면 전부 "이름만 같음").
@@ -4145,7 +4151,9 @@
           verdict = judgeFinds(item, cards, notes[item.id] || '');
           if (verdict.kind === 'none') { await sleep(150); cards = await searchRealm(item.name, false); verdict = judgeFinds(item, cards, notes[item.id] || ''); }
           unreachable = 0;
-        } catch {
+        } catch (error) {
+          // 이 서버가 로그인을 확인하지 못해 거절한 것이면 바로 멈춘다(다시 물어도 같다).
+          if (error && error.refused) { refused = true; break; }
           // 연결이 안 되는 것이 세 번 이어지면 그만둔다(다시 누르면 이어서 한다).
           unreachable += 1;
           if (unreachable >= 3) break;
@@ -4160,7 +4168,7 @@
       }
     } finally { find.running = false; }
     if (nameFind !== find) return;
-    drawNameFind((unreachable >= 3 ? 'Realm이 답하지 않거나 거절해서 멈췄습니다(연달아 세 번). 잠시 뒤에 다시 눌러 보고, 계속 그러면 알려 주세요. ' : find.stop ? '멈췄습니다. ' : '')
+    drawNameFind((refused ? REALM_NEEDS_SIGN_IN + ' ' : unreachable >= 3 ? 'Realm이 답하지 않거나 거절해서 멈췄습니다(연달아 세 번). 잠시 뒤에 다시 눌러 보고, 계속 그러면 알려 주세요. ' : find.stop ? '멈췄습니다. ' : '')
       + '이번에 찾아 본 봇 ' + done + '개: 후보를 찾은 봇 ' + found + '개, Realm에서 못 찾은 봇 ' + none + '개' + (many ? ', 같은 이름이 여럿이라 건너뛴 봇 ' + many + '개' : '')
       + '. 체크한 것만 적습니다.');
   }

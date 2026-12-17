@@ -59,5 +59,15 @@ const forget = async (cookie, extra = {}) => {
     // a token alone (no cookie) still works for its five minutes, and the password still signs in: nothing else about signing in changed
     const fresh = await client(base).login();
     ok('signing in with the password works as before', (await fresh.get('/api/bangju/update/info')).status === 200);
+
+    // RisuBard 1.1: the path to Realm (/hub-proxy) answers only with the app's sign-in cookie. 방주's Realm features go by this:
+    // they send the cookie to this server (which strips it before passing the question on) and treat 401·403 as "could not ask".
+    // (The target named here is one the server refuses after the sign-in check, so nothing leaves this machine.)
+    const hubAsk = headers => fetch(`${base}/hub-proxy/hub/info/x`, { headers: { 'x-risu-node-path': encodeURIComponent('https://not-the-hub.invalid/x'), ...headers } }).then(response => response.status);
+    const hubNoCookie = await hubAsk({});
+    const hubHeaderOnly = await hubAsk(fresh.signed());
+    const hubCookie = await hubAsk({ cookie: fresh.sessionCookie() });
+    ok('the path to Realm turns away a request without the sign-in cookie (401), also one that carries only the login header', hubNoCookie === 401 && hubHeaderOnly === 401, `${hubNoCookie} ${hubHeaderOnly}`);
+    ok('with the sign-in cookie the sign-in check is passed (the made-up target is then refused: 403)', hubCookie === 403, String(hubCookie));
     process.exit(process.exitCode || 0);
 })().catch(error => { console.log('TEST CRASHED', error); process.exit(1); });

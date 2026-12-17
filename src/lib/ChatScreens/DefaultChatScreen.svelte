@@ -42,6 +42,8 @@
         prepareCurrentStoryTimeBackfill,
         runCurrentStoryTimeBackfill,
         forceCurrentNarrativeWikiUpdate,
+        backfillMissingNarrativeEvents,
+        dismissMissingWikiTurns,
         retryNarrativeBacklog,
         skipNarrativeBacklogTurn,
         resumeCurrentWikiReboot,
@@ -66,6 +68,11 @@ import { isMobile } from 'src/ts/platform'
         restoreSelectedSwipeScriptstate,
         snapshotChatScriptstate,
     } from 'src/ts/chatScriptstateCheckpoint';
+    import {
+        cloneGenerationInfo,
+        getSwipeGenerationInfos,
+        restoreSelectedSwipeGenerationInfo,
+    } from 'src/ts/chatSwipeGenerationInfo';
     import CreatorQuote from "./CreatorQuote.svelte";
     import { stopTTS } from "src/ts/process/tts";
     import MainMenu from '../UI/MainMenu.svelte';
@@ -146,6 +153,11 @@ import { isMobile } from 'src/ts/platform'
         onQuickSave?: () => void | Promise<void>;
         onQuickLoad?: () => void | Promise<void>;
         savingSlot?: boolean;
+        storyTreeEnabled?: boolean;
+        quickCheckpointOpen?: boolean;
+        activeNodeLabel?: string;
+        onCloseQuickCheckpoint?: () => void;
+        onSubmitQuickCheckpoint?: (payload: { name?: string; nodeTag: import('src/ts/risubard/memorySaveSlots').StoryNodeTag; memo?: string }) => Promise<void> | void;
     }
 
     let messageInput:string = $state('')
@@ -209,6 +221,11 @@ import { isMobile } from 'src/ts/platform'
         onQuickSave = () => {},
         onQuickLoad = () => {},
         savingSlot = false,
+        storyTreeEnabled = false,
+        quickCheckpointOpen = false,
+        activeNodeLabel = '',
+        onCloseQuickCheckpoint = () => {},
+        onSubmitQuickCheckpoint = () => {},
     }: Props = $props();
     let currentCharacter = $derived(DBState.db.characters[$selectedCharID])
     let findReplaceOpen = $state(false)
@@ -944,6 +961,7 @@ import { isMobile } from 'src/ts/platform'
         // Save existing swipes before clone replaces the array
         const savedSwipes = lastMsg.swipes ? [...lastMsg.swipes] : [lastMsg.data]
         const savedSwipeCheckpoints = getSwipeScriptstateCheckpoints(lastMsg, savedSwipes.length)
+        const savedSwipeGenerationInfos = getSwipeGenerationInfos(lastMsg, savedSwipes.length)
         const originalScriptstate = snapshotChatScriptstate(
             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].scriptstate,
         )
@@ -1000,6 +1018,10 @@ import { isMobile } from 'src/ts/platform'
         if (newLastMsg && !newLastMsg.swipes) {
             newLastMsg.swipes = [...savedSwipes, newLastMsg.data]
             newLastMsg.swipeId = newLastMsg.swipes.length - 1
+            newLastMsg.swipeGenerationInfos = [
+                ...savedSwipeGenerationInfos,
+                cloneGenerationInfo(newLastMsg.generationInfo),
+            ]
             newLastMsg.scriptstateSwipeCheckpoints = compactSwipeScriptstateCheckpoints([
                 ...savedSwipeCheckpoints,
                 newLastMsg.scriptstateCheckpoint ?? null,
@@ -1014,6 +1036,7 @@ import { isMobile } from 'src/ts/platform'
 
         lastMsg.swipeId = lastMsg.swipeId <= 0 ? lastMsg.swipes.length - 1 : lastMsg.swipeId - 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
+        restoreSelectedSwipeGenerationInfo(lastMsg)
         restoreSelectedSwipeScriptstate(
             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage],
             lastMsg,
@@ -1027,6 +1050,7 @@ import { isMobile } from 'src/ts/platform'
 
         lastMsg.swipeId = lastMsg.swipeId >= lastMsg.swipes.length - 1 ? 0 : lastMsg.swipeId + 1
         lastMsg.data = lastMsg.swipes[lastMsg.swipeId]
+        restoreSelectedSwipeGenerationInfo(lastMsg)
         restoreSelectedSwipeScriptstate(
             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage],
             lastMsg,
@@ -1040,8 +1064,12 @@ import { isMobile } from 'src/ts/platform'
 
         const idx = lastMsg.swipeId ?? 0
         const swipeCheckpoints = getSwipeScriptstateCheckpoints(lastMsg, lastMsg.swipes.length)
+        const swipeGenerationInfos = Array.isArray(lastMsg.swipeGenerationInfos)
+            ? getSwipeGenerationInfos(lastMsg, lastMsg.swipes.length)
+            : null
         lastMsg.swipes.splice(idx, 1)
         swipeCheckpoints.splice(idx, 1)
+        swipeGenerationInfos?.splice(idx, 1)
 
         if (idx >= lastMsg.swipes.length) {
             lastMsg.swipeId = lastMsg.swipes.length - 1
@@ -1055,9 +1083,19 @@ import { isMobile } from 'src/ts/platform'
             const checkpoint = swipeCheckpoints[0]
             if(checkpoint) lastMsg.scriptstateCheckpoint = checkpoint
             else delete lastMsg.scriptstateCheckpoint
+            delete lastMsg.swipeGenerationInfos
+            if (swipeGenerationInfos) {
+                const remainingInfo = cloneGenerationInfo(swipeGenerationInfos[0])
+                if (remainingInfo) lastMsg.generationInfo = remainingInfo
+                else delete lastMsg.generationInfo
+            }
         }
         else{
             lastMsg.scriptstateSwipeCheckpoints = compactSwipeScriptstateCheckpoints(swipeCheckpoints)
+            if (swipeGenerationInfos) {
+                lastMsg.swipeGenerationInfos = swipeGenerationInfos
+                restoreSelectedSwipeGenerationInfo(lastMsg)
+            }
         }
         restoreSelectedSwipeScriptstate(
             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage],
@@ -1480,6 +1518,12 @@ import { isMobile } from 'src/ts/platform'
                             onLoad={onOpenChatLoad}
                             {onQuickSave}
                             {onQuickLoad}
+                            {storyTreeEnabled}
+                            {quickCheckpointOpen}
+                            {activeNodeLabel}
+                            {onCloseQuickCheckpoint}
+                            onOpenStoryTree={onOpenChatLoad}
+                            {onSubmitQuickCheckpoint}
                             bind:page={pageJumpInput}
                             bind:turn={turnJumpInput}
                             pageCount={chatBounds.pageCount}
@@ -2145,6 +2189,8 @@ import { isMobile } from 'src/ts/platform'
             characterId={currentCharacter.chaId}
             chatId={currentChatSlot.id}
             onForceWikiUpdate={forceCurrentNarrativeWikiUpdate}
+            onBackfillMissingEvents={backfillMissingNarrativeEvents}
+            onDismissMissingTurns={dismissMissingWikiTurns}
             onRetryWikiBacklog={retryNarrativeBacklog}
             onSkipWikiBacklogTurn={skipNarrativeBacklogTurn}
             rebootJob={currentChatSlot.risuBardWikiReboot}

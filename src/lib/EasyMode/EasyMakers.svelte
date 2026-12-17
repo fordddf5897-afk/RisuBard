@@ -139,7 +139,8 @@
         try {
             if (!(await alertTOS())) { realmSaid = '약관에 동의하지 않아 Realm에 묻지 않았습니다.'; return }
             const result = await fillRealmMakers({ again: true, limit: 200 })
-            realmSaid = result.unreachable && !result.asked ? 'Realm에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.'
+            realmSaid = result.refused ? 'Realm에 묻지 못했습니다: 이 서버가 앱의 로그인을 확인하지 못해 거절했습니다. 앱을 새로 고쳐 다시 로그인한 뒤 눌러 주세요. 아무 작품도 "찾지 못함"으로 적지 않았습니다.'
+                : result.unreachable && !result.asked ? 'Realm에 연결하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.'
                 : `Realm 아이디 채우기: 채운 작품 ${result.filled}개`
                     + (result.missed ? `, Realm에서 찾지 못한 작품 ${result.missed}개` : '')
                     + (result.unreachable ? ' (연결이 끊겨 중간에 멈췄습니다. 다시 누르면 이어서 합니다)' : '')

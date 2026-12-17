@@ -63,11 +63,18 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     });
     // Realm stands in here: one bot is known there, one is gone. What the page sends is kept to look at.
     const asked = [];
+    // hub: 'fake' = Realm stands in; 'refuse' = this server turns the question away; 'server' = the question really goes to this
+    // server (with a target it refuses after the sign-in check, so that nothing leaves this machine) and its answer is kept.
+    let hub = 'fake';
+    const serverSaid = [];
+    page.on('response', response => { if (hub === 'server' && /\/hub-proxy\/hub\/info\//.test(response.url())) serverSaid.push(response.status()); });
     await page.setRequestInterception(true);
     page.on('request', request => {
         const url = request.url();
         const hit = url.match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
         if (!hit) return request.continue();
+        if (hub === 'refuse') return request.respond({ status: 401, contentType: 'text/plain', body: '' });
+        if (hub === 'server') return request.continue({ headers: { ...request.headers(), 'x-risu-node-path': encodeURIComponent('https://not-the-hub.invalid/x') } });
         asked.push({ id: decodeURIComponent(hit[1]), headers: request.headers() });
         if (hit[1] === 'realm-1') return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'realm-1', name: 'x', authorname: 'by_kim', creatorName: '다른이름' }) });
         return request.respond({ status: 404, contentType: 'text/plain', body: 'not found' });
@@ -240,11 +247,37 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await sleep(400);
     ok('with it, each waiting bot is looked up by its Realm number and the "by" name is written where the cell was empty', makers('Bot 0001') === '{"realm":"by_kim"}' && makers('Bot 0002') === '{}' && makers('Bot 0004') === '{"realm":"이미있음"}'
         && asked.map(item => item.id).sort().join() === 'realm-1,realm-2' && (await text('editNote')).includes('Realm에서 찾지 못한 봇 1개'), `${makers('Bot 0001')} ${makers('Bot 0002')} ${makers('Bot 0004')} / ${asked.map(item => item.id).join()} / ${await text('editNote')}`);
-    ok('nothing about the login or this page\'s address goes with the question', asked.length === 2 && asked.every(item => !item.headers['risu-auth'] && !item.headers.referer && !item.headers.cookie), JSON.stringify(asked.map(item => [item.headers.referer, item.headers.cookie, item.headers['risu-auth']])));
+    ok('no login header and not this page\'s address go with the question (the sign-in cookie goes to this server only, which strips it)', asked.length === 2 && asked.every(item => !item.headers['risu-auth'] && !item.headers.referer), JSON.stringify(asked.map(item => [item.headers.referer, item.headers['risu-auth']])));
     ok('the chip goes away when no bot is waiting (the one Realm does not know is not asked again here)', !(await visible('realmFillChip')) && (await cellValue('Bot 0001', 'realm')) === 'by_kim', await cellValue('Bot 0001', 'realm'));
     await press('#undoButton');
     await until(async () => makers('Bot 0001') === '{}');
     ok('and it can be taken back', makers('Bot 0001') === '{}', makers('Bot 0001'));
+
+    // --- RisuBard 1.1: this server passes a question on to Realm only with the app's sign-in cookie
+    await until(async () => (await visible('realmFillChip')), 10000);
+    const waitingBefore = await text('realmFillChip');
+    hub = 'refuse';
+    await press('#realmFillChip');
+    const refusedNote = await until(async () => { const said = await text('editNote'); return said.startsWith('Realm에 묻지 못했습니다') ? said : ''; }, 10000);
+    ok('when this server turns the question away, the page says the browser must be signed in to the app, and marks no bot as "not found"', !!refusedNote && refusedNote.includes('이 브라우저가 앱에 로그인돼 있어야 합니다')
+        && refusedNote.includes('"이 기기 기억하기"') && refusedNote.includes('아무 봇도 "찾지 못함"으로 적지 않았습니다') && makers('Bot 0001') === '{}' && (await text('realmFillChip')) === waitingBefore, `${String(refusedNote).slice(0, 60)} / ${await text('realmFillChip')}`);
+    // the real thing: this browser entered with the password only (no sign-in cookie) → the server answers 401;
+    // with the sign-in cookie the same press gets past the sign-in check (403: the target this test names is not the hub)
+    hub = 'server';
+    await press('#realmFillChip');
+    await until(() => serverSaid.length >= 1, 10000);
+    const withoutCookie = serverSaid.slice();
+    const signInCookie = tab.sessionCookie();
+    await page.setCookie({ name: 'risu-session', value: String(signInCookie).split('=')[1].split(';')[0], url: base, httpOnly: true, sameSite: 'Strict' });
+    serverSaid.length = 0;
+    await sleep(300);
+    await press('#realmFillChip');
+    await until(() => serverSaid.length >= 1, 10000);
+    ok('the question really carries the sign-in cookie to this server: without the cookie the server answers 401, with it the sign-in check is passed', withoutCookie.length >= 1 && withoutCookie.every(status => status === 401)
+        && serverSaid.length >= 1 && serverSaid.every(status => status === 403), `without ${withoutCookie.join()} / with ${serverSaid.join()}`);
+    await page.deleteCookie({ name: 'risu-session', url: base });
+    hub = 'fake';
+    await sleep(300);
 
     // --- "태그 → 만든 사람" from the makers window
     await (await cellHandle('Bot 0001', 'td:nth-child(9)')).click();

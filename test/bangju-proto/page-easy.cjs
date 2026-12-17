@@ -557,9 +557,12 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         { op: 'add', path: `/characters/${readR.db.characters.findIndex(c => c.name === 'Bot 0011')}/realmId`, value: 'realm-c' },
     ], serverHash(readR.db));
     const askedRealm = [];
+    let realmRefuses = false;
     const onRealm = request => {
         const hit = request.url().match(/\/hub-proxy\/hub\/info\/([^/?]+)$/);
         if (!hit) return request.continue().catch(() => {});
+        // (RisuBard 1.1: this server turns the question away when it does not accept the app's sign-in)
+        if (realmRefuses) return request.respond({ status: 401, contentType: 'text/plain', body: '' });
         askedRealm.push({ id: decodeURIComponent(hit[1]), headers: request.headers() });
         if (hit[1] === 'realm-a') return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'realm-a', authorname: 'by_realm_kim', creatorName: 'account' }) });
         return request.respond({ status: 404, contentType: 'text/plain', body: 'not found' });
@@ -586,13 +589,27 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
         && realmSaidLine === 'Realm 아이디 채우기: 채운 작품 1개, Realm에서 찾지 못한 작품 1개', `${JSON.stringify(filledByRealm?.[plainBots[0].name])} / ${realmSaidLine}`);
     ok('a bot that has a Realm id is not asked about and keeps it; one Realm does not know stays empty', askedRealm.map(item => item.id).sort().join() === 'realm-a,realm-b'
         && filledByRealm?.['Bot 0011']?.realm === '단독' && !filledByRealm?.[plainBots[1].name], `${askedRealm.map(item => item.id).join()} / ${JSON.stringify(filledByRealm?.['Bot 0011'])} / ${JSON.stringify(filledByRealm?.[plainBots[1].name])}`);
-    ok('only the number of the entry goes out (no login, no cookie, not this page\'s address)', askedRealm.length === 2 && askedRealm.every(item => !item.headers['risu-auth'] && !item.headers.cookie && !item.headers.referer && !item.headers.authorization),
+    ok('only the number of the entry goes out to Realm (no login header, not this page\'s address; the sign-in cookie goes to this server only, which strips it)', askedRealm.length === 2 && askedRealm.every(item => !item.headers['risu-auth'] && !item.headers.referer && !item.headers.authorization),
         JSON.stringify(askedRealm.map(item => Object.keys(item.headers).filter(key => !key.startsWith('sec-')))));
     await closeSheet();
     const openedOnceMore = await open();
     await sleep(1500);
     const triedKept = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('bangju.realmTried') || '{}')));
     ok('the bot Realm did not know is remembered and not asked about again when the home opens', openedOnceMore && askedRealm.length === 2 && triedKept.join() === plainBots[1].chaId, `${askedRealm.length} / ${triedKept.join()}`);
+    // when this server turns the question away (sign-in not accepted), that is not "Realm has no name": nothing is marked, and the window says why
+    const triedSaved = await page.evaluate(() => { const kept = localStorage.getItem('bangju.realmTried'); localStorage.removeItem('bangju.realmTried'); return kept; });
+    realmRefuses = true;
+    await page.$eval('[data-easy-makers-manage]', button => button.click());
+    await page.waitForSelector('[data-easy-makers-realm-fill]', { timeout: 10000 });
+    await page.$eval('[data-easy-makers-realm-fill]', button => button.click());
+    const refusedLine = await until(() => page.$eval('[data-easy-makers-realm-said]', item => item.textContent.trim()).catch(() => ''), 15000);
+    await sleep(400);
+    const triedAfterRefusal = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('bangju.realmTried') || '{}')));
+    ok('when this server refuses to pass the question on, the window says so and no work is marked as "not found"', refusedLine.startsWith('Realm에 묻지 못했습니다: 이 서버가 앱의 로그인을 확인하지 못해 거절했습니다')
+        && refusedLine.includes('아무 작품도 "찾지 못함"으로 적지 않았습니다') && triedAfterRefusal.length === 0 && !savedMakers()[plainBots[1].name]?.realm, `${refusedLine.slice(0, 70)} / tried ${triedAfterRefusal.join()}`);
+    realmRefuses = false;
+    await page.evaluate(kept => { if (kept) localStorage.setItem('bangju.realmTried', kept); }, triedSaved);
+    await closeSheet();
     // with the terms accepted, a bot that arrives with a Realm number is filled when the home opens, and the home says so
     const apiR2 = await client(base).login();
     const readR2 = await apiR2.readDb();

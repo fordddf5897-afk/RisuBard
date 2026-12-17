@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { REALM_RETRY_AFTER, readTried, realmCandidates, realmNameOf, realmNumberOf } from './realmFill'
+import { REALM_RETRY_AFTER, readTried, realmCandidates, realmNameOf, realmNumberOf, isRefusal } from './realmFill'
 
 const now = 1_800_000_000_000
 const bot = (chaId: string, more: Record<string, unknown> = {}) => ({ chaId, type: 'character', ...more })
@@ -48,5 +48,10 @@ describe('Realm 아이디 자동 채우기', () => {
         expect(readTried('not json', now)).toEqual({})
         expect(readTried('[1,2]', now)).toEqual({})
         expect(readTried(null, now)).toEqual({})
+    })
+
+    it('this server turning a question away (401, 403) is told apart from Realm not knowing the entry (404) and from errors', () => {
+        expect([401, 403].map(isRefusal)).toEqual([true, true])
+        expect([200, 404, 429, 500, 502].map(isRefusal)).toEqual([false, false, false, false, false])
     })
 })
