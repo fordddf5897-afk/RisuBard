@@ -479,6 +479,7 @@ AI 도우미 = 방주가 모델에게 따로 부탁하는 일(모듈의 AI 소�
 - **판단 규칙(`chatLineFor`)**: 서버가 마지막 메시지를 말해 준 대화 → 그 줄을 보여 줌. "비어 있음" → 뺌(예전과 같음). **서버의 목록에 아예 없는 대화 → 뺌**(저장된 대화는 모두 그 목록에 있으므로 내용이 없는 대화입니다. 단, 서버가 긴 목록의 앞 60개만 읽은 경우에는 알 수 없으므로 RisuBard의 길로 묻습니다). 서버가 그 작품을 모르거나 답을 쓸 수 없음 → RisuBard의 길.
 - **`이어하기`는 모든 대화를 알게 된 뒤에만** 나옵니다. 가장 최근 대화를 여는 버튼이라, 덜 알고 고르면 엉뚱한 대화가 열리기 때문입니다. 보통은 ②의 답 한 번으로 다 알게 됩니다.
 - **바깥에서 알아볼 수 있게**: 브라우저 콘솔에 한 줄을 남깁니다 — `[방주] 대화 기록: 물은 것 4개 · 서버 색인 4개 · 내용 있음 3 · 비어 있음 1(파일 없음 1) · 색인에 없음 0 · 못 읽음 0 · 18ms`. 이름·아이디·대화 내용은 적지 않습니다.
+- **이 길은 파일을 통째로 훑지 않습니다 (g33, 2026-12-18).** 처음(g32)에는 RisuBard의 빠른 길과 똑같이 "바깥에서 누가 파일을 고쳤나"(`hasExternalChanges`)까지 확인했는데, 그 확인은 모든 봇의 모든 대화 파일을 하나씩 들여다봅니다. 사용자의 NAS에서 **대화를 한 뒤 다른 작품을 처음 열 때 이 길이 6.6초·10초 걸렸고, 그동안 서버가 다른 요청에 답하지 못했습니다**(평소에는 0.07~0.09초). 시험 서버에서 재 보니 이 길이 쓰는 시간의 95%가 그 훑기였습니다. 지금은 가벼운 두 가지(서버가 파일에서 읽는 상태인가, 옛 저장 방식에서 옮기기가 끝났는가)만 봅니다. 손으로 고친 파일이 있는 드문 때에도 이 길이 읽는 것은 대화의 마지막 한 줄뿐이고, 읽는 함수들이 어긋난 파일에서는 스스로 오류를 내므로 그 대화는 "못 읽음"이 됩니다.
 - 읽기만 합니다. 대화도 목록도 바꾸지 않습니다. RisuBard의 `/api/chat-preview` 자체는 고치지 않았으므로(RisuBard의 파일), **기존 화면의 채팅 목록에서 그런 대화에 마우스를 올리면 여전히 느립니다.**
 - 시험: `chatLines.test.ts`(규칙), `t35.cjs`(서버의 길: 이름뿐인 대화를 실제로 만들어 RisuBard의 미리보기는 전체를 다시 읽고 방주의 길은 그러지 않는 것을 봄), `page-easy-history.cjs`(화면: 한 번만 묻는지, 늦는 대화가 다른 줄을 붙잡지 않는지, `이어하기`).
 
@@ -600,7 +601,7 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 | `src/lib/SideBars/CharConfig.svelte` | 위와 같음(봇의 추가 에셋 미리보기) |
 | `src/lib/Others/AssetViewer.svelte` | 위와 같음(그림 뷰어의 격자. 크게 보는 그림은 그대로 원본) |
 
-서버 쪽은 `server/node/server.cjs`에 방주의 길(route)을 다는 줄들이 있습니다(`// bangju:` 표시, 코드는 전부 `server/node/bangju/`). 채팅에 값이 든 변수의 이름을 알려 주는 길을 다는 줄(`vars-routes.cjs`)이 하나 있습니다: RisuBard의 로그인 확인(`checkAuth`)과 저장소(`userDataRepository`), 자료 폴더 경로만 넘겨받아 읽기만 합니다. 작품 하나의 대화마다 마지막 메시지를 알려 주는 길을 다는 줄(`chat-lines-routes.cjs`)도 하나 있습니다: 로그인 확인과 저장소, 그리고 읽기 전용으로 세 가지 — 서버가 메모리에 든 대화를 찾아 주는 함수(`fullChatStore`에서 꺼내기만 함), 따로 치워 둔 대화인지 알려 주는 `isColdStorageChat`, 지금 파일에서 읽어도 되는 상태인지(`canonicalProjectionReady` 등 RisuBard가 자기 빠른 길에서 보는 조건) — 를 넘겨받습니다. 원본을 업데이트할 때 이 이름들이 바뀌면 이 줄에서 바로 오류가 나므로(서버가 뜰 때) `t35.cjs`가 잡습니다. 방주 화면의 공용 스크립트와 `이 기기 기억 지우기`를 다는 줄(`shared-routes.cjs`)이 하나 더 있습니다: RisuBard의 로그인 쿠키 목록(`sessions`, `saveSessions`, `parseSessionCookie`)을 건네받아 그 브라우저의 쿠키를 지우는 데만 씁니다.
+서버 쪽은 `server/node/server.cjs`에 방주의 길(route)을 다는 줄들이 있습니다(`// bangju:` 표시, 코드는 전부 `server/node/bangju/`). 채팅에 값이 든 변수의 이름을 알려 주는 길을 다는 줄(`vars-routes.cjs`)이 하나 있습니다: RisuBard의 로그인 확인(`checkAuth`)과 저장소(`userDataRepository`), 자료 폴더 경로만 넘겨받아 읽기만 합니다. 작품 하나의 대화마다 마지막 메시지를 알려 주는 길을 다는 줄(`chat-lines-routes.cjs`)도 하나 있습니다: 로그인 확인과 저장소, 그리고 읽기 전용으로 세 가지 — 서버가 메모리에 든 대화를 찾아 주는 함수(`fullChatStore`에서 꺼내기만 함), 따로 치워 둔 대화인지 알려 주는 `isColdStorageChat`, 지금 파일에서 읽어도 되는 상태인지(`canonicalProjectionReady`와 `isRemoteMigrationDone()`, 둘 다 가벼운 확인. RisuBard가 빠른 길에서 함께 보는 `hasExternalChanges()`는 모든 봇의 모든 파일을 훑는 일이라 넘기지 않습니다 — 아래 "대화 기록" 절) — 를 넘겨받습니다. 원본을 업데이트할 때 이 이름들이 바뀌면 이 줄에서 바로 오류가 나므로(서버가 뜰 때) `t35.cjs`가 잡습니다. 방주 화면의 공용 스크립트와 `이 기기 기억 지우기`를 다는 줄(`shared-routes.cjs`)이 하나 더 있습니다: RisuBard의 로그인 쿠키 목록(`sessions`, `saveSessions`, `parseSessionCookie`)을 건네받아 그 브라우저의 쿠키를 지우는 데만 씁니다.
 
 나머지는 전부 새 파일이고, 기존 함수(`changeChar`, `changeChatTo`, `newChatModelDefaults`, `getPainterSession`, 앱 스킨 API, 이름 번역의 `requestChatData`)를 불러 쓰기만 합니다. 원본이 이 함수들의 이름이나 인자를 바꾸면 `pnpm check`가 알려 줍니다.
 

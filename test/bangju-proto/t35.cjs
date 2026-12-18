@@ -11,6 +11,8 @@
 //  - 대화를 저장하면 바로 그 내용이 보인다.
 //  - **서버가 보관 사본을 치워 둔 상태에서 물어도 그 사본을 다시 만들게 하지 않는다**(= 저장 자료 전체를 읽지 않는다).
 //  - 서버가 모르는 작품, 60개가 넘는 대화, 읽다가 난 오류, 파일이 없는 대화, 서버가 준비되지 않은 때의 답.
+//  - **이 길은 모든 봇의 모든 파일을 훑는 확인(hasExternalChanges)을 부르지 않는다.** g32에서는 불렀고, 사용자의 NAS에서
+//    대화를 한 뒤의 첫 요청이 6.6초·10초 걸리며 그동안 서버가 멈췄다(2026-12-18에 잼).
 //   node t35.cjs <base> <root>
 const fs = require('node:fs');
 const path = require('node:path');
@@ -80,6 +82,11 @@ const copyKept = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.jo
     ok('when the files cannot be used right now (the server not ready, or the list unreadable) the answer is "not ready" — never a guess', JSON.stringify(notReady.body) === '{"ready":false}' && JSON.stringify(readyThrows.body) === '{"ready":false}' && JSON.stringify(listBroken.body) === '{"ready":false}',
         `${JSON.stringify(notReady.body)} ${JSON.stringify(readyThrows.body)} ${JSON.stringify(listBroken.body)}`);
 
+    // the line that hangs this way on the server hands over only light checks: not the one that walks every file of every bot
+    const hook = fs.readFileSync(path.join(__dirname, '../../server/node/server.cjs'), 'utf8').split('\n').filter(line => line.includes('registerBangjuChatLinesRoutes'));
+    ok('the server asks only light questions before answering — not "did anyone change a file", which walks every file of every bot', hook.length === 1 && hook[0].includes('filesReady: () => canonicalProjectionReady && isRemoteMigrationDone()')
+        && !hook[0].includes('hasExternalChanges') && !fs.readFileSync(path.join(__dirname, '../../server/node/bangju/chat-lines-routes.cjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '').includes('hasExternalChanges'), hook.join(' | ').slice(0, 300));
+
     // ---------- the real server
     const api = await client(base).login();
     let read = await api.readDb();
@@ -138,5 +145,11 @@ const copyKept = () => { try { return Boolean(JSON.parse(fs.readFileSync(path.jo
         await sleep(500);
         console.log(`NOTE  RisuBard's own preview for the chat that is only a name answered ${slow.status} ${JSON.stringify(slow.json).slice(0, 90)} in ${took}ms; the stored copy is ${copyKept() ? 'made again (the whole data was read — the slow road that 방주\'s way does not take)' : 'still aside'}`);
     }
+    // A file touched from outside makes RisuBard's own check say "changed" (that check walks every file). This way does not
+    // run that check, so it goes on answering — from the same files, the same lines.
+    const touched = (() => { const folder = path.join(root, 'characters'); for (const name of fs.readdirSync(folder)) { const file = path.join(folder, name, 'metadata.json'); if (fs.existsSync(file)) { const later = new Date(Date.now() + 5000); fs.utimesSync(file, later, later); return true; } } return false; })();
+    const afterTouch = await lines(first.chaId);
+    ok('with a file touched from outside this way still answers, and the same as before (it does not walk the files to look for changes)', touched && afterTouch.json?.ready === true
+        && JSON.stringify((afterTouch.json.chats || []).filter(chat => chat.id !== shell.id)) === JSON.stringify(real), JSON.stringify(afterTouch.json).slice(0, 200));
     ok('nothing was changed by asking: the bots and their chats are as they were', await (async () => { const now = (await api.readDb()).db.characters; return now.length === total + 1 && now.find(c => c.chaId === first.chaId).chats.length === 3; })());
 })().catch(error => { console.error('TEST CRASHED', error); process.exit(1); });
