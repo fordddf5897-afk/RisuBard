@@ -19,8 +19,9 @@
     import { askBotCast, askBotLine } from 'src/ts/easyMode/botIntroAsk'
     import EasyHelperModel from './EasyHelperModel.svelte'
     import { helperNow } from 'src/ts/easyMode/helperModelNow'
-    import { exportChoices, exportQuestion, exportRefusal, pickedExportKind } from 'src/ts/easyMode/cardExport'
-    import { exportCharacterCard, isCharacterHasAssets } from 'src/ts/characterCards'
+    import { EXPORT_KINDS, exportDoneLine, exportProgressLine, exportQuestion, exportRefusal, type ExportKind } from 'src/ts/easyMode/cardExport'
+    import { exportCardHere } from 'src/ts/easyMode/cardExportRun'
+    import { isCharacterHasAssets } from 'src/ts/characterCards'
     import { botToModuleQuestion, countBotToModule, goneTies, isKeptShell } from 'src/ts/easyMode/addons'
     import { clearGoneTies, makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
 
@@ -140,27 +141,41 @@
         saveWorkEdit(chara.chaId)
     }
 
-    // ---- 방주: 카드 내보내기. 파일은 RisuBard의 내보내기(exportCharacterCard)가 만든다. 작품은 바꾸지 않는다. ----
-    // (어떤 파일로 할지는 방주의 창에서 고른다: RisuBard의 창은 "선택된 캐릭터"가 있어야 그려지는데, 작품 화면은
-    //  캐릭터를 선택해 두지 않는다. 까닭은 cardExport.ts에.)
+    // ---- 방주: 카드 내보내기. 카드의 내용은 RisuBard의 내보내기(exportCharacterCard)가 만든다. 작품은 바꾸지 않는다. ----
+    // 어떤 파일로 할지는 이 화면 안의 상자에서 고른다(RisuBard의 고르는 창은 "선택된 캐릭터"가 있어야 그려지고,
+    // 공용 고르는 창은 긴 글을 줄바꿈하지 않아 글이 삐져나왔다). 파일은 바깥 페이지·팝업 없이 넘긴다(cardExportRun.ts).
     const exportBlocked = $derived(exportRefusal(chara?.license))
-    let exporting = $state(false)
-    async function exportCard() {
-        const index = (DBState.db.characters ?? []).findIndex((item) => item?.chaId === chaId)
-        if (index < 0 || exportBlocked || exporting) return
-        const source = DBState.db.characters[index] as character
-        const kind = pickedExportKind(await alertSelect(exportChoices(), exportQuestion(source.name, isCharacterHasAssets(source))))
-        if (!kind) return
-        exporting = true
+    let exportOpen = $state(false)
+    let exporting = $state('')
+    let exportLine = $state('')
+    let exportFailed = $state(false)
+    const exportAsks = $derived(exportOpen && chara ? exportQuestion(isCharacterHasAssets(chara)) : '')
+    async function exportCard(kind: ExportKind) {
+        if (exportBlocked || exporting) return
+        const now = (DBState.db.characters ?? []).find((item) => item?.chaId === chaId)
+        if (!now) { notifyError('작품을 찾지 못했습니다. 그사이에 지워졌거나 옮겨졌습니다.'); return }
+        exporting = kind.id
+        exportFailed = false
+        exportLine = exportProgressLine('', 0, 0)
         try {
-            // A copy of this one work is handed over (RisuBard's own export does the same with a copy of everything):
-            // the export empties fields of what it is given, and the work itself must stay as it is.
-            const now = (DBState.db.characters ?? []).find((item) => item?.chaId === chaId)
-            if (!now) throw new Error('작품을 찾지 못했습니다. 그사이에 지워졌거나 옮겨졌습니다.')
-            await exportCharacterCard($state.snapshot(now) as character, kind.type, { spec: kind.spec })
+            // A copy of this one work is handed over: the export empties fields of what it is given, and the work itself must stay as it is.
+            const outcome = await exportCardHere($state.snapshot(now) as character, kind, (step, percent, bytes) => { exportLine = exportProgressLine(step, percent, bytes) })
+            if (outcome.ok) {
+                // (JSON: the app hands the file over itself and says so itself)
+                exportLine = outcome.fileName ? exportDoneLine(outcome.fileName, outcome.bytes) : 'JSON 파일을 브라우저에 넘겼습니다. 브라우저의 다운로드 폴더에 있습니다.'
+                if (outcome.fileName) notifySuccess(exportLine)
+            } else {
+                exportFailed = true
+                exportLine = `카드를 내보내지 못했습니다${outcome.error ? `: ${outcome.error}` : '. 까닭은 방금 뜬 창에 있습니다.'}`
+                if (!outcome.shown) notifyError(exportLine)
+            }
         }
-        catch (error) { notifyError(`카드를 내보내지 못했습니다: ${error instanceof Error ? error.message : String(error)}`) }
-        finally { exporting = false }
+        catch (error) {
+            exportFailed = true
+            exportLine = `카드를 내보내지 못했습니다: ${error instanceof Error ? error.message : String(error)}`
+            notifyError(exportLine)
+        }
+        finally { exporting = '' }
     }
 
     // AI 도우미에 쓸 모델을 아직 고르지 않았으면 "받기"를 누를 수 없다(상자의 맨 앞에서 고른다).
@@ -169,6 +184,8 @@
     // ---- 방주: AI 한 줄 소개·등장인물. 보조 모델에 가는 글은 botIntro.ts의 승인받은 지시문과 작품 설정의 일부뿐이다.
     //      답은 보여 주기만 하고, 사용자가 넣겠다고 할 때만 작품에 넣는다. ----
     let aiOpen = $state(false)
+    // 무엇을 받을지 고르는 탭. 고르기만 하고 보내지 않는다 — 보내는 것은 "시작"(과 결과 뒤의 "다시 받기")뿐이다.
+    let aiPick = $state<'line' | 'cast'>('line')
     let ai = $state<{ kind: 'line' | 'cast'; busy: boolean; text: string; people: CastPerson[]; error: string } | null>(null)
     let aiStopper: AbortController | null = null
     let castOpen = $state(false)
@@ -307,8 +324,8 @@
                 <!-- 방주: 이 봇에 묶인 모듈(RisuBard의 봇별 모듈 목록)과, 이 작품으로 모듈 만들기. -->
                 <div class="mt-2 flex flex-wrap items-center gap-1.5" data-easy-work-addons>
                     <!-- 방주: 이 작품을 캐릭터 카드 파일로 내보낸다(RisuBard의 내보내기를 그대로 부른다: 형식을 고르는 창이 뜬다). -->
-                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor disabled:opacity-50 disabled:hover:border-darkborderc disabled:hover:text-textcolor2"
-                        disabled={Boolean(exportBlocked) || exporting} title={exportBlocked || '이 작품을 캐릭터 카드 파일(CHARX · PNG · JSON)로 내보냅니다. 어떤 파일로 할지는 다음 창에서 고릅니다. 작품은 바뀌지 않습니다.'} data-easy-work-export onclick={exportCard}>
+                    <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor disabled:opacity-50"
+                        disabled={Boolean(exportBlocked)} aria-expanded={exportOpen} title={exportBlocked || '이 작품을 캐릭터 카드 파일(CHARX · PNG · JSON)로 내보냅니다. 어떤 파일로 할지는 아래에 열리는 상자에서 고릅니다. 작품은 바뀌지 않습니다.'} data-easy-work-export onclick={() => { exportOpen = !exportOpen; if (!exportOpen && !exporting) exportLine = '' }}>
                         <DownloadIcon size={12} class="shrink-0" />
                         카드 내보내기
                     </button>
@@ -338,24 +355,66 @@
                     </button>
                 </div>
 
+                <!-- 방주: 카드 내보내기. 종류의 이름은 짧게, 설명은 그 아래 줄에(줄바꿈된다. 옆으로 밀리지 않는다). -->
+                {#if exportOpen && !exportBlocked}
+                    <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-3 text-xs" data-easy-work-export-box>
+                        <p class="break-words text-textcolor2" data-easy-work-export-asks>{exportAsks}</p>
+                        <div class="mt-2 flex flex-col gap-1.5">
+                            {#each EXPORT_KINDS as kind (kind.id)}
+                                <button type="button" class="w-full min-w-0 rounded-md border border-darkborderc px-3 py-2 text-left hover:border-borderc disabled:opacity-50" disabled={Boolean(exporting)} data-easy-work-export-kind={kind.id} onclick={() => exportCard(kind)}>
+                                    <span class="block break-words text-sm font-medium text-textcolor">{kind.name}{exporting === kind.id ? ' — 만드는 중' : ''}</span>
+                                    <span class="mt-0.5 block break-words text-textcolor2">{kind.about}</span>
+                                </button>
+                            {/each}
+                        </div>
+                        {#if exportLine}
+                            <p class="mt-2 break-words {exportFailed ? 'text-draculared' : 'text-textcolor'}" role="status" data-easy-work-export-line>{exportLine}</p>
+                        {/if}
+                        {#if exporting}
+                            <p class="mt-1 text-textcolor2">그림이 많은 작품은 시간이 걸립니다. 끝날 때까지 이 화면에 머물러 주세요.</p>
+                        {/if}
+                        <div class="mt-2 flex justify-end">
+                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={Boolean(exporting)} data-easy-work-export-close onclick={() => { exportOpen = false; exportLine = '' }}>닫기</button>
+                        </div>
+                    </div>
+                {/if}
+
                 <!-- 방주: 고른 모델(AI 도우미 모델)에게 한 줄 소개와 등장인물을 부탁한다. 답은 먼저 보여 주고, 넣겠다고 할 때만 넣는다. -->
                 {#if aiOpen}
                     <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-3 text-xs" data-easy-work-ai>
                         <p class="text-textcolor2">아래에서 고른 모델에게 부탁합니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 작품에 넣습니다.</p>
                         <!-- 맨 앞: 어느 모델에게 부탁할지. 결과가 마음에 안 들면 여기서 다른 모델로 바꿔 다시 받는다(기본값은 간편 설정에서 정한다). -->
                         <div class="mt-2"><EasyHelperModel here showLine /></div>
+                        <!-- 둘째: 무엇을 받을지. 눌러도 보내지 않는다(고르기만 한다). -->
                         <div class="mt-2 flex flex-wrap items-center gap-2">
-                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={Boolean(ai?.busy) || noHelper} data-easy-work-ai-line onclick={() => askAi('line')}>한 줄 소개 받기</button>
-                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={Boolean(ai?.busy) || noHelper || castInfo?.from === 'none'} data-easy-work-ai-cast onclick={() => askAi('cast')}>등장인물 받기</button>
-                            <label class="inline-flex items-center gap-1 text-textcolor2" title="켜면 등장인물을 받을 때 로어북 항목의 내용은 보내지 않고 이름만 보냅니다. 모델이 내용 때문에 거절할 때 씁니다.">
-                                <input type="checkbox" checked={easyIntro.namesOnly} data-easy-work-ai-names-only onchange={(event) => setIntroNamesOnly(event.currentTarget.checked)} />
-                                항목 이름만 보내기
-                            </label>
+                            <span class="shrink-0 text-textcolor2">받을 것</span>
+                            <div class="inline-flex max-w-full flex-wrap gap-1" role="tablist" aria-label="받을 것" data-easy-work-ai-picks>
+                                <button type="button" role="tab" aria-selected={aiPick === 'line'} class="whitespace-nowrap rounded-md border px-2.5 py-1 {aiPick === 'line' ? 'border-borderc bg-selected text-textcolor' : 'border-darkborderc text-textcolor2 hover:text-textcolor'}" disabled={Boolean(ai?.busy)} data-easy-work-ai-pick="line" onclick={() => { aiPick = 'line' }}>한 줄 소개</button>
+                                <button type="button" role="tab" aria-selected={aiPick === 'cast'} class="whitespace-nowrap rounded-md border px-2.5 py-1 {aiPick === 'cast' ? 'border-borderc bg-selected text-textcolor' : 'border-darkborderc text-textcolor2 hover:text-textcolor'}" disabled={Boolean(ai?.busy)} data-easy-work-ai-pick="cast" onclick={() => { aiPick = 'cast' }}>등장인물</button>
+                            </div>
+                            {#if aiPick === 'cast'}
+                                <label class="inline-flex items-center gap-1 text-textcolor2" title="켜면 등장인물을 받을 때 로어북 항목의 내용은 보내지 않고 이름만 보냅니다. 모델이 내용 때문에 거절할 때 씁니다.">
+                                    <input type="checkbox" checked={easyIntro.namesOnly} data-easy-work-ai-names-only onchange={(event) => setIntroNamesOnly(event.currentTarget.checked)} />
+                                    항목 이름만 보내기
+                                </label>
+                            {/if}
                         </div>
-                        <p class="mt-2 text-textcolor2" data-easy-work-ai-sending>
-                            한 줄 소개: 작품 이름, 설명의 앞부분, 첫 메시지의 앞부분을 보냅니다(합쳐서 6,000자까지).<br />
-                            등장인물: 작품 이름과 {castInfo ? castSendingLine(castInfo, easyIntro.namesOnly) : ''} (합쳐서 6,000자까지. 첫 메시지와 대화는 보내지 않습니다.)
+                        <p class="mt-2 break-words text-textcolor2" data-easy-work-ai-sending>
+                            {#if aiPick === 'line'}
+                                보내는 것: 작품 이름, 설명의 앞부분, 첫 메시지의 앞부분(합쳐서 6,000자까지).
+                            {:else}
+                                보내는 것: 작품 이름과 {castInfo ? castSendingLine(castInfo, easyIntro.namesOnly) : ''} (합쳐서 6,000자까지. 첫 메시지와 대화는 보내지 않습니다.)
+                            {/if}
                         </p>
+                        <!-- 셋째: 시작. 이 버튼을 눌러야 모델로 나간다. -->
+                        <div class="mt-2 flex flex-wrap items-center gap-2">
+                            <button type="button" class="shrink-0 whitespace-nowrap rounded-md bg-selected px-4 py-1.5 text-sm font-medium text-textcolor hover:opacity-90 disabled:opacity-50" disabled={Boolean(ai?.busy) || noHelper || (aiPick === 'cast' && castInfo?.from === 'none')} data-easy-work-ai-start onclick={() => askAi(aiPick)}>시작</button>
+                            <span class="min-w-[min(10rem,100%)] flex-1 break-words text-textcolor2" data-easy-work-ai-start-note>
+                                {#if noHelper}위에서 모델을 골라야 시작할 수 있습니다.
+                                {:else if aiPick === 'cast' && castInfo?.from === 'none'}보낼 것이 없어 시작할 수 없습니다(까닭은 바로 위 줄에).
+                                {:else}<b>시작</b>을 눌러야 {aiPick === 'line' ? '한 줄 소개' : '등장인물'}를 부탁합니다. 위의 것들은 고르기만 합니다.{/if}
+                            </span>
+                        </div>
                         {#if ai}
                             <div class="mt-2 rounded-md border border-darkborderc p-2" data-easy-work-ai-box data-easy-work-ai-kind={ai.kind}>
                                 {#if ai.busy}
@@ -366,6 +425,7 @@
                                 {:else if ai.error}
                                     <div class="flex flex-wrap items-center gap-2">
                                         <span class="min-w-0 flex-1 break-words text-textcolor2" data-easy-work-ai-error>{ai.kind === 'line' ? '한 줄 소개' : '등장인물'}를 받지 못했습니다: {ai.error}</span>
+                                        <button type="button" class="shrink-0 rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={noHelper} data-easy-work-ai-again onclick={() => { if (ai) askAi(ai.kind) }}>다시 받기</button>
                                         <button type="button" class="shrink-0 rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" onclick={dropAi}>닫기</button>
                                     </div>
                                 {:else}
@@ -381,6 +441,8 @@
                                     {/if}
                                     <div class="mt-2 flex flex-wrap gap-2">
                                         <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-use onclick={useAi}>{ai.kind === 'line' ? '한 줄 소개에 넣기' : '등장인물에 넣기'}</button>
+                                        <!-- 결과가 마음에 안 들 때: 맨 위에서 모델을 바꾸고 같은 것을 다시 받는다(지금 보이는 답은 버려진다. 아직 어디에도 넣지 않은 답이다). -->
+                                        <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={noHelper} data-easy-work-ai-again onclick={() => { if (ai) askAi(ai.kind) }}>다시 받기</button>
                                         <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-drop onclick={dropAi}>버리기</button>
                                     </div>
                                 {/if}

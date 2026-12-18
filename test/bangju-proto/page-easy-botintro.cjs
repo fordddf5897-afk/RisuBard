@@ -65,50 +65,77 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     ok('the app opens', await app.open());
     const sentMessages = () => (net.sent[0] && net.sent[0].messages) || [];
     const sentText = () => JSON.stringify(net.sent[0] || {});
+    // what to ask for is picked with a tab (that sends nothing); only "시작" sends
+    const pickKind = async kind => { await press(`[data-easy-work-ai-pick="${kind}"]`); await sleep(150); };
+    const startAi = () => press('[data-easy-work-ai-start]');
+    const askFor = async kind => { await pickKind(kind); await startAi(); };
+    const picked = () => page.$$eval('[data-easy-work-ai-pick]', items => items.filter(item => item.getAttribute('aria-selected') === 'true').map(item => item.dataset.easyWorkAiPick).join(','));
 
     // 1. the box and what it says will be sent
     ok('the work\'s page has "AI 소개"', !!(await openWork(chaId)));
     const closedAtFirst = !(await page.$('[data-easy-work-ai]'));
     await press('[data-easy-work-ai-open]');
     await until(() => page.$('[data-easy-work-ai]'), 5000);
+    const pickedAtFirst = await picked();
     const sending = await text('[data-easy-work-ai-sending]');
-    ok('"AI 소개" opens a box that says what goes to the model for each of the two', closedAtFirst && sending.includes('한 줄 소개: 작품 이름, 설명의 앞부분, 첫 메시지의 앞부분을 보냅니다(합쳐서 6,000자까지).')
-        && sending.includes('등장인물: 작품 이름과 로어북 항목 3개의 이름과 각 항목 내용의 앞부분을 보냅니다.') && sending.includes('첫 메시지와 대화는 보내지 않습니다') && net.sent.length === 0, sending);
+    await pickKind('cast');
+    const sendingCast = await text('[data-easy-work-ai-sending]');
+    const pickedCast = await picked();
+    await pickKind('line');
+    await sleep(800);
+    ok('"AI 소개" opens a box where what to ask for is picked with two tabs; each says what would go to the model, and picking sends nothing', closedAtFirst && pickedAtFirst === 'line' && pickedCast === 'cast' && (await picked()) === 'line'
+        && sending === '보내는 것: 작품 이름, 설명의 앞부분, 첫 메시지의 앞부분(합쳐서 6,000자까지).'
+        && sendingCast === '보내는 것: 작품 이름과 로어북 항목 3개의 이름과 각 항목 내용의 앞부분을 보냅니다. (합쳐서 6,000자까지. 첫 메시지와 대화는 보내지 않습니다.)'
+        && net.sent.length === 0 && !(await page.$('[data-easy-work-ai-box]')), `${pickedAtFirst} ${pickedCast} / ${sending} / ${sendingCast} / sent ${net.sent.length}`);
 
     // 1b. which model: chosen by the user at the head of the box. Nothing chosen = nothing sent.
     const HERE = '[data-easy-work-ai] [data-easy-helper-model="here"]';
     const pick = (selector, value) => page.select(`${selector} [data-easy-helper-select]`, value);
     const choices = selector => page.$$eval(`${selector} [data-easy-helper-select] option`, items => items.map(item => `${item.value}=${item.textContent.trim()}`).join(' | '));
     const modelLine = selector => text(`${selector} [data-easy-helper-line]`);
-    const disabledNow = () => page.evaluate(() => ['[data-easy-work-ai-line]', '[data-easy-work-ai-cast]'].map(selector => document.querySelector(selector).disabled).join(','));
+    const disabledNow = () => page.$eval('[data-easy-work-ai-start]', item => String(item.disabled));
+    const startNote = () => text('[data-easy-work-ai-start-note]');
     const first = await page.evaluate(() => {
         const box = document.querySelector('[data-easy-work-ai]');
         const controls = [...box.querySelectorAll('select, button, input')];
-        return { firstIsPicker: controls[0]?.matches('[data-easy-helper-select]') === true, before: Boolean(box.querySelector('[data-easy-helper-select]').compareDocumentPosition(box.querySelector('[data-easy-work-ai-line]')) & Node.DOCUMENT_POSITION_FOLLOWING) };
+        return { firstIsPicker: controls[0]?.matches('[data-easy-helper-select]') === true, before: Boolean(box.querySelector('[data-easy-helper-select]').compareDocumentPosition(box.querySelector('[data-easy-work-ai-start]')) & Node.DOCUMENT_POSITION_FOLLOWING) };
     });
-    ok('the first thing in the box is the choice of the model, before "한 줄 소개 받기": the app\'s model presets and the app\'s own sub model', first.firstIsPicker && first.before
+    ok('the first thing in the box is the choice of the model, before the tabs and "시작": the app\'s model presets and the app\'s own sub model', first.firstIsPicker && first.before
         && (await choices(HERE)) === '=기본값 (아직 고르지 않음) | p-helper=도우미 프리셋 | @legacy=앱의 보조 모델 (레거시 설정)', `${JSON.stringify(first)} / ${await choices(HERE)}`);
-    await press('[data-easy-work-ai-line]');
-    await press('[data-easy-work-ai-cast]');
+    const noteUnchosen = await startNote();
+    await askFor('line');
+    await askFor('cast');
+    await pickKind('line');
     await sleep(1500);
-    ok('while no model is chosen it says so, the two buttons cannot be pressed and nothing is sent (방주 does not pick a model by itself)', (await modelLine(HERE)) === NOT_CHOSEN && (await disabledNow()) === 'true,true'
-        && net.sent.length === 0 && !(await page.$('[data-easy-work-ai-box]')), `${await modelLine(HERE)} / ${await disabledNow()} / sent ${net.sent.length}`);
+    ok('while no model is chosen it says so, "시작" cannot be pressed and nothing is sent (방주 does not pick a model by itself)', (await modelLine(HERE)) === NOT_CHOSEN && (await disabledNow()) === 'true'
+        && noteUnchosen === '위에서 모델을 골라야 시작할 수 있습니다.' && net.sent.length === 0 && !(await page.$('[data-easy-work-ai-box]')), `${await modelLine(HERE)} / ${await disabledNow()} / ${noteUnchosen} / sent ${net.sent.length}`);
     await pick(HERE, 'p-helper');
     await until(async () => (await modelLine(HERE)) === '쓰는 모델: 도우미 프리셋', 5000);
+    const noteChosen = await startNote();
+    await sleep(800);
+    ok('choosing a model sends nothing either: the note says that only "시작" asks', noteChosen === '시작을 눌러야 한 줄 소개를 부탁합니다. 위의 것들은 고르기만 합니다.' && (await disabledNow()) === 'false' && net.sent.length === 0, `${noteChosen} / sent ${net.sent.length}`);
     net.modelAnswer = '프리셋이 쓴 소개';
-    await press('[data-easy-work-ai-line]');
+    await startAi();
     const byPreset = await until(() => text('[data-easy-work-ai-text]'), 20000);
     ok('with a model preset chosen the request goes to that preset\'s model — whatever model the chat that happens to be open is bound to', byPreset === '프리셋이 쓴 소개' && net.sent.length >= 1 && net.sent[0].model === 'preset-model'
         && (net.sent[0].messages || []).length === 2 && net.sent[0].messages[0].content === LINE_PROMPT, `${byPreset} / ${JSON.stringify(net.sent[0] || {}).slice(0, 300)}`);
-    await press('[data-easy-work-ai-drop]');
+    // not happy with the answer: another model is chosen at the head and "다시 받기" asks for the same thing again
     net.sent = [];
     await pick(HERE, '@legacy');
     await until(async () => (await modelLine(HERE)) === '쓰는 모델: 앱의 보조 모델 (레거시 설정)', 5000);
-    ok('the app\'s own sub model (set the old way) can be chosen as well, and then the buttons can be pressed', (await disabledNow()) === 'false,false' && (await modelLine(HERE)) === '쓰는 모델: 앱의 보조 모델 (레거시 설정)', `${await disabledNow()} / ${await modelLine(HERE)}`);
+    await sleep(600);
+    const sentByPicking = net.sent.length;
+    net.modelAnswer = '보조 모델이 다시 쓴 소개';
+    await press('[data-easy-work-ai-again]');
+    await until(async () => (await text('[data-easy-work-ai-text]')) === '보조 모델이 다시 쓴 소개', 20000);
+    ok('the app\'s own sub model (set the old way) can be chosen as well; changing the model sends nothing, and "다시 받기" asks the newly chosen one for the same thing', sentByPicking === 0 && (await disabledNow()) === 'false'
+        && net.sent.length >= 1 && net.sent[0].model === 'test-model' && net.sent[0].messages[0].content === LINE_PROMPT && (await text('[data-easy-work-ai-text]')) === '보조 모델이 다시 쓴 소개', `${sentByPicking} / ${JSON.stringify(net.sent[0] || {}).slice(0, 200)}`);
+    await press('[data-easy-work-ai-drop]');
+    net.sent = [];
 
     // 2. the one-line introduction
     net.modelAnswer = '\n"여관 주인 미라와 수상한 손님들의 하룻밤 이야기."\n덧붙인 말';
-    await press('[data-easy-work-ai-line]');
+    await askFor('line');
     const lineShown = await until(() => text('[data-easy-work-ai-text]'), 20000);
     const lineSent = sentMessages();
     ok('for the one-line introduction the model (here the app\'s own sub model) receives the approved text and the name, the beginning of the description and of the first message — nothing else', net.sent[0].model === 'test-model' && lineSent.length === 2 && lineSent[0].role === 'system' && lineSent[0].content === LINE_PROMPT
@@ -120,7 +147,7 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     ok('"한 줄 소개에 넣기" puts it in the work\'s one-line introduction and saves it', lineKept === true && !(await page.$('[data-easy-work-ai-box]')) && (await page.evaluate(() => document.body.innerText.includes('여관 주인 미라와 수상한 손님들의 하룻밤 이야기.'))));
     net.sent = [];
     net.modelAnswer = '전혀 다른 새 소개';
-    await press('[data-easy-work-ai-line]');
+    await askFor('line');
     await until(async () => (await text('[data-easy-work-ai-text]')) === '전혀 다른 새 소개', 20000);
     await press('[data-easy-work-ai-use]');
     const replaceAsk = await asked();
@@ -133,7 +160,7 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     // 3. the cast: more than eight
     net.sent = [];
     net.modelAnswer = ['미라: 여관 주인. 비밀이 많다.', '- 레온', ...Array.from({ length: 10 }, (_, index) => `${index + 3}. 손님${index + 1}: 여관의 손님`)].join('\n');
-    await press('[data-easy-work-ai-cast]');
+    await askFor('cast');
     const people = await until(async () => { const list = await page.$$eval('[data-easy-work-ai-people] li', items => items.map(item => item.innerText.replace(/\s+/g, ' ').trim())); return list.length ? list : null; }, 20000);
     const castSent = sentMessages();
     ok('for the cast the model receives the approved text and the name with the list of lore entries (name and beginning of content) — not the description, not the first message', castSent.length === 2 && castSent[0].content === CAST_PROMPT
@@ -156,9 +183,9 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     await sleep(300);
     const sendingNames = await text('[data-easy-work-ai-sending]');
     net.modelAnswer = '미라\n레온';
-    await press('[data-easy-work-ai-cast]');
+    await askFor('cast');
     await until(async () => (await page.$$eval('[data-easy-work-ai-people] li', items => items.length)) === 2, 20000);
-    ok('with "항목 이름만 보내기" on, only the names of the lore entries go — none of their content', sendingNames.includes('등장인물: 작품 이름과 로어북 항목 3개의 이름만 보냅니다.') && sentMessages().length === 2 && sentMessages()[0].content === CAST_PROMPT
+    ok('with "항목 이름만 보내기" on, only the names of the lore entries go — none of their content', sendingNames.includes('보내는 것: 작품 이름과 로어북 항목 3개의 이름만 보냅니다.') && sentMessages().length === 2 && sentMessages()[0].content === CAST_PROMPT
         && sentMessages()[1].content === '챗봇 이름: 달빛 여관\n로어북 항목 3개:\n[미라]\n[검은 달]\n[레온]' && !sentText().includes('로어 내용'), sentText().slice(0, 400));
     await press('[data-easy-work-ai-use]');
     const swapAsk = await asked();
@@ -176,15 +203,26 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     net.sent = [];
     net.modelAnswer = '숲과 탑이 나오는 세계관 모듈입니다.';
     await press('[data-easy-module-intro]');
+    await until(() => page.$('[data-easy-module-intro-box]'), 6000);
+    await sleep(1200);
+    const moduleReady = { sent: net.sent.length, sending: await text('[data-easy-module-intro-sending]'), note: await text('[data-easy-module-intro-start-note]'), start: await page.$eval('[data-easy-module-intro-start]', item => item.disabled), answer: Boolean(await page.$('[data-easy-module-intro-text]')) };
+    ok('the module\'s "AI 소개글" only opens its box: it says what would go and that "시작" must be pressed, and nothing is sent', moduleReady.sent === 0 && moduleReady.start === false && moduleReady.answer === false
+        && moduleReady.sending === '보내는 것: 모듈 이름, 로어북 항목의 이름들, 정규식과 트리거의 개수. ("항목 이름만 보내기"가 켜져 있어 항목의 내용은 보내지 않습니다.)'
+        && moduleReady.note === '시작을 눌러야 소개글을 부탁합니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 설명 칸에 넣습니다.', JSON.stringify(moduleReady));
+    await press('[data-easy-module-intro-start]');
     await until(() => text('[data-easy-module-intro-text]'), 20000);
-    ok('the module\'s "AI 소개글" has the same switch, already on, and then sends the names of its entries without their content', sharedOn === true && sentMessages().length === 2
+    ok('the module\'s box has the same switch, already on, and "시작" then sends the names of its entries without their content', sharedOn === true && sentMessages().length === 2
         && sentMessages()[1].content === '모듈 이름: 세계관 모듈\n정규식 0개, 트리거 0개\n로어북 항목 2개의 이름: 숲, 탑' && !sentText().includes('모듈 내용'), sentText().slice(0, 400));
     await press('[data-easy-module-intro-drop]');
     await press('[data-easy-intro-names-only]');
     await sleep(300);
     net.sent = [];
     await press('[data-easy-module-intro]');
+    await until(() => page.$('[data-easy-module-intro-start]'), 6000);
+    const sendingContent = await text('[data-easy-module-intro-sending]');
+    await press('[data-easy-module-intro-start]');
     await until(() => text('[data-easy-module-intro-text]'), 20000);
+    ok('with the switch off the box says that the beginning of the content goes too', sendingContent === '보내는 것: 모듈 이름, 로어북 항목의 이름들과 내용의 앞부분(합쳐서 6,000자까지), 정규식과 트리거의 개수.', sendingContent);
     ok('switched off there, the module sends the beginning of its content again, and the work\'s page follows the switch', sentText().includes('모듈 내용: 깊은 숲') && (await page.$eval('[data-easy-work-ai-names-only]', item => item.checked)) === false
         && (await text('[data-easy-work-ai-sending]')).includes('각 항목 내용의 앞부분을 보냅니다'));
     // the module's box has the same choice of model at its head, and "다시 받기" asks again with the model chosen there
@@ -206,7 +244,7 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     net.sent = [];
     net.modelFails = true;
     const before = JSON.stringify(await meta(chaId));
-    await press('[data-easy-work-ai-line]');
+    await askFor('line');
     const failed = await until(() => text('[data-easy-work-ai-error]'), 20000);
     ok('when the model fails the reason is shown and nothing is changed', (failed || '').startsWith('한 줄 소개를 받지 못했습니다:') && !(await page.$('[data-easy-work-ai-use]')) && JSON.stringify(await meta(chaId)) === before, failed);
     net.modelFails = false;
@@ -225,19 +263,22 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     await openWork(plainId);
     await press('[data-easy-work-ai-open]');
     await until(() => page.$('[data-easy-work-ai]'), 5000);
-    const plainSending = await text('[data-easy-work-ai-sending]');
+    await pickKind('cast');
+    const plainSendingCast = await text('[data-easy-work-ai-sending]');
     net.sent = [];
     net.modelAnswer = '로어 없는 봇: 혼자 나온다';
-    await press('[data-easy-work-ai-cast]');
+    await startAi();
     await until(async () => (await page.$$eval('[data-easy-work-ai-people] li', items => items.length)) === 1, 20000);
-    ok('a work without lore entries sends the beginning of its description instead, and says so', plainSending.includes('등장인물: 작품 이름과 로어북이 없는 작품이라 설명의 앞부분을 보냅니다.') && sentMessages()[0].content === CAST_PROMPT
+    ok('a work without lore entries sends the beginning of its description instead, and says so', plainSendingCast.includes('보내는 것: 작품 이름과 로어북이 없는 작품이라 설명의 앞부분을 보냅니다.') && sentMessages()[0].content === CAST_PROMPT
         && sentMessages()[1].content === '챗봇 이름: 로어 없는 봇\n설명의 앞부분:\n혼자 나오는 봇의 설명', sentText().slice(0, 300));
     await press('[data-easy-work-ai-drop]');
     await press('[data-easy-work-ai-names-only]');
     await sleep(300);
     const plainNames = await text('[data-easy-work-ai-sending]');
-    ok('with names only there is nothing to send for such a work: the button is off and the box says why', plainNames.includes('로어북이 없는 작품이라 이름만으로는 찾을 수 없습니다') && (await page.$eval('[data-easy-work-ai-cast]', item => item.disabled)) === true
-        && (await page.$eval('[data-easy-work-ai-line]', item => item.disabled)) === false, plainNames);
+    const offForCast = `${await disabledNow()} / ${await startNote()}`;
+    await pickKind('line');
+    ok('with names only there is nothing to send for the cast of such a work: "시작" is off and says why; for the one-line introduction it is on', plainNames.includes('로어북이 없는 작품이라 이름만으로는 찾을 수 없습니다')
+        && offForCast === 'true / 보낼 것이 없어 시작할 수 없습니다(까닭은 바로 위 줄에).' && (await disabledNow()) === 'false', `${plainNames} / ${offForCast}`);
 
     // 8. the default: chosen in the easy-mode settings, kept on this device; what was chosen on the spot is forgotten when the app is opened anew
     await press('button[aria-label="뒤로"]');
@@ -254,10 +295,10 @@ const NOT_CHOSEN = '쓰는 모델: 아직 고르지 않았습니다. 고르기 �
     await openWork(plainId);
     await press('[data-easy-work-ai-open]');
     await until(() => page.$('[data-easy-work-ai]'), 5000);
-    const afterReopen = `${await choices(HERE)} / ${await modelLine(HERE)} / ${await page.$eval(`${HERE} [data-easy-helper-select]`, item => item.value)} / ${await page.$eval('[data-easy-work-ai-line]', item => item.disabled)}`;
+    const afterReopen = `${await choices(HERE)} / ${await modelLine(HERE)} / ${await page.$eval(`${HERE} [data-easy-helper-select]`, item => item.value)} / ${await disabledNow()}`;
     net.sent = [];
     net.modelAnswer = '기본 모델이 쓴 소개';
-    await press('[data-easy-work-ai-line]');
+    await askFor('line');
     await until(async () => (await text('[data-easy-work-ai-text]')) === '기본 모델이 쓴 소개', 20000);
     ok('opened anew, the default is kept and used: the box says "기본값: …" and the request goes to that model', afterReopen === '=기본값: 도우미 프리셋 | p-helper=도우미 프리셋 | @legacy=앱의 보조 모델 (레거시 설정) / 쓰는 모델: 도우미 프리셋 (기본값) /  / false'
         && net.sent.length >= 1 && net.sent[0].model === 'preset-model', `${afterReopen} / ${JSON.stringify(net.sent[0] || {}).slice(0, 160)}`);

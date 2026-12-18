@@ -1,0 +1,158 @@
+'use strict';
+// 카드 내보내기 — "보안 연결이 아닌 주소"에서. 실제 브라우저와 실제 앱(dist를 먼저 지어 둬야 한다).
+//
+// 2026-12-18 사용자의 복사본에서 난 일: 작품 화면의 카드 내보내기로 CHARX를 고르면 "Loading... (Adding Assets) 0%"에서
+// 30분을 서 있고 파일이 생기지 않았다(JSON은 받아졌다). NAS를 http://(숫자 주소)로 쓰고 있었다.
+// 까닭: RisuBard는 CHARX·PNG를 StreamSaver라는 부품으로 내려보내는데, 이 부품은 남의 사이트의 도우미 페이지를 거치고,
+// 주소가 https가 아니면 그 페이지를 팝업 창으로 띄워야 한다. 다른 시험은 모두 http://127.0.0.1(브라우저가 "보안 연결"로
+// 쳐 주는 주소)에서 돌아서 이 일을 볼 수 없었다.
+//
+// 이 시험은 브라우저에게 "nas.test는 이 컴퓨터다"라고만 알려 주고 앱을 http://nas.test:<포트>로 연다. 서버는 그대로이고
+// 브라우저만 그 주소를 "보안 연결 아님"으로 본다 — 사용자의 NAS와 같은 조건이다.
+//   · 그 조건이 정말 만들어졌는지(isSecureContext가 false, 서비스 워커 없음: 사용자의 복사본에서 읽은 값과 같다)
+//   · CHARX · CHARX-JPEG · PNG · 옛 V2 PNG · JSON이 모두 파일로 나오는지, 그림(에셋)이 그 안에 들어 있는지
+//   · 그러는 동안 팝업 창을 하나도 열지 않고, 바깥 사이트(StreamSaver의 도우미 페이지)에 아무것도 청하지 않는지
+//   · 진행을 알리는 줄과 끝난 뒤의 줄, 작품이 그대로인지
+//   · 고르는 상자의 글이 좁은 화면에서도 삐져나오지 않는지(옆으로 밀리는 막대가 없는지)
+// 사용: node page-easy-export-http.cjs <base> <root>   (seed2 자료 12개)
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { client, serverHash } = require('./h.cjs');
+const { appPage, until, sleep } = require('./app-page.cjs');
+const Vips = require(path.join(__dirname, '../../node_modules/wasm-vips'));
+const [base] = process.argv.slice(2);
+const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
+
+(async () => {
+    const vips = await Vips();
+    const picture = (width, height) => { const image = vips.Image.gaussnoise(width, height, { mean: 128, sigma: 60 }).cast('uchar'); try { return Buffer.from(image.writeToBuffer('.png')); } finally { image.delete(); } };
+    const api = await client(base).login();
+    const read = await api.readDb();
+    const at = read.db.characters.findIndex(c => c.name === 'Bot 0001');
+    const chaId = read.db.characters[at].chaId;
+    // a bot with a cover and several pictures (assets), so that the export has things to pack
+    const wrote = [await api.writeKey('assets/export-cover.png', picture(300, 400)), await api.writeKey('assets/export-smile.png', picture(240, 240)),
+        await api.writeKey('assets/export-forest.png', picture(500, 300)), await api.writeKey('assets/export-night.png', picture(320, 200))];
+    const patched = await api.patchDb([
+        { op: 'add', path: `/characters/${at}/image`, value: 'assets/export-cover.png' },
+        { op: 'add', path: `/characters/${at}/desc`, value: '숲에 사는 봇의 설명' },
+        { op: 'add', path: `/characters/${at}/additionalAssets`, value: [['smile', 'assets/export-smile.png', 'png'], ['forest', 'assets/export-forest.png', 'png'], ['night', 'assets/export-night.png', 'png']] },
+    ], serverHash(read.db));
+    ok('a bot with a cover and three pictures is prepared', patched.status === 200 && wrote.every(status => status === 200), `${patched.status} ${wrote.join()}`);
+    const db = async () => (await api.readDb()).db;
+    const botNow = async () => { const bot = (await db()).characters.find(c => c.chaId === chaId); return JSON.stringify({ ...bot, chats: (bot.chats || []).length }); };
+
+    // the same server, opened under a name the browser does not take for a secure address
+    const port = new URL(base).port;
+    const outside = [];
+    const app = await appPage(`http://nas.test:${port}`, {
+        chromeArgs: ['--host-resolver-rules=MAP nas.test 127.0.0.1'],
+        onRequest: (request, url) => {
+            if (/^https?:\/\/(127\.0\.0\.1|nas\.test)(:\d+)?\//.test(url) || /^(data|blob|about):/.test(url)) return false;
+            // anything else would leave this machine: it is written down and refused (the test never touches the internet)
+            outside.push(url.slice(0, 120));
+            request.abort().catch(() => {});
+            return true;
+        },
+    });
+    const { page, press, text } = app;
+    const opened = await app.open();
+    const where = opened ? await page.evaluate(() => ({ origin: location.origin, secure: window.isSecureContext, worker: 'serviceWorker' in navigator })) : null;
+    ok('the app opens under an address the browser does not treat as a secure connection — the condition of a NAS used by its http:// address', opened && where.origin === `http://nas.test:${port}` && where.secure === false && where.worker === false, JSON.stringify(where));
+    if (!opened) { await app.browser.close(); return; }
+
+    const downloads = fs.mkdtempSync(path.join(os.tmpdir(), 'bangju-export-http-'));
+    const session = await page.createCDPSession();
+    await session.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }).catch(() => session.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }));
+    // every window the page tries to open is written down
+    await page.evaluate(() => { window.__opened = []; const real = window.open; window.open = (...args) => { window.__opened.push(String(args[0])); return real.apply(window, args); }; });
+    const popups = [];
+    app.browser.on('targetcreated', target => { if (target.type() === 'page') popups.push(target.url()); });
+    const outsideBefore = outside.length;
+
+    await app.openWork(chaId);
+    // (the app fills in missing fields of a bot when it opens; "before" is taken once that has been saved and is still)
+    let before = await botNow();
+    for (let round = 0; round < 10; round += 1) { await sleep(1500); const now = await botNow(); if (now === before) break; before = now; }
+    await press('[data-easy-work-export]');
+    await until(() => page.$('[data-easy-work-export-box]'), 6000);
+    const box = await page.evaluate(() => {
+        const root = document.querySelector('[data-easy-work-export-box]');
+        return { asks: root.querySelector('[data-easy-work-export-asks]').textContent.trim(), kinds: [...root.querySelectorAll('[data-easy-work-export-kind]')].map(item => `${item.dataset.easyWorkExportKind}=${item.querySelector('span').textContent.trim()}`).join(' | ') };
+    });
+    ok('"카드 내보내기" opens a box on the work\'s page: it says that the work is not changed, advises CHARX for a bot with pictures, and lists the kinds by short names', box.asks === '어떤 파일로 내보낼지 골라 주세요. 작품은 바뀌지 않습니다. 이 작품은 그림 같은 에셋을 여러 개 씁니다. 다 담으려면 CHARX가 좋습니다.'
+        && box.kinds === 'charx=CHARX (권장) | charx-jpeg=CHARX-JPEG | png=PNG 카드 | json=JSON | png-v2=PNG 카드 · 옛 V2 형식', JSON.stringify(box));
+
+    // nothing runs out of the box, on a wide screen and on a phone's width (2026-12-18: the lines ran out of the choosing window)
+    const fits = () => page.evaluate(() => {
+        const root = document.querySelector('[data-easy-work-export-box]');
+        const wide = element => element.scrollWidth > element.clientWidth + 1;
+        return { box: wide(root), lines: [...root.querySelectorAll('button, p, span')].filter(wide).length, page: document.documentElement.scrollWidth > window.innerWidth + 1, width: Math.round(root.getBoundingClientRect().width) };
+    });
+    const fitsWide = await fits();
+    await page.setViewport({ width: 360, height: 740, deviceScaleFactor: 1 });
+    await sleep(400);
+    const fitsNarrow = await fits();
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    await sleep(400);
+    ok('no line runs out of the box and nothing scrolls sideways, on a wide screen and at a phone\'s width', !fitsWide.box && fitsWide.lines === 0 && !fitsWide.page && !fitsNarrow.box && fitsNarrow.lines === 0 && !fitsNarrow.page && fitsNarrow.width <= 360,
+        `${JSON.stringify(fitsWide)} / ${JSON.stringify(fitsNarrow)}`);
+
+    const files = () => fs.readdirSync(downloads).filter(name => !name.endsWith('.crdownload'));
+    const fileOf = name => until(() => (files().includes(name) && fs.statSync(path.join(downloads, name)).size > 0 ? fs.readFileSync(path.join(downloads, name)) : null), 60000);
+    const line = () => text('[data-easy-work-export-line]');
+    const idle = () => until(async () => (await page.$$eval('[data-easy-work-export-kind]', list => list.every(item => !item.disabled))), 60000);
+
+    // CHARX: the kind that stood at 0% for half an hour
+    const seen = [];
+    const watch = setInterval(() => { line().then(words => { if (words && seen[seen.length - 1] !== words) seen.push(words); }).catch(() => {}); }, 50);
+    await press('[data-easy-work-export-kind="charx"]');
+    const charx = await fileOf('Bot 0001.charx');
+    await idle();
+    clearInterval(watch);
+    const charxText = charx ? charx.toString('latin1') : '';
+    ok('CHARX comes out as a file — a zip named after the bot with the card, the module and the three pictures in it', Boolean(charx) && charx.subarray(0, 2).toString() === 'PK'
+        && ['card.json', 'module.risum', 'smile.png', 'forest.png', 'night.png'].every(name => charxText.includes(name)), `${charx ? charx.length : 'no file'} / ${files().join(',')}`);
+    const doneLine = await line();
+    ok('while it is made a line tells the step, and afterwards which file was handed to the browser and how big it is', seen.some(words => words.startsWith('카드 파일을 만드는 중입니다 · '))
+        && /^"Bot 0001\.charx" \(\d+(\.\d+)?(KB|MB)\)을\(를\) 브라우저에 넘겼습니다\. 브라우저의 다운로드 폴더에 있습니다\.$/.test(doneLine), `${seen.slice(0, 4).join(' → ')} … ${doneLine}`);
+
+    await press('[data-easy-work-export-kind="charx-jpeg"]');
+    const jpeg = await fileOf('Bot 0001 charx.jpeg');
+    await idle();
+    ok('CHARX-JPEG comes out as "<name> charx.jpeg" with the zip inside', Boolean(jpeg) && jpeg.toString('latin1').includes('card.json') && jpeg.toString('latin1').includes('forest.png'), `${jpeg ? jpeg.length : 'no file'}`);
+
+    await press('[data-easy-work-export-kind="png"]');
+    const png = await fileOf('Bot 0001.png');
+    await idle();
+    ok('the PNG card comes out as a picture file that carries the card', Boolean(png) && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' && png.toString('latin1').includes('ccv3'), `${png ? png.length : 'no file'}`);
+    fs.renameSync(path.join(downloads, 'Bot 0001.png'), path.join(downloads, 'v3.png'));
+
+    await press('[data-easy-work-export-kind="png-v2"]');
+    const v2 = await fileOf('Bot 0001.png');
+    await idle();
+    ok('the old V2 PNG card comes out as well', Boolean(v2) && v2.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' && v2.toString('latin1').includes('chara'), `${v2 ? v2.length : 'no file'}`);
+
+    await press('[data-easy-work-export-kind="json"]');
+    const jsonName = await until(() => files().find(name => name.endsWith('.json')) || '', 30000);
+    await idle();
+    let card = null;
+    try { card = JSON.parse(fs.readFileSync(path.join(downloads, jsonName), 'utf8')); } catch { /* told below */ }
+    ok('JSON comes out as before (the app hands that one over itself)', Boolean(card) && card.data?.name === 'Bot 0001' && card.data?.description === '숲에 사는 봇의 설명' && (await line()).startsWith('JSON 파일을 브라우저에 넘겼습니다'), `${jsonName} / ${await line()}`);
+
+    await sleep(1500);
+    const openedWindows = await page.evaluate(() => window.__opened);
+    const frames = await page.evaluate(() => [...document.querySelectorAll('iframe')].map(frame => frame.src).filter(Boolean));
+    ok('for all of this no window was opened and nothing was asked of an outside site (the helper page of the download part is not used)', openedWindows.length === 0 && popups.length === 0
+        && outside.slice(outsideBefore).length === 0 && !frames.some(src => /jimmywarting|streamsaver/i.test(src)), `opened ${JSON.stringify(openedWindows)} / popups ${JSON.stringify(popups)} / outside ${JSON.stringify(outside.slice(outsideBefore))} / frames ${JSON.stringify(frames)}`);
+    const after = await botNow();
+    const changed = (() => { const a = JSON.parse(before); const b = JSON.parse(after); return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(key => JSON.stringify(a[key]) !== JSON.stringify(b[key])).map(key => `${key}: ${JSON.stringify(a[key])?.slice(0, 80)} → ${JSON.stringify(b[key])?.slice(0, 80)}`); })();
+    ok('the bot itself is not changed by exporting', after === before, changed.join(' ; '));
+
+    await press('[data-easy-work-export-close]');
+    await sleep(300);
+    ok('"닫기" closes the box', !(await page.$('[data-easy-work-export-box]')) && (await page.$eval('[data-easy-work-export]', item => item.getAttribute('aria-expanded'))) === 'false');
+    ok('no script errors', app.errors.length === 0, app.errors.join(' | '));
+    await app.browser.close();
+})().catch(error => { console.error('TEST CRASHED', error); process.exit(1); });

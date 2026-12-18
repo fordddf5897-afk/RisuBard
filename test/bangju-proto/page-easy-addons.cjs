@@ -346,40 +346,40 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const downloads = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'bangju-export-'));
     const session = await page.createCDPSession();
     await session.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }).catch(() => session.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }));
-    const DIALOGS = '[role="alertdialog"], [role="dialog"]';
-    const exportWindow = () => page.evaluate(selector => { const box = [...document.querySelectorAll(selector)].find(item => item.textContent.includes('어떤 파일로 내보낼까요')); return box ? { words: box.textContent.replace(/\s+/g, ' ').trim().slice(0, 120), lines: [...box.querySelectorAll('button')].map(item => item.textContent.trim()).filter(Boolean) } : null; }, DIALOGS);
-    const chooseLine = words => page.evaluate((selector, wanted) => { const box = [...document.querySelectorAll(selector)].find(item => item.textContent.includes('어떤 파일로 내보낼까요')); const button = box && [...box.querySelectorAll('button')].find(item => item.textContent.trim().startsWith(wanted)); if (button) button.click(); return Boolean(button); }, DIALOGS, words);
+    const exportBox = () => page.evaluate(() => { const box = document.querySelector('[data-easy-work-export-box]'); return box ? { asks: box.querySelector('[data-easy-work-export-asks]').textContent.trim(), kinds: [...box.querySelectorAll('[data-easy-work-export-kind]')].map(item => item.querySelector('span').textContent.trim()), line: box.querySelector('[data-easy-work-export-line]')?.textContent.trim() || '' } : null; });
+    const exportIdle = () => until(() => page.$$eval('[data-easy-work-export-kind]', list => list.length > 0 && list.every(item => !item.disabled)), 60000);
     await press('[data-easy-work-export]');
-    const exportAsked = await until(exportWindow, 8000);
-    ok('the work\'s page has "카드 내보내기" right before "모듈 묶기", and it asks which kind of file (the kinds RisuBard\'s own window has) — without anything breaking', chipRow.startsWith('카드 내보내기 | 모듈 묶기') && exportTitle.startsWith('false / 이 작품을 캐릭터 카드 파일')
-        && Boolean(exportAsked) && exportAsked.words.includes('"Bot 0001"을(를) 어떤 파일로 내보낼까요? 작품은 바뀌지 않습니다.')
-        && exportAsked.lines.join(' | ') === 'CHARX — 그림과 에셋까지 한 파일에 (권장) | CHARX-JPEG — CHARX와 같은 내용, 그림 파일(.jpeg) 모양 | PNG 카드 — 표지 그림에 설정을 담은 카드 | JSON — 글 파일 하나 | PNG 카드 (옛 V2 형식) — 옛 프로그램용, 일부 내용이 빠질 수 있음 | 취소'
-        && errors.length === 0, `${chipRow} / ${exportTitle} / ${JSON.stringify(exportAsked)} / ${errors.join(' | ')}`);
-    await chooseLine('취소');
-    await until(async () => !(await exportWindow()), 6000);
+    const exportAsked = await until(exportBox, 8000);
+    ok('the work\'s page has "카드 내보내기" right before "모듈 묶기", and it opens a box on the page that asks which kind of file (the kinds RisuBard\'s own window has, by short names) — without anything breaking', chipRow.startsWith('카드 내보내기 | 모듈 묶기') && exportTitle.startsWith('false / 이 작품을 캐릭터 카드 파일')
+        && Boolean(exportAsked) && exportAsked.asks === '어떤 파일로 내보낼지 골라 주세요. 작품은 바뀌지 않습니다.'
+        && exportAsked.kinds.join(' | ') === 'CHARX (권장) | CHARX-JPEG | PNG 카드 | JSON | PNG 카드 · 옛 V2 형식' && exportAsked.line === ''
+        && !(await page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].length)) && errors.length === 0, `${chipRow} / ${exportTitle} / ${JSON.stringify(exportAsked)} / ${errors.join(' | ')}`);
+    await press('[data-easy-work-export-close]');
+    await until(async () => !(await exportBox()), 6000);
     await sleep(1200);
-    ok('"취소" exports nothing, and the button can be pressed again', fs.readdirSync(downloads).length === 0 && (await page.$eval('[data-easy-work-export]', item => item.disabled)) === false, fs.readdirSync(downloads).join(','));
+    ok('"닫기" exports nothing, and the button can be pressed again', fs.readdirSync(downloads).length === 0 && (await page.$eval('[data-easy-work-export]', item => item.disabled)) === false, fs.readdirSync(downloads).join(','));
     await press('[data-easy-work-export]');
-    await until(exportWindow, 8000);
-    await chooseLine('JSON');
+    await until(exportBox, 8000);
+    await press('[data-easy-work-export-kind="json"]');
     const exported = await until(() => { const files = fs.readdirSync(downloads).filter(name => name.endsWith('.json')); return files.length ? files[0] : ''; }, 30000);
     let card = null;
     try { card = JSON.parse(fs.readFileSync(require('node:path').join(downloads, exported), 'utf8')); } catch { /* told below */ }
+    await exportIdle();
     await sleep(1500);
     const afterExport = (await db()).characters.find(c => c.name === 'Bot 0001');
     ok('choosing a kind gives the card as a file with the bot in it; the bot itself is not changed, not even its place in "최근 대화", and no character is left selected', Boolean(card) && card.data?.name === 'Bot 0001' && card.data?.description === '숲에 사는 봇의 설명'
         && (await botNow()) === botBeforeExport && afterExport.lastInteraction === orderBeforeExport && Boolean(await page.$('[data-easy-detail]')) && errors.length === 0,
         `${exported} / ${JSON.stringify(card || {}).slice(0, 160)} / ${afterExport.lastInteraction} vs ${orderBeforeExport} / ${errors.join(' | ')}`);
-    await press('[data-easy-work-export]');
-    await until(exportWindow, 8000);
-    await chooseLine('CHARX —');
+    await press('[data-easy-work-export-kind="charx"]');
     const charx = await until(() => { const files = fs.readdirSync(downloads).filter(name => name.endsWith('.charx')); return files.length ? files[0] : ''; }, 40000);
+    await exportIdle();
     const charxBytes = charx ? fs.readFileSync(require('node:path').join(downloads, charx)) : Buffer.alloc(0);
-    await until(async () => !(await page.evaluate(selector => [...document.querySelectorAll(selector)].some(item => /Loading\.\.\./.test(item.textContent)), DIALOGS)), 20000);
-    ok('CHARX gives a .charx file (a zip) named after the bot', charx === 'Bot 0001.charx' && charxBytes.length > 200 && charxBytes.subarray(0, 2).toString() === 'PK', `${charx} ${charxBytes.length}`);
-    // (any window the export left open is closed)
-    await page.evaluate(selector => [...document.querySelectorAll(selector)].flatMap(box => [...box.querySelectorAll('button')]).find(item => /^(ok|확인)$/i.test(item.textContent.trim()))?.click(), DIALOGS);
-    await sleep(400);
+    const charxLine = (await exportBox())?.line || '';
+    ok('CHARX gives a .charx file (a zip) named after the bot, and the box says that it was handed to the browser', charx === 'Bot 0001.charx' && charxBytes.length > 200 && charxBytes.subarray(0, 2).toString() === 'PK'
+        && charxLine.startsWith('"Bot 0001.charx" (') && charxLine.endsWith('을(를) 브라우저에 넘겼습니다. 브라우저의 다운로드 폴더에 있습니다.')
+        && !(await page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(item => /Loading\.\.\./.test(item.textContent)))), `${charx} ${charxBytes.length} / ${charxLine}`);
+    await press('[data-easy-work-export-close]');
+    await sleep(300);
 
     // a bot under a licence that forbids it: the button is there but cannot be pressed, and says why (the same rule as RisuBard's classic screen)
     await press('button[aria-label="뒤로"]');
@@ -391,7 +391,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-work-export]');
     await sleep(800);
     ok('a bot whose maker set a licence that forbids exporting cannot be exported here either, and the button says why', barred === 'true / 만든 사람이 건 라이선스(CC BY-NC-ND 4.0) 때문에 내보낼 수 없습니다. 기존 화면에서도 같은 규칙입니다.'
-        && !(await exportWindow()), barred);
+        && !(await exportBox()), barred);
     await press('button[aria-label="뒤로"]');
     await until(() => page.$('[data-easy-work-card]'), 8000);
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0001')).click());

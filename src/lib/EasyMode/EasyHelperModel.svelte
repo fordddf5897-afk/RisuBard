@@ -35,7 +35,7 @@
     {:else}
         <label class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span class="shrink-0 font-medium text-textcolor">{here ? '모델' : '기본 모델'}</span>
-            <select class="min-w-0 max-w-full flex-1 rounded-md border border-darkborderc bg-bgcolor px-2 py-1.5 text-xs text-textcolor" data-easy-helper-select
+            <select class="min-w-[min(9rem,100%)] max-w-full flex-1 rounded-md border border-darkborderc bg-bgcolor px-2 py-1.5 text-xs text-textcolor" data-easy-helper-select
                 value={known ? value : '__gone__'} onchange={(event) => choose(event.currentTarget.value === '__gone__' ? '' : event.currentTarget.value)}>
                 {#if !known}<option value="__gone__">(없어진 모델 프리셋)</option>{/if}
                 {#each options as option (option.value)}

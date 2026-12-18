@@ -16,8 +16,9 @@ const SUB_MODEL_OPS = [
 /**
  * onRequest(request, url): 시험이 따로 답하고 싶은 요청. 답했으면 true를 돌려준다.
  */
-async function appPage(base, { width = 1280, height = 900, onRequest = null } = {}) {
-    const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+async function appPage(base, { width = 1280, height = 900, onRequest = null, chromeArgs = [] } = {}) {
+    // chromeArgs: extra switches for the browser (a test that must open the app under another address passes a host rule here)
+    const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu', ...chromeArgs] });
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(String(error).slice(0, 200)));
