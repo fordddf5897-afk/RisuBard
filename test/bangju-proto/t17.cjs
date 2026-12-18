@@ -52,7 +52,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
     ok('a bot in use and the archived bots with the same content find each other', JSON.stringify(found.active) === '{"a1":["r1","r3"]}' && JSON.stringify(found.archived) === '{"r1":["a1"],"r3":["a1"]}', JSON.stringify(found));
     ok('two archived bots alike with nothing in use alike would not be reported', !('r2' in found.archived) && !('a2' in found.active));
     const kept = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 5 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
+    ok('the prints are kept in one file of its own; a bot whose file is missing has none', kept.schemaVersion === 6 && Object.keys(kept.prints).sort().join() === 'a:a1,a:a2,r:r1,r:r2,r:r3');
     {
         // prints kept by the earlier rule (tags counted as content) are not reused
         const old = path.join(path.dirname(cacheFile), 'old-prints.json');
@@ -60,7 +60,7 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
         const again = createTwins({ cacheFile: old });
         again.look(active, archived, { force: true });
         await settle(again);
-        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 5, JSON.stringify(again.twins()));
+        ok('prints kept by the earlier rule are made again', JSON.stringify(again.twins()) === JSON.stringify(found) && JSON.parse(fs.readFileSync(old, 'utf8')).schemaVersion === 6, JSON.stringify(again.twins()));
     }
 
     // a restart: nothing is read again while the files are unchanged
@@ -131,6 +131,27 @@ ok('blank new bots are not compared', contentPrint({ type: 'character', chaId: '
         measured.look(inUse, kept2, { force: true, now: Date.now() + 10000 });
         await settle(measured);
         ok('a bot that changed is measured again and leaves its group', measured.measures().active.m1.g === undefined && measured.measures().archived.m3.g === undefined, JSON.stringify(measured.measures()));
+
+        // --- when a bot was last used: the app's `lastInteraction`, not the date the card carries
+        // (2026-12-18: a bot used a minute ago was listed as "not used for 90 days", because the list went by the card's own date)
+        const longAgo = Date.now() - 400 * 86400000;
+        const justNow = Date.now() - 60000;
+        put('m1', card({ name: '사서', desc: story, modification_date: Math.floor(longAgo / 1000), lastInteraction: justNow }));
+        put('m2', card({ name: '서기', desc: elsewhere, modification_date: Math.floor(longAgo / 1000) }));
+        put('m3', card({ name: '도서관 사람', desc: grown, lastInteraction: longAgo }));
+        measured.look(inUse, kept2, { force: true, now: Date.now() + 20000 });
+        await settle(measured);
+        const used = measured.measures();
+        ok('the measures tell when each bot was last used (u): the time the app stamped, whatever the card\'s own date says; a bot never used has none', used.active.m1.u === justNow && used.active.m2.u === undefined
+            && used.archived.m3.u === longAgo && used.active.m2.m > 0, JSON.stringify({ m1: used.active.m1.u, m2: used.active.m2.u, m3: used.archived.m3.u }));
+        put('m2', card({ name: '서기', desc: elsewhere, modification_date: Math.floor(longAgo / 1000), lastInteraction: 'yesterday' }));
+        put('m3', card({ name: '도서관 사람', desc: grown, lastInteraction: -5 }));
+        measured.look(inUse, kept2, { force: true, now: Date.now() + 40000 });
+        await settle(measured);
+        ok('a stamp that is not a time is not taken for one', measured.measures().active.m2.u === undefined && measured.measures().archived.m3.u === undefined, JSON.stringify(measured.measures().active.m2));
+        const before6 = path.join(directory, 'prints-old.json');
+        fs.writeFileSync(before6, JSON.stringify({ schemaVersion: 5, prints: { 'a:m1': { stamp: '1:1', print: 'x', tokens: 3, assets: 0, createdAt: 0, name: '사서', sig: '' } } }));
+        ok('what an earlier version kept (without the time of last use) is not carried over: the bots are measured again', Object.keys(createTwins({ cacheFile: before6 }).measures().active).length === 0);
         fs.rmSync(directory, { recursive: true, force: true });
     }
 })().catch(e => { console.error('TEST FAILED', e); process.exit(1); });

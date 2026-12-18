@@ -454,7 +454,7 @@
     <div class="chips-row opt-row"><span class="opt-label">걸러 보기</span>
       <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
       <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
-      <span id="idleGroup" class="chip group-chip hidden" title="쓰는 것 가운데 마지막 대화가 오래된 봇만 걸러 봅니다(표의 '채팅 · 마지막 대화' 칸과 같은 날짜). 보기만 바뀝니다. 보관하려면 걸러 본 뒤 '찾은 것 모두 고르기'와 아래의 '고른 것 보관하기'를 누릅니다.">
+      <span id="idleGroup" class="chip group-chip hidden" title="쓰는 것 가운데 마지막으로 쓴 지 오래된 봇만 걸러 봅니다(표의 '채팅 · 마지막 대화' 칸과 같은 날짜. 한 번도 쓰지 않은 봇은 봇 파일이 마지막으로 바뀐 날). 보기만 바뀝니다. 보관하려면 걸러 본 뒤 '찾은 것 모두 고르기'와 아래의 '고른 것 보관하기'를 누릅니다.">
         <select id="idleDays" aria-label="며칠 넘게 대화하지 않은 봇을 볼지"><option value="30">30일</option><option value="60">60일</option><option value="90">90일</option><option value="180">180일</option><option value="365">1년</option></select>
         <span id="idleCount"></span> <button id="idleOnly" type="button" aria-pressed="false"></button></span>
     </div>
@@ -833,7 +833,10 @@
   const IDLE_CHOICES = [30, 60, 90, 180, 365];
   try { const kept = Number(localStorage.getItem('bangju.idleDays')); if (IDLE_CHOICES.includes(kept)) idleDays = kept; } catch {}
   const DAY_MS = 86400000;
-  const isIdle = (item, now) => item.lastChatAt > 0 && now - item.lastChatAt > idleDays * DAY_MS;
+  // 따지는 날짜: 봇을 마지막으로 쓴 때(lastUsedOf). 한 번도 쓰지 않은 봇은 봇 파일이 마지막으로 바뀐 때(가져왔거나 고친 때)로 따진다.
+  // 서버가 아직 읽지 못한 봇은 날짜를 모르므로 넣지 않는다.
+  const idleSinceOf = item => { const measure = measureOf(item); return measure ? (measure.u > 0 ? measure.u : (measure.m || 0)) : 0; };
+  const isIdle = (item, now) => { const since = idleSinceOf(item); return since > 0 && now - since > idleDays * DAY_MS; };
   const idleLabel = () => (idleDays === 365 ? '1년' : idleDays + '일');
   const twinsOf = item => (tab === 'trash' ? null : (tab === 'active' ? twins.active : twins.archived)[item.id]) || null;
   // 봇마다의 대략 토큰 수(t), 에셋 그림 수(a), 만든 날짜(c), 비슷한 봇 묶음(g). 서버가 같은 읽기에서 채운다.
@@ -841,8 +844,11 @@
   let measuresTick = 0;   // 값이 바뀔 때마다 올린다(짝을 다시 알아낼 때를 안다)
   let measuresLeft = 0;
   const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
+  // 봇을 마지막으로 쓴 때: 앱이 봇의 채팅을 열 때와 메시지를 보낼 때 찍어 두는 시각(봇의 lastInteraction)을 서버가 읽어 준 값. 쓴 적이 없거나 아직 못 읽었으면 0.
+  // (목록의 lastChatAt은 쓰지 않는다: 그 값은 봇 카드에 적힌 날짜라서, 방금 쓴 봇도 오래된 것으로 보였다.)
+  const lastUsedOf = item => { const measure = measureOf(item); return measure && measure.u > 0 ? measure.u : 0; };
   const tokenText = number => (number < 1000 ? String(number) : (number / 1000).toFixed(number < 100000 ? 1 : 0) + 'k');
-  const SORTS_BY_MEASURE = { added: true, changed: true, tokens: true, assets: true, similar: true, realm: true, community: true };
+  const SORTS_BY_MEASURE = { recent: true, added: true, changed: true, tokens: true, assets: true, similar: true, realm: true, community: true };
   // 만든 사람 두 칸(방주가 봇 안에 적어 두는 값): 커뮤 아이디와 Realm 아이디. 서버가 봇을 읽어 채운 값에 같이 온다(mc, mr).
   // cr은 카드에 원래 적혀 있던 "제작자" 칸이고, 여기서는 보여 주기만 한다.
   const MAKER_KINDS = { community: { key: 'mc', name: '커뮤 아이디', short: '커뮤' }, realm: { key: 'mr', name: 'Realm 아이디', short: 'Realm' } };
@@ -1007,7 +1013,8 @@
         return way * x.localeCompare(y, 'ko') || byName(a, b);
       });
     } else if (tab === 'trash') filtered.sort((a, b) => way * ((b.deletedAt || 0) - (a.deletedAt || 0)));
-    else filtered.sort((a, b) => way * ((b.lastChatAt || 0) - (a.lastChatAt || 0)));
+    // 최근 대화: 마지막으로 쓴 때. 쓴 적이 없는 봇과 아직 읽지 못한 봇은 맨 뒤(이름순).
+    else filtered.sort((a, b) => way * (lastUsedOf(b) - lastUsedOf(a)) || byName(a, b));
     return filtered;
   }
 
@@ -1036,7 +1043,8 @@
     if (acrossFolders) lines.push('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로 모아 보여 줍니다(다른 폴더에 있는 비슷한 봇도 같이 보이게). 다른 정렬을 고르면 폴더 화면으로 돌아옵니다.');
     if (waitingFor) lines.push('서버가 봇을 읽어 이 순서에 쓸 값을 채우는 중입니다(' + measuresLeft + '개 남음). 다 읽으면 순서가 맞춰집니다.');
     if ($('sort').value === 'similar' && tab !== 'trash') lines.push('중복 정리: 묶음 머리글의 "하나만 남기고 고르기"를 누르면 그 묶음에서 가장 최근에 대화한 봇 하나만 빼고 고릅니다(고르기만 합니다). 이 정렬에서는 고른 봇을 위로 올리지 않습니다.');
-    if (idleOnly && tab === 'active') lines.push('마지막 대화가 ' + idleLabel() + '보다 오래된 봇만 보는 중입니다(표의 "채팅 · 마지막 대화" 칸의 날짜로 따집니다. 그 날짜를 모르는 봇은 넣지 않습니다). 보기만 바뀐 것이고 아무것도 고르거나 보관하지 않았습니다. 보관하려면 "옵션"의 "찾은 것 모두 고르기"를 누른 뒤 아래의 "고른 것 보관하기"를 누릅니다.');
+    if (idleOnly && tab === 'active') lines.push('마지막으로 쓴 지 ' + idleLabel() + '이 넘은 봇만 보는 중입니다(표의 "채팅 · 마지막 대화" 칸의 날짜로 따집니다. 한 번도 쓰지 않은 봇은 봇 파일이 마지막으로 바뀐 날로 따집니다'
+      + (measuresLeft > 0 ? '. 서버가 아직 읽는 중인 봇 ' + measuresLeft + '개는 빠져 있습니다' : '') + '). 보기 바뀐 것이고 아무것도 고르거나 보관하지 않았습니다. 보관하려면 "옵션"의 "찾은 것 모두 고르기"를 누른 뒤 아래의 "고른 것 보관하기"를 누릅니다.');
     if (MAKER_KINDS[$('sort').value] && tab === 'archived') lines.push('태그로 달아 둔 아이디가 있으면 "옵션"의 "만든 사람 채우기 → 태그 → 만든 사람"으로 이 칸에 옮길 수 있습니다.');
     if (view === 'table' && tab !== 'trash') lines.push('표: 머리글을 누르면 그 칸으로 정렬합니다. '
       + (tab === 'archived' ? 'Realm·커뮤 칸은 눌러서 바로 적고(Enter 저장, Esc 취소), 태그·폴더는 ✎로 고칩니다. 여러 봇을 고른 뒤 그중 한 줄을 고치면 고른 봇 모두에 적용할 수 있습니다(칸은 먼저 묻습니다).'
@@ -1122,7 +1130,7 @@
     { key: 'tokens', label: '토큰', sort: 'tokens', num: true, min: 50, pref: 58, title: '봇의 글을 한 가지 기준으로 센 대략값' },
     { key: 'assets', label: '에셋', sort: 'assets', num: true, min: 38, pref: 46, title: '표지 말고 봇에 딸린 그림의 수' },
     { key: 'size', label: '용량', sort: 'size', num: true, min: 66, pref: 72 },
-    { key: 'chats', label: '채팅 · 마지막 대화', sort: 'recent', min: 72, pref: 122 },
+    { key: 'chats', label: '채팅 · 마지막 대화', sort: 'recent', min: 72, pref: 122, title: '채팅 수와, 앱에서 이 봇의 채팅을 마지막으로 열거나 메시지를 보낸 날. 쓴 적이 없으면 개수만 보입니다' },
     { key: 'added', label: '추가한 날짜', sort: 'added', min: 72, pref: 82, title: '봇 카드에 적힌 만든 날짜(간편 모드의 "최근 추가"와 같은 값)' },
     { key: 'changed', label: '수정 날짜', sort: 'changed', min: 72, pref: 82, title: '봇 파일이 마지막으로 바뀐 날(고치거나 보관했을 때, 쓰는 봇은 앱이 저장했을 때)' },
   ];
@@ -1633,7 +1641,8 @@
     cell('num', measure ? String(measure.a || 0) : '');
     cell('num', mb(item.cardBytes || 0));
     // "3개 · 26. 12. 5.": 칸이 좁으면 날짜가 아랫줄로 내려간다(글은 전과 같다).
-    if (item.lastChatAt) cell('when', text((item.chats || 0) + '개 ·'), ' ', text(day(item.lastChatAt)));
+    // 날짜는 마지막으로 쓴 날. 쓴 적이 없는 봇(과 아직 읽지 못한 봇)은 개수만 보인다.
+    if (lastUsedOf(item)) cell('when', text((item.chats || 0) + '개 ·'), ' ', text(day(lastUsedOf(item))));
     else cell('when', (item.chats || 0) + '개');
     cell('', measure && measure.c ? day(measure.c) : '');
     cell('', measure && measure.m ? day(measure.m) : '');
@@ -1741,7 +1750,7 @@
     when.className = 'when';
     when.textContent = tab === 'trash'
       ? '지운 날 ' + day(item.deletedAt)
-      : '채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · ' + day(item.lastChatAt) : '');
+      : '채팅 ' + (item.chats || 0) + (lastUsedOf(item) ? ' · ' + day(lastUsedOf(item)) : '');
     const who = document.createElement('span');
     who.className = 'who';
     who.textContent = makerLine(item);
@@ -2031,7 +2040,7 @@
     }
     let spared = 0;
     for (const items of groups.values()) {
-      const keep = [...items].sort((a, b) => (b.lastChatAt || 0) - (a.lastChatAt || 0) || (b.chats || 0) - (a.chats || 0) || (b.cardBytes || 0) - (a.cardBytes || 0) || (a.name || '').localeCompare(b.name || '', 'ko'))[0];
+      const keep = [...items].sort((a, b) => lastUsedOf(b) - lastUsedOf(a) || (b.chats || 0) - (a.chats || 0) || (b.cardBytes || 0) - (a.cardBytes || 0) || (a.name || '').localeCompare(b.name || '', 'ko'))[0];
       for (const item of items) { if (item === keep) picked.delete(item.id); else { picked.add(item.id); spared += 1; } }
     }
     if (!groups.size) return;
@@ -2177,7 +2186,7 @@
     picture.textContent = item.hasCover ? '원본 그림을 받는 중…' : '표지 그림이 없습니다.';
     $('viewerName').textContent = item.name || '(이름 없음)';
     const folder = groupOf(item) ? folderNames.get(item.folderId) : '폴더 없음';
-    $('viewerInfo').textContent = mb(item.cardBytes || 0) + ' · 채팅 ' + (item.chats || 0) + (item.lastChatAt ? ' · 마지막 대화 ' + day(item.lastChatAt) : '')
+    $('viewerInfo').textContent = mb(item.cardBytes || 0) + ' · 채팅 ' + (item.chats || 0) + (lastUsedOf(item) ? ' · 마지막 대화 ' + day(lastUsedOf(item)) : '')
       + ' · ' + (tab === 'active' ? '폴더: ' : '불러올 때 들어갈 폴더: ') + folder;
     tagChips($('viewerTags'), item.tags || []);
     if (!$('viewer').open) $('viewer').showModal();
@@ -3978,7 +3987,7 @@
         if (aliasOf(row.item)) parts.push('번역 이름 ' + aliasOf(row.item));
         if (measure && measure.c) parts.push('추가 ' + day(measure.c));
         if (measure && measure.m) parts.push('수정 ' + day(measure.m));
-        parts.push('채팅 ' + (row.item.chats || 0) + '개' + (row.item.lastChatAt ? '(마지막 ' + day(row.item.lastChatAt) + ')' : ''));
+        parts.push('채팅 ' + (row.item.chats || 0) + '개' + (lastUsedOf(row.item) ? '(마지막 ' + day(lastUsedOf(row.item)) + ')' : ''));
         parts.push(mb(row.item.cardBytes || 0));
         if (measure) parts.push(tokenText(measure.t) + ' 토큰', '에셋 ' + (measure.a || 0) + '장');
         const tags = row.item.tags || [];

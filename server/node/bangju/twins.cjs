@@ -14,7 +14,7 @@ const path = require('node:path');
 
 // Version 2: tags no longer count as content. Version 3: each bot also carries its measures
 // (rough token count, asset pictures, creation date, and the signature "similar bots" are found with).
-const PRINT_VERSION = 5;
+const PRINT_VERSION = 6;   // 6: usedAt (when the bot was last used) is measured too
 const { measureCard, similarGroups, binsOf, overlap, nameKey, OVERLAP } = require('./measure.cjs');
 
 // Not content: state that changes with use, and ids given anew at every import.
@@ -190,6 +190,8 @@ function createTwins({ cacheFile, logger = console } = {}) {
             const makers = value.makers || {};
             (key[0] === 'a' ? active : archived)[key.slice(2)] = {
                 t: value.tokens, a: value.assets || 0, c: value.createdAt || 0, ...(group ? { g: group } : {}),
+                // u: when the bot was last used (ms; the app's lastInteraction). Absent when it was never used.
+                ...(value.usedAt ? { u: value.usedAt } : {}),
                 // mc / mr: community id / Realm id (방주's two values); cr: the card's own "creator" field
                 ...(makers.community ? { mc: makers.community } : {}), ...(makers.realm ? { mr: makers.realm } : {}), ...(value.creator ? { cr: value.creator } : {}),
                 // ri: the Realm number (bots downloaded from Realm in the app); m: when the bot's file last changed (ms)

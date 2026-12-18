@@ -160,6 +160,10 @@ function measureCard(card) {
         tokens: countTokens(prompt),
         assets: assetImages(card),
         createdAt: Number.isFinite(card?.creation_date) ? card.creation_date : 0,
+        // when the bot was last used (ms): the app stamps `lastInteraction` as it opens a bot's chat and as a message is sent.
+        // 0 = never used. (The card's modification_date is the day the card was made or exported, and a chat's lastDate is
+        // not written by the app: neither tells when the bot was talked to.)
+        usedAt: Number.isFinite(card?.lastInteraction) && card.lastInteraction > 0 ? Math.round(card.lastInteraction) : 0,
         name: text(card?.name).slice(0, 200),
         sig: signature(prompt),
         // who made it: the two values 방주 keeps (community id, Realm id) and the card's own "creator" field

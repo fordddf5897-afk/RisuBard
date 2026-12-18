@@ -300,6 +300,8 @@ function registerBangjuArchiveRoutes(app, {
     }
 
     // The last time a bot was talked to, from the list index entry (its chats carry their last date).
+    // 주의: 이 값은 "마지막으로 대화한 때"가 아니다. 색인의 updatedAt은 봇 카드에 적힌 수정 날짜(없으면 저장한 때)이고, 앱은 대화의 lastDate를 적지 않는다.
+    // 보관함 화면은 이 값을 쓰지 않는다: 마지막으로 쓴 때는 봇의 lastInteraction을 재어 둔 값(measures의 u)으로 본다. 예전 화면·기록과의 호환을 위해 남겨 둔다.
     const lastChatAt = entry => Math.max(0, entry?.updatedAt || 0, ...(entry?.chats || []).map(chat => chat?.lastDate || 0));
 
     // Tags and cover of the bots in use, from the list the server holds in memory (null when it holds none yet).
@@ -1295,7 +1297,9 @@ function registerBangjuArchiveRoutes(app, {
                     tags: card ? [...new Set((Array.isArray(card.tags) ? card.tags : []).map(tag => tagEdit.clean(String(tag ?? ''))).filter(Boolean))] : (item.tags || []),
                     tokens: fresh ? fresh.tokens : (seen.t || 0), assets: fresh ? fresh.assets : (seen.a || 0),
                     bytes: item.cardBytes || 0, chats: item.chats || 0,
-                    addedAt: fresh ? fresh.createdAt : (seen.c || 0), changedAt, lastChatAt: asTime(item.lastChatAt), archivedAt: asTime(item.archivedAt),
+                    addedAt: fresh ? fresh.createdAt : (seen.c || 0), changedAt,
+                    // the day it was last used (the app's lastInteraction), not the date of the index: that one is the card's own date
+                    lastChatAt: asTime(fresh ? fresh.usedAt : seen.u), archivedAt: asTime(item.archivedAt),
                     description: card && typeof card.desc === 'string' ? card.desc.slice(0, 600) : '',
                 };
             };
