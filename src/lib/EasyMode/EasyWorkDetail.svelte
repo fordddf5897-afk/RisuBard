@@ -1,11 +1,14 @@
 <script lang="ts">
     import { ArchiveIcon, ArrowLeftIcon, CheckIcon, CopyPlusIcon, DownloadIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
+    import { untrack } from 'svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
     import { defaultPersonaId, listPersonaChoices, saveWorkEdit } from 'src/ts/easyMode/chatStart'
     import { formatPreviewTime, toChatPreviewText } from 'src/ts/risubard/chatPreviewText'
     import { loadChatPreview } from 'src/ts/risubard/chatPreview'
+    import { chatLineFor, chatLinesSummary } from 'src/ts/easyMode/chatLines'
+    import { askChatLines, keepAppPreview, keptAppPreview } from 'src/ts/easyMode/chatLinesAsk'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
     import { NO_FOLDER, folderOfWorks, listFolders, moveWorkToFolder } from 'src/ts/easyMode/folders'
     import EasyImage from './EasyImage.svelte'
@@ -97,6 +100,14 @@
 
     // Chat history with the last message of each chat. Empty chats (for example the
     // one RisuAI makes when a card is imported) are left out, like on chat sites.
+    //
+    // 방주 (2026-12-18): 예전에는 대화마다 서버에 미리보기를 묻고 전부 올 때까지 아무것도 보여 주지 않았다. 사용자의 NAS에서
+    // 메시지가 없는 대화 하나의 미리보기가 3초 넘게 걸려(서버가 저장 자료 전체를 다시 풀어 읽었다) 대화 기록과 "이어하기"가
+    // 3~5초 늦게 떴다. 지금은:
+    //   1) 앱이 내용을 들고 있는 대화는 바로 그린다.
+    //   2) 나머지는 방주의 길에 한 번 묻는다(대화의 끝만 읽고, 느린 길로는 가지 않는다 — chatLines.ts).
+    //   3) 그 길이 말해 주지 못한 대화만 RisuBard의 길로 하나씩 묻고, 오는 대로 목록에 넣는다(다른 줄을 붙잡지 않는다).
+    // "이어하기"는 가장 최근 대화를 여는 버튼이라, 모든 대화를 알게 된 뒤에만 보인다(덜 알고 고르면 엉뚱한 대화가 열린다).
     interface HistoryRow { id: string; name: string; preview: string; time: number; order: number }
     let history = $state<HistoryRow[]>([])
     let historyLoaded = $state(false)
@@ -110,24 +121,69 @@
             .filter(({ chat }) => !!chat?.id)
             .slice(0, 60)
         let alive = true
-        const loads = entries.map(async ({ chat, index }): Promise<HistoryRow | null> => {
-            const row = { id: chat.id!, name: chat.name || '이름 없는 대화', preview: '', time: 0, order: index }
+        const rows = new Map<string, HistoryRow>()
+        // (when this runs again for the same work — a chat was just loaded, say — the lines already shown stay until the new answer comes)
+        const shown = new Map(untrack(() => history).map((row) => [row.id, row]))
+        const publish = () => {
+            if (!alive) return
+            history = [...rows.values()].sort((a, b) => (b.time - a.time) || (a.order - b.order))
+        }
+        const bare = (chat: (typeof entries)[number]['chat'], index: number): HistoryRow => ({ id: chat.id!, name: chat.name || '이름 없는 대화', preview: '', time: 0, order: index })
+        const withLast = (row: HistoryRow, last: { role?: string; data?: string; time?: number }): HistoryRow => {
+            const text = toChatPreviewText(last.data ?? '', names).replace(/\s+/g, ' ')
+            return { ...row, preview: last.role === 'user' ? `나: ${text}` : text, time: last.time ?? 0 }
+        }
+        // RisuBard's own preview for one chat (from the app's memory when the chat is loaded, else from the server)
+        const appRow = async (chat: (typeof entries)[number]['chat'], index: number): Promise<HistoryRow | null> => {
+            const row = bare(chat, index)
             try {
                 const preview = await loadChatPreview(target, chat, index)
                 const last = preview?.lastMessage
                 if (preview && !last) return null
-                if (!last) return row
-                const text = toChatPreviewText(last.data ?? '', names).replace(/\s+/g, ' ')
-                return { ...row, preview: last.role === 'user' ? `나: ${text}` : text, time: last.time ?? 0 }
+                return last ? withLast(row, last) : row
             } catch {
                 return row
             }
+        }
+        const settle = (pending: Array<Promise<void>>) => {
+            void Promise.all(pending).then(() => { if (alive) historyLoaded = true })
+        }
+
+        // 1) chats the app holds: at once
+        const waiting = entries.filter(({ chat }) => chat._placeholder)
+        const loaded = entries.filter(({ chat }) => !chat._placeholder).map(async ({ chat, index }) => {
+            const row = await appRow(chat, index)
+            if (row) rows.set(row.id, row)
         })
-        void Promise.all(loads).then((rows) => {
+        void Promise.all(loaded).then(async () => {
+            for (const { chat } of waiting) { const before = shown.get(chat.id!); if (before) rows.set(before.id, before) }
+            publish()
             if (!alive) return
-            history = rows.filter((row): row is HistoryRow => !!row)
-                .sort((a, b) => (b.time - a.time) || (a.order - b.order))
-            historyLoaded = true
+            if (!waiting.length) { historyLoaded = true; return }
+            // 2) the rest: one question
+            const askedAt = performance.now()
+            const answer = await askChatLines(target.chaId)
+            if (!alive) return
+            const slow: typeof waiting = []
+            for (const item of waiting) {
+                const verdict = chatLineFor(item.chat.id!, answer)
+                if (verdict.kind === 'row') rows.set(item.chat.id!, withLast(bare(item.chat, item.index), verdict.last))
+                else if (verdict.kind === 'leave-out') rows.delete(item.chat.id!)
+                else slow.push(item)
+            }
+            publish()
+            console.info(chatLinesSummary(waiting.map((item) => item.chat.id!), answer, performance.now() - askedAt))
+            // 3) what could not be told: RisuBard's way, each into the list as it comes
+            settle(slow.map(async ({ chat, index }) => {
+                const key = `${target.chaId}\0${chat.id}`
+                const before = keptAppPreview<HistoryRow | null>(key)
+                const row = before ? before.value : await appRow(chat, index)
+                if (!before) keepAppPreview(key, row)
+                if (!alive) return
+                if (row) rows.set(row.id, { ...row, order: index })
+                else rows.delete(chat.id!)
+                publish()
+            }))
         })
         return () => { alive = false }
     })

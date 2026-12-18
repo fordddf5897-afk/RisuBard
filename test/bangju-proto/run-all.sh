@@ -47,6 +47,7 @@ start BANGJU_COVER_PAUSE_MS=150 BANGJU_COVER_TICKET_MS=1500 && seeded && check "
 start && seeded && check "t32 이 기기 기억하기(앱의 로그인 쿠키 그대로)와 기억 지우기, 방주 화면의 공용 스크립트" node t32.cjs "$BASE"; finish
 start && seeded && check "t33 채팅에 값이 든 변수의 이름 알려 주기(이름과 개수만, 값은 내보내지 않음, 읽기만 함)" node t33.cjs "$BASE"; finish
 start && seeded && check "t34 대화를 저장한 직후에 보관해도 실패로 나오지 않기(서버 보관 사본이 없는 동안 크기를 묻지 않음)" node t34.cjs "$BASE" "$ROOT"; finish
+start && seeded && check "t35 작품의 대화마다 마지막 메시지를 한 번에 알려 주기(이름뿐인 대화에서도 저장 자료 전체를 읽지 않음, 읽기만 함)" node t35.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -104,6 +105,7 @@ if [ -n "$CHROME" ]; then
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "사이트 프롬으로 작품 만들기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-site.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "간편 모드의 옆 창(모듈·플러그인), 봇에 모듈 묶기, 봇↔모듈 만들기, 윗줄 버튼 자리(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-addons.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "카드 내보내기: 보안 연결이 아닌 주소(NAS의 http 주소)에서도 팝업·바깥 페이지 없이 파일이 나오는지, 고르는 상자의 글이 삐져나오지 않는지(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-export-http.cjs "$BASE" "$ROOT"; finish
+        start BANGJU_ARCHIVE_SETTLE=now && seeded && check "작품 화면의 대화 기록과 이어하기: 한 번만 묻는지, 늦는 대화 하나가 화면을 붙잡지 않는지(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-history.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "모듈 보관함(껍데기)·불러오기·영구 삭제, 플러그인 이전 버전 되돌리기, 없어진 모듈 흔적 지우기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-kept.cjs "$BASE" "$ROOT"; finish
         start BANGJU_COVER_PAUSE_MS=300 && seeded && check "에셋 미리보기의 작은 그림: 만드는 동안 앱이 막히지 않는지, 중간에 나가기, 그림 탭과 그림 뷰어(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-asset-preview.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "플러그인 저장 자료를 플러그인과 같이 보관·불러오기(겹치면 먼저 묻기)·영구 삭제(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-stored.cjs "$BASE"; finish
