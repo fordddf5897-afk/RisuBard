@@ -36,6 +36,11 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   button.small { padding: 3px 10px; font-size: 13px; }
   details summary { cursor: pointer; }
+  .shipped li { margin: 7px 0; }
+  .shipped .what { display: block; }
+  .shipped .where { display: block; color: var(--muted); font-size: 13px; }
+  .shipped .where b { font-weight: 600; margin-right: 2px; }
+  .changes-day { margin: 10px 0 0; font-weight: 600; }
   .changes { max-height: 320px; overflow-y: auto; font-size: 13px; }
   .changes li span { color: var(--muted); }
   .steps > li { margin: 8px 0; }
@@ -62,6 +67,7 @@
 
 <div id="main" class="hidden">
   <div class="box" id="current"></div>
+  <div class="box hidden" id="changes"></div>
   <div class="box" id="image"></div>
   <div class="box" id="upstream"></div>
   <div class="box" id="history"></div>
@@ -140,6 +146,23 @@
       + '<li>작업 → <b>빌드</b>. 끝난 뒤 실행 중이 아니면 작업 → <b>시작</b></li>'
       + '<li>컨테이너 이름에 숫자가 붙지 않았는지 보고, 이 화면을 새로고침해 "지금 설치본"이 바뀌었는지 봅니다</li>'
       + '</ol>';
+  }
+
+  // 설치본마다 바뀐 것과 있는 곳. 이 설치본에 든 목록을 그대로 보여 준다(맨 앞이 이번 것). 목록이 없는 설치본에서는 상자가 나오지 않는다.
+  const shortDay = date => { const parts = String(date || '').split('-'); return parts.length === 3 ? Number(parts[1]) + '월 ' + Number(parts[2]) + '일' : ''; };
+  const changeRows = items => '<ul class="shipped">' + items.map(item => '<li><span class="what">' + esc(item.what) + '</span>'
+    + (item.where ? '<span class="where"><b>있는 곳</b> ' + esc(item.where) + '</span>' : '') + '</li>').join('') + '</ul>';
+  function showChanges() {
+    const releases = Array.isArray(info.changes) ? info.changes.filter(release => release && Array.isArray(release.items) && release.items.length) : [];
+    $('changes').classList.toggle('hidden', !releases.length);
+    if (!releases.length) { $('changes').innerHTML = ''; return; }
+    const [now, ...older] = releases;
+    const olderCount = older.reduce((sum, release) => sum + release.items.length, 0);
+    $('changes').innerHTML = '<h2>이번 설치본에서 바뀐 것</h2>'
+      + '<p class="note" id="changesNote">' + (shortDay(now.date) ? esc(shortDay(now.date)) + '에 낸 것입니다. ' : '') + '"있는 곳"은 화면에 적힌 버튼 글자 그대로입니다. 누를 것이 없는 고침에는 있는 곳이 없습니다.</p>'
+      + '<div id="changesNow">' + changeRows(now.items) + '</div>'
+      + (older.length ? '<details id="changesOlder"><summary>그 전에 바뀐 것 ' + olderCount + '가지</summary>'
+        + older.map(release => '<p class="line changes-day">' + esc(shortDay(release.date) || release.id) + '</p>' + changeRows(release.items)).join('') + '</details>' : '');
   }
 
   function showCurrent() {
@@ -269,6 +292,7 @@
 
   async function show() {
     showCurrent();
+    showChanges();
     showHistory();
     if (!info.repository) {
       $('image').innerHTML = '<h2>본 코드의 설치본</h2><p class="note">이 설치본은 어느 저장소에서 지은 것인지 적혀 있지 않아 GitHub에서 읽을 수 없습니다. 이 화면이 들어간 설치본으로 한 번 갱신하면 표시됩니다.</p>';

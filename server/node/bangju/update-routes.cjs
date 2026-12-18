@@ -6,7 +6,7 @@
 // (공개 저장소의 bangju-status 가지에 작업들이 적어 둔 파일. 비밀 값이 필요 없다).
 //
 //   GET /bangju/update            화면
-//   GET /api/bangju/update/info   지금 설치본과 이전 설치본 기록 (로그인 필요)
+//   GET /api/bangju/update/info   지금 설치본과 이전 설치본 기록, 설치본마다 바뀐 것과 있는 곳 (로그인 필요)
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -52,11 +52,38 @@ function recordInstall(dataRoot, build, appVersion, now = new Date()) {
     return history;
 }
 
+// 설치본마다 "바뀐 것과 있는 곳"(changes.json). 이 설치본에 든 파일을 읽기만 한다: 밖에서 받아 오지 않고, 저장 자료와도 상관없다.
+// 모양이 어긋난 줄은 버린다(없는 것을 지어내지 않는다). 파일이 없거나 깨졌으면 빈 목록이다.
+const CHANGES_LIMIT = 12;
+const CHANGE_ITEMS_LIMIT = 20;
+const short = (value, most) => (typeof value === 'string' ? value.trim().slice(0, most) : '');
+function readChanges(file = path.join(__dirname, 'changes.json')) {
+    let stored;
+    try { stored = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+    if (!Array.isArray(stored?.releases)) return [];
+    const releases = [];
+    for (const release of stored.releases) {
+        if (!release || typeof release !== 'object' || !Array.isArray(release.items)) continue;
+        const items = [];
+        for (const item of release.items) {
+            const what = short(item?.what, 300);
+            if (what) items.push({ what, where: short(item?.where, 300) });
+            if (items.length >= CHANGE_ITEMS_LIMIT) break;
+        }
+        if (!items.length) continue;
+        releases.push({ id: short(release.id, 40), date: /^\d{4}-\d{2}-\d{2}$/.test(release.date) ? release.date : '', items });
+        if (releases.length >= CHANGES_LIMIT) break;
+    }
+    return releases;
+}
+
 function registerBangjuUpdateRoutes(app, { auth, dataRoot, logger }) {
     // 검증 스크립트용: 다른 지은 정보 파일을 읽게 한다.
     const buildInfoPath = process.env.BANGJU_BUILD_INFO || path.join(__dirname, 'build-info.json');
     const build = readBuildInfo(buildInfoPath);
     const appVersion = readAppVersion();
+    // 검증 스크립트용: 다른 목록 파일을 읽게 한다.
+    const changes = readChanges(process.env.BANGJU_CHANGES || undefined);
     let history = [];
     try { history = recordInstall(dataRoot, build, appVersion); }
     catch (error) { logger?.warn?.('[Bangju update] Could not record this install', error); }
@@ -79,8 +106,10 @@ function registerBangjuUpdateRoutes(app, { auth, dataRoot, logger }) {
             checkWorkflow: 'bangju-update-check.yml',
             mergeWorkflow: 'easy-mode-sync.yml',
             history,
+            // 이 설치본에 든 "바뀐 것과 있는 곳". 맨 앞이 이번 설치본의 것이다.
+            changes,
         });
     });
 }
 
-module.exports = { registerBangjuUpdateRoutes, readBuildInfo, recordInstall };
+module.exports = { registerBangjuUpdateRoutes, readBuildInfo, recordInstall, readChanges };

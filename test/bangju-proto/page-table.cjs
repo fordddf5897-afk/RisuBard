@@ -131,6 +131,25 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
         && (await cellText('Bot 0001', 6)).startsWith('판타지, 일상') && /\d/.test(await cellText('Bot 0001', 7)) && (await cellText('Bot 0001', 11)) === day(added) && (await cellText('Bot 0001', 12)) === day(Date.now()),
         `${await cellText('Bot 0001', 6)} / ${await cellText('Bot 0001', 7)} / ${await cellText('Bot 0001', 11)} / ${await cellText('Bot 0001', 12)}`);
 
+    // --- sorting by the asset column (it was the one number column that could not be sorted by)
+    // the asset count is the ninth cell of a line (after the checkbox cell): the same place cellText(name, 8) reads
+    const assetCells = () => page.$$eval('#list tr.row', items => items.map(item => item.children[9] ? item.children[9].textContent.trim() : ''));
+    const headOf = column => page.$eval(`#list thead th button[data-column="${column}"]`, button => button.textContent.trim());
+    await until(async () => (await assetCells()).every(value => value !== ''));
+    // (a real press of the pointer on the words of the head, not a scripted click: the handle for the column's width used to lie over the words of a number column)
+    const underPointer = await page.$eval('#list thead th button[data-column="assets"]', button => { const box = button.getBoundingClientRect(); const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2); return hit === button ? 'button' : hit ? hit.className : ''; });
+    await page.click('#list thead th button[data-column="assets"]');
+    await until(async () => (await headOf('assets')) === '에셋 ▼');
+    const assetsDown = await assetCells();
+    ok('the words of a number column\'s head are what the pointer presses (not the handle for the column\'s width)', underPointer === 'button', underPointer);
+    ok('pressing the head of the asset column sorts by it, most assets first, and the head and the sort chip say so', (await headOf('assets')) === '에셋 ▼' && assetsDown.join() === [...assetsDown].sort((a, b) => b - a).join() && new Set(assetsDown).size > 1
+        && await page.$eval('#sort', select => select.value) === 'assets' && (await page.$eval('#sortChips .chip.on', chip => chip.textContent)) === '에셋 ▼' && await page.evaluate(() => localStorage.getItem('bangju.sort')) === 'assets', `${await headOf('assets')} / ${assetsDown.join()}`);
+    await press('#list thead th button[data-column="assets"]');
+    const assetsUp = await assetCells();
+    ok('pressing it once more turns it round (fewest first), and it is remembered that way', (await headOf('assets')) === '에셋 ▲' && assetsUp.join() === [...assetsDown].reverse().join() && await page.evaluate(() => localStorage.getItem('bangju.sort')) === 'assets-', `${await headOf('assets')} / ${assetsUp.join()}`);
+    await press('#list thead th button[data-column="size"]');
+    await until(async () => (await headOf('size')) === '용량 ▼');
+
     // --- writing in a cell
     await write('Bot 0005', 'realm', 'realm_lee');
     await done('Bot 0005 — Realm 아이디 "realm_lee": 적었습니다.');

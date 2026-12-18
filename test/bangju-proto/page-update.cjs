@@ -14,10 +14,13 @@ const MAIN = 'bbbbbbb1234567890abcdef1234567890abcdef0';
 const INSTALLED = 'aaaaaaa';
 // 화면의 "지금 설치본" 버전은 서버가 자기 package.json에서 읽는다. 원본의 새 버전을 합칠 때마다 숫자가 바뀌므로 여기서도 읽어 온다.
 const APP_VERSION = require(path.join(__dirname, '..', '..', 'package.json')).version;
-function restart(build) {
+// changes: the list of what changed that the server is told to read (left out: the one that ships with the server)
+function restart(build, changes) {
     const file = path.join(work, 'build-info.json');
     if (build) fs.writeFileSync(file, JSON.stringify(build)); else fs.rmSync(file, { force: true });
-    execSync(`${path.join(__dirname, 'srv.sh')} ${port} ${root} ${log}`, { stdio: 'pipe', env: { ...process.env, BANGJU_BUILD_INFO: file } });
+    const env = { ...process.env, BANGJU_BUILD_INFO: file };
+    if (changes !== undefined) { env.BANGJU_CHANGES = path.join(work, 'changes.json'); if (changes === null) fs.rmSync(env.BANGJU_CHANGES, { force: true }); else fs.writeFileSync(env.BANGJU_CHANGES, changes); }
+    execSync(`${path.join(__dirname, 'srv.sh')} ${port} ${root} ${log}`, { stdio: 'pipe', env });
 }
 const build = tag => ({ commit: tag.replace(/^sha-/, ''), builtAt: '2026-11-24T05:00:00Z', repository: REPO, tag, kind: 'main' });
 const run = (sha, status = 'completed', conclusion = 'success') => ({ head_branch: 'main', head_sha: sha, status, conclusion, created_at: '2026-11-24T06:00:00Z', updated_at: '2026-11-24T06:12:00Z', html_url: 'https://github.com/' + REPO + '/actions/runs/1' });
@@ -200,6 +203,43 @@ const none = { status: 404, body: {} };
     restart(null);
     await open({});
     ok('an image without build information says so and asks GitHub nothing', (await text('current')).includes('지은 정보가 없습니다') && (await text('image')).includes('적혀 있지 않아') && asked.length === 0);
+
+    // --- what changed in this install, and where it is
+    // (the list that ships with the server: the first release is this install's)
+    const shipped = JSON.parse(fs.readFileSync(path.join(__dirname, '../../server/node/bangju/changes.json'), 'utf8')).releases;
+    restart(build('sha-' + INSTALLED));
+    await open({ image: found(mainImage(MAIN)), runs: found({ workflow_runs: [run(MAIN)] }) });
+    const rows = sel => page.$$eval(sel, list => list.map(item => item.innerText.replace(/\s+/g, ' ').trim()));
+    const nowRows = await rows('#changesNow li');
+    const flat = text => String(text).replace(/\s+/g, ' ').trim();
+    ok('under "지금 설치본" a box lists what changed in this install, each with where it is (the words of the buttons)', (await text('changes')).startsWith('이번 설치본에서 바뀐 것')
+        && nowRows.length === shipped[0].items.length && nowRows.every((row, at) => row.startsWith(flat(shipped[0].items[at].what)) && (shipped[0].items[at].where ? row.endsWith('있는 곳 ' + flat(shipped[0].items[at].where)) : !row.includes('있는 곳')))
+        && await page.$eval('#current', box => box.nextElementSibling.id) === 'changes', nowRows.join(' / ').slice(0, 300));
+    const olderCount = shipped.slice(1).reduce((sum, release) => sum + release.items.length, 0);
+    const foldedAtFirst = await page.$eval('#changesOlder', box => !box.open);
+    await page.$eval('#changesOlder summary', summary => summary.click());
+    ok('what changed before that is folded under one line that counts it, newest first', foldedAtFirst && await page.$eval('#changesOlder', box => box.open) && (await text('changesOlder')).startsWith(`그 전에 바뀐 것 ${olderCount}가지`)
+        && (await rows('#changesOlder li')).length === olderCount && (await rows('#changesOlder li'))[0].startsWith(flat(shipped[1].items[0].what)), (await text('changesOlder')).slice(0, 120));
+    ok('every line of the list that ships says what changed in plain words, and a place is never just a dash or a slash', shipped.every(release => /^\d{4}-\d{2}-\d{2}$/.test(release.date) && release.items.length > 0
+        && release.items.every(item => typeof item.what === 'string' && item.what.length >= 10 && typeof item.where === 'string' && (item.where === '' || item.where.length >= 4) && !/단추/.test(item.what + item.where))), '');
+    // a list with markup in it, a line without words, a release without lines, and something that is not a release
+    restart(build('sha-' + INSTALLED), JSON.stringify({ releases: [
+        { id: 'x2', date: '2026-12-20', items: [{ what: '<b id="planted">굵게</b> 보이면 안 되는 글', where: '<img src=x onerror="window.planted=1"> 여기' }, { what: '   ', where: '빈 줄' }, { where: 'what이 없음' }, 'text'] },
+        { id: 'x1', date: 'someday', items: [] }, null, 'text',
+        { id: 'x0', date: 'not a date', items: [{ what: '날짜가 이상한 묶음의 한 줄', where: '' }] },
+    ] }));
+    await open({ image: found(mainImage(MAIN)), runs: found({ workflow_runs: [run(MAIN)] }) });
+    await page.$eval('#changesOlder summary', summary => summary.click());
+    ok('words of the list are shown as words (never as markup), and lines without words or releases without lines are left out', (await rows('#changesNow li')).join() === '<b id="planted">굵게</b> 보이면 안 되는 글 있는 곳 <img src=x onerror="window.planted=1"> 여기'
+        && !(await page.$('#planted')) && !(await page.evaluate(() => window.planted)) && (await text('changesNote')).startsWith('12월 20일에 낸 것입니다.')
+        && (await rows('#changesOlder li')).join() === '날짜가 이상한 묶음의 한 줄' && (await text('changesOlder')).includes('x0'), `${(await rows('#changesNow li')).join(' / ')} | ${await text('changesOlder')}`);
+    // no list at all (an older install, or a broken file): no box
+    restart(build('sha-' + INSTALLED), null);
+    await open({ image: found(mainImage(MAIN)), runs: found({ workflow_runs: [run(MAIN)] }) });
+    const noList = await page.$eval('#changes', box => box.classList.contains('hidden') && box.textContent === '');
+    restart(build('sha-' + INSTALLED), '{ broken');
+    await open({ image: found(mainImage(MAIN)), runs: found({ workflow_runs: [run(MAIN)] }) });
+    ok('without a list (none, or a broken file) the box is not shown and the rest of the screen works', noList && await page.$eval('#changes', box => box.classList.contains('hidden')) && (await text('current')).includes('sha-aaaaaaa'), await text('current'));
 
     ok('the page ran without script errors', errors.length === 0, errors.slice(0, 3).join(' ; '));
     await browser.close();

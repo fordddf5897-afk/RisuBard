@@ -66,7 +66,7 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await page.click('#menuSort');
     ok('pressing 정렬 unfolds the sort chips', (await panels()) === 'sort' && (await expanded()) === 'sort' && (await seen('#sortChips .chip')) >= 9, `${await panels()} / ${await seen('#sortChips .chip')}`);
     const sortChips = () => page.$$eval('#sortChips .chip', items => items.map(item => item.textContent + (item.classList.contains('on') ? '*' : '')).join(' | '));
-    ok('the sorts come in the order they are used most, the one in use wears an arrow, and there is no separate button to flip', (await sortChips()) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰'
+    ok('the sorts come in the order they are used most, the one in use wears an arrow, and there is no separate button to flip', (await sortChips()) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰 | 에셋'
         && !(await page.$('#sortFlip')), await sortChips());
     await page.click('#sortChips .chip[data-sort="name"]');
     await sleep(300);

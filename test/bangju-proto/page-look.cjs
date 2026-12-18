@@ -83,7 +83,7 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     await sleep(300);
     ok('"보관함": "new folder" comes first; the folder the archived bot was in is there', (await chips('folderChips')) === '+ 새 폴더 | 전체 4* | 자주 쓰는 것 1 | 폴더 없음 3', await chips('folderChips'));
     await chipOf('sortChips', '이름');
-    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰' && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 가나다순.'), `${await names()} / ${await chips('sortChips')}`);
+    ok('sort chips: by name', (await names()) === 'Bot 0003,Bot 0005,Bot 0007,Bot 0008' && (await chips('sortChips')) === '이름 ▲* | 폴더별 | Realm별 | 커뮤별 | 비슷한 것끼리 | 최근 대화 | 최근 추가 | 최근 수정 | 용량 | 토큰 | 에셋' && (await page.$eval('#sortChips .chip.on', chip => chip.title)).startsWith('지금 가나다순.'), `${await names()} / ${await chips('sortChips')}`);
     await press('#sortChips .chip.on');
     ok('and upside down, by pressing the same sort once more', (await names()) === 'Bot 0008,Bot 0007,Bot 0005,Bot 0003' && (await page.$eval('#sortChips .chip.on', chip => chip.textContent + ' / ' + chip.title)).startsWith('이름 ▼ / 지금 가나다 거꾸로.'), await names());
     await press('#sortChips .chip.on');

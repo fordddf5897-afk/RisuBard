@@ -98,6 +98,7 @@
   #panelTools .chip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--text); }
   .group-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 13px; cursor: default; }
   .group-chip input { width: 4.2em; font-size: 13px; padding: 2px 6px; border-radius: 8px; background: var(--bg); }
+  .group-chip select { font-size: 13px; padding: 2px 6px; border-radius: 8px; background: var(--bg); }
   .group-chip button { font-size: 13px; padding: 3px 10px; border-radius: 999px; }
   .totals summary { font-size: 14px; color: var(--muted); }
   .totals[open] summary { margin-bottom: 8px; }
@@ -229,7 +230,8 @@
   .sheet th, .sheet td { padding: 6px 5px; border-bottom: 1px solid var(--soft); text-align: left; white-space: nowrap; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
   /* 머리글은 띄어쓰기에서 줄을 바꾼다(칸이 좁아지면 "추가한 / 날짜"처럼 두 줄이 된다). */
   .sheet thead th { background: var(--soft); font-weight: 600; color: var(--muted); white-space: normal; word-break: keep-all; line-height: 1.25; }
-  .sheet th button { all: unset; cursor: pointer; }
+  /* 머리글의 글자는 칸 폭 손잡이(.grip)보다 위에 둔다: 숫자 칸은 글자가 오른쪽 끝에 붙어 있어, 손가락으로 쓰는 기기에서는 넓어진 손잡이가 글자를 덮어 눌러도 정렬이 안 됐다. 손잡이는 글자 옆과 위아래에서 그대로 잡힌다. */
+  .sheet th button { all: unset; cursor: pointer; position: relative; z-index: 3; }
   .sheet th button:hover, .sheet th button[aria-pressed=true] { color: var(--text); }
   .sheet .num { text-align: right; font-variant-numeric: tabular-nums; }
   .sheet tr.row.picked { background: var(--selected); }
@@ -436,6 +438,7 @@
       <option value="changed">최근 수정순</option>
       <option value="size">용량 큰 순</option>
       <option value="tokens">토큰 많은 순</option>
+      <option value="assets">에셋 많은 순</option>
     </select>
       <button id="pickedTopToggle" class="toggle" type="button" aria-pressed="true" title="고른 봇을 맨 위로 올려 보여 줍니다. 풀면 제자리로 돌아갑니다">고른 것 위로</button>
     </div>
@@ -451,6 +454,9 @@
     <div class="chips-row opt-row"><span class="opt-label">걸러 보기</span>
       <button id="twinsOnly" type="button" class="chip hidden" aria-pressed="false"></button>
       <button id="siteOnly" type="button" class="chip hidden" aria-pressed="false"></button>
+      <span id="idleGroup" class="chip group-chip hidden" title="쓰는 것 가운데 마지막 대화가 오래된 봇만 걸러 봅니다(표의 '채팅 · 마지막 대화' 칸과 같은 날짜). 보기만 바뀝니다. 보관하려면 걸러 본 뒤 '찾은 것 모두 고르기'와 아래의 '고른 것 보관하기'를 누릅니다.">
+        <select id="idleDays" aria-label="며칠 넘게 대화하지 않은 봇을 볼지"><option value="30">30일</option><option value="60">60일</option><option value="90">90일</option><option value="180">180일</option><option value="365">1년</option></select>
+        <span id="idleCount"></span> <button id="idleOnly" type="button" aria-pressed="false"></button></span>
     </div>
     <div class="chips-row opt-row"><span class="opt-label">도구</span>
       <button id="fillChip" type="button" class="chip hidden" title="봇의 만든 사람 칸(Realm 아이디, 커뮤 아이디)을 한꺼번에 채우는 방법들을 보여 줍니다">만든 사람 채우기</button>
@@ -820,6 +826,15 @@
   let twinsWatch = 0;
   let twinsOnly = false;
   let siteOnly = false;
+  // 오래 안 쓴 것만 보기: 쓰는 것 탭에서, 마지막 대화가 고른 날수보다 오래된 봇만 남긴다. 보기만 바꾼다(고르지도 보관하지도 않는다).
+  // 날짜는 표의 "채팅 · 마지막 대화" 칸, "최근 대화" 정렬과 같은 값이다. 그 날짜를 모르는 봇은 넣지 않는다(오래됐다고 짐작하지 않는다).
+  let idleOnly = false;
+  let idleDays = 90;
+  const IDLE_CHOICES = [30, 60, 90, 180, 365];
+  try { const kept = Number(localStorage.getItem('bangju.idleDays')); if (IDLE_CHOICES.includes(kept)) idleDays = kept; } catch {}
+  const DAY_MS = 86400000;
+  const isIdle = (item, now) => item.lastChatAt > 0 && now - item.lastChatAt > idleDays * DAY_MS;
+  const idleLabel = () => (idleDays === 365 ? '1년' : idleDays + '일');
   const twinsOf = item => (tab === 'trash' ? null : (tab === 'active' ? twins.active : twins.archived)[item.id]) || null;
   // 봇마다의 대략 토큰 수(t), 에셋 그림 수(a), 만든 날짜(c), 비슷한 봇 묶음(g). 서버가 같은 읽기에서 채운다.
   let measures = { active: {}, archived: {} };
@@ -827,7 +842,7 @@
   let measuresLeft = 0;
   const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
   const tokenText = number => (number < 1000 ? String(number) : (number / 1000).toFixed(number < 100000 ? 1 : 0) + 'k');
-  const SORTS_BY_MEASURE = { added: true, changed: true, tokens: true, similar: true, realm: true, community: true };
+  const SORTS_BY_MEASURE = { added: true, changed: true, tokens: true, assets: true, similar: true, realm: true, community: true };
   // 만든 사람 두 칸(방주가 봇 안에 적어 두는 값): 커뮤 아이디와 Realm 아이디. 서버가 봇을 읽어 채운 값에 같이 온다(mc, mr).
   // cr은 카드에 원래 적혀 있던 "제작자" 칸이고, 여기서는 보여 주기만 한다.
   const MAKER_KINDS = { community: { key: 'mc', name: '커뮤 아이디', short: '커뮤' }, realm: { key: 'mr', name: 'Realm 아이디', short: 'Realm' } };
@@ -928,7 +943,7 @@
   const rankOf = item => (groupOf(item) ? folderRank.get(item.folderId) : 1000000);
 
   // 좁혀 보는 중인가(검색, 태그, 똑같은 봇만, 사이트 기반만)
-  const narrowed = () => Boolean($('search').value.trim() || tagFilter || twinsOnly || siteOnly);
+  const narrowed = () => Boolean($('search').value.trim() || tagFilter || twinsOnly || siteOnly || (idleOnly && tab === 'active'));
   // 폴더 타일이 보이는 때: 폴더 화면이 켜져 있고, 맨 위 단계이고, 좁혀 보는 중이 아닐 때. 그때 목록에는 폴더 밖의 봇만 나온다.
   // 폴더 타일은 폴더 화면의 맨 처음(폴더 밖)에서 보인다. 찾기·태그로 좁혀 볼 때와 "비슷한 것끼리"로 볼 때는 비켜난다:
   // 그때는 폴더와 상관없이 모든 봇을 한 목록으로 본다(다른 폴더에 있는 비슷한 봇도 같이 보이게).
@@ -952,10 +967,12 @@
     if (tagFilter) for (let at = filtered.length - 1; at >= 0; at--) if (!(filtered[at].tags || []).includes(tagFilter)) filtered.splice(at, 1);
     if (twinsOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!twinsOf(filtered[at])) filtered.splice(at, 1);
     if (siteOnly) for (let at = filtered.length - 1; at >= 0; at--) if (!filtered[at].site) filtered.splice(at, 1);
+    if (idleOnly && tab === 'active') { const now = Date.now(); for (let at = filtered.length - 1; at >= 0; at--) if (!isIdle(filtered[at], now)) filtered.splice(at, 1); }
     const sort = $('sort').value;
     const way = flipped[sort] ? -1 : 1;
     const byName = (a, b) => (a.name || '').localeCompare(b.name || '', 'ko');
     const valueOf = (item, key, none) => { const measure = measureOf(item); return measure && typeof measure[key] === 'number' ? measure[key] : none; };
+    const assetCountOf = item => { const measure = measureOf(item); return measure ? (measure.a || 0) : -1; };
     similarGroup = () => '';
     makerGroup = () => '';
     if (sort === 'size') filtered.sort((a, b) => way * ((b.cardBytes || 0) - (a.cardBytes || 0)));
@@ -968,6 +985,8 @@
     else if (sort === 'changed') filtered.sort((a, b) => way * (valueOf(b, 'm', 0) - valueOf(a, 'm', 0)) || byName(a, b));
     // 토큰: 한 가지 기준으로 센 대략값. 아직 세지 못한 봇은 맨 뒤.
     else if (sort === 'tokens') filtered.sort((a, b) => way * (valueOf(b, 't', -1) - valueOf(a, 't', -1)) || byName(a, b));
+    // 에셋: 표의 에셋 칸과 같은 수(표지 말고 봇에 딸린 그림). 에셋이 없는 봇은 0이고, 아직 세지 못한 봇은 맨 뒤.
+    else if (sort === 'assets') filtered.sort((a, b) => way * (assetCountOf(b) - assetCountOf(a)) || byName(a, b));
     // 비슷한 것끼리: 지금 보이는 봇 가운데 둘 이상인 묶음이 먼저(큰 묶음부터), 묶음 안은 이름순, 나머지는 뒤에 이름순.
     else if (sort === 'similar') {
       const sizes = new Map();
@@ -1003,6 +1022,7 @@
     added: ['최근에 추가한 것부터', '오래전에 추가한 것부터'],
     changed: ['최근에 바뀐 것부터', '오래전에 바뀐 것부터'],
     tokens: ['토큰 많은 것부터', '토큰 적은 것부터'],
+    assets: ['에셋 많은 것부터', '에셋 적은 것부터'],
     similar: ['큰 묶음부터', '작은 묶음부터'],
     realm: ['가나다순', '가나다 거꾸로'],
     community: ['가나다순', '가나다 거꾸로'],
@@ -1016,6 +1036,7 @@
     if (acrossFolders) lines.push('비슷한 것끼리는 폴더와 상관없이 모든 봇을 한 목록으로 모아 보여 줍니다(다른 폴더에 있는 비슷한 봇도 같이 보이게). 다른 정렬을 고르면 폴더 화면으로 돌아옵니다.');
     if (waitingFor) lines.push('서버가 봇을 읽어 이 순서에 쓸 값을 채우는 중입니다(' + measuresLeft + '개 남음). 다 읽으면 순서가 맞춰집니다.');
     if ($('sort').value === 'similar' && tab !== 'trash') lines.push('중복 정리: 묶음 머리글의 "하나만 남기고 고르기"를 누르면 그 묶음에서 가장 최근에 대화한 봇 하나만 빼고 고릅니다(고르기만 합니다). 이 정렬에서는 고른 봇을 위로 올리지 않습니다.');
+    if (idleOnly && tab === 'active') lines.push('마지막 대화가 ' + idleLabel() + '보다 오래된 봇만 보는 중입니다(표의 "채팅 · 마지막 대화" 칸의 날짜로 따집니다. 그 날짜를 모르는 봇은 넣지 않습니다). 보기만 바뀐 것이고 아무것도 고르거나 보관하지 않았습니다. 보관하려면 "옵션"의 "찾은 것 모두 고르기"를 누른 뒤 아래의 "고른 것 보관하기"를 누릅니다.');
     if (MAKER_KINDS[$('sort').value] && tab === 'archived') lines.push('태그로 달아 둔 아이디가 있으면 "옵션"의 "만든 사람 채우기 → 태그 → 만든 사람"으로 이 칸에 옮길 수 있습니다.');
     if (view === 'table' && tab !== 'trash') lines.push('표: 머리글을 누르면 그 칸으로 정렬합니다. '
       + (tab === 'archived' ? 'Realm·커뮤 칸은 눌러서 바로 적고(Enter 저장, Esc 취소), 태그·폴더는 ✎로 고칩니다. 여러 봇을 고른 뒤 그중 한 줄을 고치면 고른 봇 모두에 적용할 수 있습니다(칸은 먼저 묻습니다).'
@@ -1099,7 +1120,7 @@
     { key: 'folder', label: '폴더', sort: 'folder', min: 64, pref: 150, grow: 2 },
     { key: 'tags', label: '태그', min: 80, pref: 150, grow: 2 },
     { key: 'tokens', label: '토큰', sort: 'tokens', num: true, min: 50, pref: 58, title: '봇의 글을 한 가지 기준으로 센 대략값' },
-    { key: 'assets', label: '에셋', num: true, min: 38, pref: 46, title: '표지 말고 봇에 딸린 그림의 수' },
+    { key: 'assets', label: '에셋', sort: 'assets', num: true, min: 38, pref: 46, title: '표지 말고 봇에 딸린 그림의 수' },
     { key: 'size', label: '용량', sort: 'size', num: true, min: 66, pref: 72 },
     { key: 'chats', label: '채팅 · 마지막 대화', sort: 'recent', min: 72, pref: 122 },
     { key: 'added', label: '추가한 날짜', sort: 'added', min: 72, pref: 82, title: '봇 카드에 적힌 만든 날짜(간편 모드의 "최근 추가"와 같은 값)' },
@@ -1170,49 +1191,83 @@
   function keepSheetWidths() {
     try { if (Object.keys(sheetWidths).length) localStorage.setItem('bangju.sheetWidths', JSON.stringify(sheetWidths)); else localStorage.removeItem('bangju.sheetWidths'); } catch {}
   }
+  // 숫자·날짜 칸(토큰·에셋·용량·추가한 날짜·수정 날짜)은 글자가 잘리면 안 된다. 이 칸들의 가장 좁은 폭은 정해 둔 숫자에서 시작하되,
+  // 그 폭에서 글자가 넘치면(글꼴이 넓은 기기) 넘친 만큼 넓혀 한 번 더 맞춘다. 모자라는 폭은 글이 든 칸(이름·아이디·폴더·태그)의
+  // 가장 좁은 폭에서 덜어 온다(그 칸들은 원래 말줄임으로 줄어드는 칸이다). 손으로 폭을 정한 칸은 건드리지 않는다.
+  const WHOLE_COLUMNS = new Set(['tokens', 'assets', 'size', 'added', 'changed']);
+  const GIVE_SHARE = 0.4;   // 글이 든 칸이 내줄 수 있는 몫: 가장 좁은 폭의 40%까지
   function fitSheet() {
     const wrap = document.querySelector('#list .sheet-wrap');
     const table = wrap && wrap.querySelector('table.sheet');
     if (!table) return;
     const withPic = $('showCovers').checked;
-    const columns = [{ key: 'check', min: 30, pref: 30 }];
-    if (withPic) columns.push({ key: 'pic', min: SHEET_PIC[sheetPic] || 44, pref: SHEET_PIC[sheetPic] || 44 });
-    for (const column of SHEET_COLUMNS) if (column.key === 'name' || !hiddenColumns.has(column.key)) columns.push(column);
-    columns.push({ key: 'zoom', min: 40, pref: 40 });
-    const set = columns.map(column => sheetWidths[column.key] ? setWidthOf(sheetWidths[column.key]) : 0);
-    const free = columns.filter((column, at) => !set[at]);
-    const held = set.reduce((sum, width) => sum + width, 0);
+    const base = [{ key: 'check', min: 30, pref: 30 }];
+    if (withPic) base.push({ key: 'pic', min: SHEET_PIC[sheetPic] || 44, pref: SHEET_PIC[sheetPic] || 44 });
+    for (const column of SHEET_COLUMNS) if (column.key === 'name' || !hiddenColumns.has(column.key)) base.push(column);
+    base.push({ key: 'zoom', min: 40, pref: 40 });
     const room = wrap.clientWidth;
-    const rest = room - held;   // 손으로 정하지 않은 칸들이 쓸 수 있는 폭
-    const least = free.reduce((sum, column) => sum + column.min, 0);
-    const liked = free.reduce((sum, column) => sum + column.pref, 0);
-    // 남는 폭을 받을 칸: 늘어나는 칸(이름·폴더·태그·아이디)이 남아 있으면 그 칸들, 다 손으로 정했으면 글이 든 나머지 칸들.
-    const fixedKeys = new Set(['check', 'pic', 'zoom']);
-    let weightOf = column => column.grow || 0;
-    if (!free.some(weightOf)) weightOf = column => fixedKeys.has(column.key) ? 0 : column.pref;
-    const weight = free.reduce((sum, column) => sum + weightOf(column), 0);
-    let widths;
-    if (rest >= liked) widths = columns.map((column, at) => set[at] || column.pref + (weight ? (rest - liked) * weightOf(column) / weight : 0));
-    else if (rest > least) {
-      const share = (rest - least) / (liked - least);
-      widths = columns.map((column, at) => set[at] || column.min + (column.pref - column.min) * share);
-    } else widths = columns.map((column, at) => set[at] || column.min);
-    // 소수점 아래를 버리고, 버린 만큼은 남는 폭을 받는 첫 칸에 준다(합이 창의 폭과 정확히 같아야 1픽셀도 넘치지 않는다).
-    widths = widths.map(Math.floor);
-    const sum = widths.reduce((all, width) => all + width, 0);
-    const taker = columns.findIndex((column, at) => !set[at] && weightOf(column) > 0);
-    let total = sum;
-    if (taker >= 0 && rest >= least && sum < room) { widths[taker] += room - sum; total = room; }
-    const group = table.querySelector('colgroup');
-    group.textContent = '';
-    for (const [at, column] of columns.entries()) {
-      const col = document.createElement('col');
-      col.dataset.for = column.key;
-      col.style.width = widths[at] + 'px';
-      group.append(col);
+    const layOut = need => {
+      const columns = base.map(column => (need[column.key] > column.min ? { ...column, min: need[column.key], pref: Math.max(column.pref, need[column.key]) } : { ...column }));
+      const set = columns.map(column => sheetWidths[column.key] ? setWidthOf(sheetWidths[column.key]) : 0);
+      const free = columns.filter((column, at) => !set[at]);
+      const held = set.reduce((sum, width) => sum + width, 0);
+      const rest = room - held;   // 손으로 정하지 않은 칸들이 쓸 수 있는 폭
+      let least = free.reduce((sum, column) => sum + column.min, 0);
+      // 숫자·날짜 칸을 넓힌 탓에 창보다 넓어졌으면, 모자라는 만큼을 글이 든 칸에서 덜어 온다.
+      // 덜어서 표가 창에 다 들어올 때만 던다(넓힌 폭 안에서). 그래도 안 들어오는 좁은 창에서는 아무 칸도 줄이지 않고,
+      // 예전처럼 표를 옆으로 밀어 보는 막대가 나온다.
+      const widened = columns.reduce((sum, column, at) => sum + (set[at] ? 0 : column.min - base[at].min), 0);
+      if (least > rest && widened > 0) {
+        const givers = free.filter(column => column.grow);
+        const spareOf = column => Math.floor(column.min * GIVE_SHARE);
+        const spare = givers.reduce((sum, column) => sum + spareOf(column), 0);
+        const take = least - rest <= Math.min(widened, spare) ? least - rest : 0;
+        if (take > 0) {
+          const shares = givers.map(column => Math.floor(take * spareOf(column) / spare));
+          let left = take - shares.reduce((sum, share) => sum + share, 0);
+          for (let at = 0; left > 0 && at < givers.length; at++) if (shares[at] < spareOf(givers[at])) { shares[at]++; left--; }
+          for (const [at, column] of givers.entries()) column.min -= shares[at];
+          least = free.reduce((sum, column) => sum + column.min, 0);
+        }
+      }
+      const liked = free.reduce((sum, column) => sum + column.pref, 0);
+      // 남는 폭을 받을 칸: 늘어나는 칸(이름·폴더·태그·아이디)이 남아 있으면 그 칸들, 다 손으로 정했으면 글이 든 나머지 칸들.
+      const fixedKeys = new Set(['check', 'pic', 'zoom']);
+      let weightOf = column => column.grow || 0;
+      if (!free.some(weightOf)) weightOf = column => fixedKeys.has(column.key) ? 0 : column.pref;
+      const weight = free.reduce((sum, column) => sum + weightOf(column), 0);
+      let widths;
+      if (rest >= liked) widths = columns.map((column, at) => set[at] || column.pref + (weight ? (rest - liked) * weightOf(column) / weight : 0));
+      else if (rest > least) {
+        const share = (rest - least) / (liked - least);
+        widths = columns.map((column, at) => set[at] || column.min + (column.pref - column.min) * share);
+      } else widths = columns.map((column, at) => set[at] || column.min);
+      // 소수점 아래를 버리고, 버린 만큼은 남는 폭을 받는 첫 칸에 준다(합이 창의 폭과 정확히 같아야 1픽셀도 넘치지 않는다).
+      widths = widths.map(Math.floor);
+      const sum = widths.reduce((all, width) => all + width, 0);
+      const taker = columns.findIndex((column, at) => !set[at] && weightOf(column) > 0);
+      let total = sum;
+      if (taker >= 0 && rest >= least && sum < room) { widths[taker] += room - sum; total = room; }
+      const group = table.querySelector('colgroup');
+      group.textContent = '';
+      for (const [at, column] of columns.entries()) {
+        const col = document.createElement('col');
+        col.dataset.for = column.key;
+        col.style.width = widths[at] + 'px';
+        group.append(col);
+      }
+      table.style.width = total + 'px';
+      table.classList.toggle('tight', rest < liked);
+    };
+    layOut({});
+    // 맞춘 폭에서 숫자·날짜 칸의 글자가 넘치는지 실제 화면에서 재고, 넘치는 칸이 있으면 그만큼 넓혀 한 번 더 맞춘다.
+    const need = {};
+    for (const cell of table.querySelectorAll('tbody td[data-col]')) {
+      const key = cell.dataset.col;
+      if (!WHOLE_COLUMNS.has(key) || sheetWidths[key]) continue;
+      if (cell.scrollWidth > cell.clientWidth) need[key] = Math.max(need[key] || 0, cell.scrollWidth + 1);
     }
-    table.style.width = total + 'px';
-    table.classList.toggle('tight', rest < liked);
+    if (Object.keys(need).length) layOut(need);
     for (const cell of table.querySelectorAll('thead th[data-col]')) cell.classList.toggle('set', Boolean(sheetWidths[cell.dataset.col]));
     fitSheetBar();
   }
@@ -1861,6 +1916,16 @@
     $('siteOnly').classList.toggle('hidden', !siteCount);
     $('siteOnly').textContent = siteOnly ? '전부 보기 (사이트 기반 ' + siteCount + '개만 보는 중)' : '사이트 기반만 보기 (' + siteCount + '개)';
     $('siteOnly').setAttribute('aria-pressed', siteOnly ? 'true' : 'false');
+    // 오래 안 쓴 것만 보기는 쓰는 것 탭에만 있다(보관함의 봇은 이미 보관된 것이고, 휴지통에는 대화 날짜가 없다).
+    const idleNow = Date.now();
+    const idleCount = tab === 'active' ? itemsOf('active').filter(item => isIdle(item, idleNow)).length : 0;
+    if (tab !== 'active') idleOnly = false;
+    $('idleGroup').classList.toggle('hidden', tab !== 'active' || !itemsOf('active').length);
+    $('idleDays').value = String(idleDays);
+    $('idleCount').textContent = '넘게 안 쓴 봇 ' + idleCount + '개';
+    $('idleOnly').textContent = idleOnly ? '전부 보기' : '이것만 보기';
+    $('idleOnly').setAttribute('aria-pressed', idleOnly ? 'true' : 'false');
+    $('idleOnly').disabled = !idleOnly && !idleCount;
     const t = data.totals;
     // 봇을 넣거나 지울 때 앱은 쓰는 것 전체를 한 번에 올린다. 그 한도에 얼마나 가까운지 보여 준다.
     const limit = t.serverRequestLimitBytes || 0;
@@ -1986,7 +2051,7 @@
     button.addEventListener('click', onClick);
     return button;
   }
-  const SORT_NAMES = { name: '이름', folder: '폴더별', realm: 'Realm별', community: '커뮤별', similar: '비슷한 것끼리', recent: '최근 대화', added: '최근 추가', changed: '최근 수정', size: '용량', tokens: '토큰' };
+  const SORT_NAMES = { name: '이름', folder: '폴더별', realm: 'Realm별', community: '커뮤별', similar: '비슷한 것끼리', recent: '최근 대화', added: '최근 추가', changed: '최근 수정', size: '용량', tokens: '토큰', assets: '에셋' };
   function drawChips() {
     const items = here();
     const select = $('folder');
@@ -2067,7 +2132,7 @@
     $('menuFolderValue').textContent = tab === 'trash' || select.value === '*' || !option ? '' : select.value === EVERYTHING ? '전체 보기' : select.value === '' ? '폴더 없음' : option.textContent;
     $('menuTagValue').textContent = tagFilter ? '#' + tagFilter : '';
     $('menuSortValue').textContent = SORT_NAMES[$('sort').value] ? SORT_NAMES[$('sort').value] + ' ' + sortArrow($('sort').value) : '';
-    $('menuToolsValue').textContent = [twinsOnly ? '똑같은 봇만 보는 중' : '', siteOnly ? '사이트 기반만 보는 중' : ''].filter(Boolean).join(', ');
+    $('menuToolsValue').textContent = [twinsOnly ? '똑같은 봇만 보는 중' : '', siteOnly ? '사이트 기반만 보는 중' : '', idleOnly && tab === 'active' ? idleLabel() + ' 넘게 안 쓴 것만 보는 중' : ''].filter(Boolean).join(', ');
     $('folderPanelNote').textContent = tab === 'trash' ? '휴지통에는 폴더가 없습니다.'
       : folderScreen() ? '폴더 화면이 켜져 있어, 폴더가 아래 목록에 타일로 보입니다. 끄면 여기에 폴더 버튼이 나옵니다.'
       : $('folderChips').childElementCount ? '' : '고를 폴더가 없습니다.';
@@ -4659,6 +4724,12 @@
   $('selectAll').addEventListener('click', () => { for (const item of visibleItems()) picked.add(item.id); render(); });
   $('twinsOnly').addEventListener('click', () => { twinsOnly = !twinsOnly; render(); });
   $('siteOnly').addEventListener('click', () => { siteOnly = !siteOnly; render(); });
+  $('idleOnly').addEventListener('click', () => { idleOnly = !idleOnly; render(); });
+  $('idleDays').addEventListener('change', () => {
+    const days = Number($('idleDays').value);
+    if (IDLE_CHOICES.includes(days)) { idleDays = days; try { localStorage.setItem('bangju.idleDays', String(days)); } catch {} }
+    render();
+  });
   $('selectNone').addEventListener('click', () => { picked = new Set(); render(); });
   $('selectTop').addEventListener('click', () => {
     const count = Math.max(1, Number($('topCount').value) || 0);

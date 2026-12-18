@@ -7,6 +7,11 @@
 //   "전체"의 어림값으로 쓴다(처음 들어온 브라우저에서는 받은 양과 속도만 보인다).
 // - RisuBard의 원래 파일은 하나도 고치지 않는다. 화면의 글은 로딩 화면의 "…하는 중" 줄 아래에 이 파일이 직접 붙인다.
 
+// 크기와 시간을 글로 적는 두 함수는 startupFormat.ts에 있다(여는 시간 기록 startupLog.ts도 같이 쓴다). 여기서는 그대로 내보낸다.
+import { formatBytes, formatSeconds } from './startupFormat'
+import { STARTUP_LOG_KEY, addRun, parseRuns } from './startupLog'
+export { formatBytes, formatSeconds }
+
 const DATABASE_KEY = 'database/database.bin'
 const LAST_BYTES_KEY = 'bangju.startup.dbBytes'
 const LAST_RUN_KEY = 'bangju.startup.last'
@@ -27,19 +32,6 @@ export interface StartupProgress {
     receiveMs: number
 }
 
-export function formatBytes(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return '0KB'
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))}KB`
-    const mb = bytes / (1024 * 1024)
-    return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)}MB`
-}
-
-export function formatSeconds(ms: number): string {
-    const seconds = Math.max(0, ms) / 1000
-    if (seconds < 10) return `${seconds.toFixed(1)}초`
-    if (seconds < 60) return `${Math.round(seconds)}초`
-    return `${Math.floor(seconds / 60)}분 ${Math.round(seconds % 60)}초`
-}
 
 /** Bytes per second over the last few seconds of samples ({ at: ms, bytes: total so far }). */
 export function recentSpeed(samples: readonly { at: number; bytes: number }[], windowMs = 3000): number {
@@ -220,7 +212,8 @@ export function startStartupWatch(deps: WatchDeps): () => void {
     }
     const timer = setInterval(look, TICK_MS)
 
-    const stop = () => {
+    // ready: 앱이 다 켜져서 멈추는 것이면 true. 그때만 이번에 걸린 시간을 이 기기의 기록에 한 줄 더한다(startupLog.ts).
+    const stop = (ready = false) => {
         if (stopped) return
         stopped = true
         clearInterval(timer)
@@ -231,9 +224,19 @@ export function startStartupWatch(deps: WatchDeps): () => void {
                 bytes: progress.received, done: progress.done, receiveMs: Math.round(progress.receiveMs), bootMs: Math.round(bootMs), totalMs: Math.round(performance.now() - asleepMs), asleepMs: Math.round(asleepMs),
             }))
         } catch { /* not kept */ }
+        if (ready) {
+            try {
+                const run = {
+                    at: Date.now(), totalMs: Math.round(performance.now() - asleepMs), asleepMs: Math.round(asleepMs),
+                    // 다 받은 것을 본 때만 양을 적는다(못 봤으면 0: 어림하지 않는다).
+                    bytes: progress.done ? progress.received : 0, receiveMs: progress.done ? Math.round(progress.receiveMs) : 0,
+                }
+                localStorage.setItem(STARTUP_LOG_KEY, JSON.stringify(addRun(parseRuns(localStorage.getItem(STARTUP_LOG_KEY)), run)))
+            } catch { /* not kept: the app has started all the same */ }
+        }
     }
-    try { deps.onLoaded(stop) } catch { /* stops by the time limit below */ }
-    // 무슨 일이 있어도 십 분 뒤에는 그만 지켜본다.
-    setTimeout(stop, 10 * 60 * 1000)
-    return stop
+    try { deps.onLoaded(() => stop(true)) } catch { /* stops by the time limit below */ }
+    // 무슨 일이 있어도 십 분 뒤에는 그만 지켜본다(그때는 기록하지 않는다: 다 켜진 것이 아니다).
+    setTimeout(() => stop(false), 10 * 60 * 1000)
+    return () => stop(false)
 }
