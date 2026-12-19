@@ -1,4 +1,6 @@
 <script lang="ts">
+    // 방주(g37): RisuBard의 화면들(페르소나 빌더 등)이 쓸 "지금 고른 모델"의 길을 건다(앱이 뜰 때 한 번. 까닭은 helperPlaceLink.ts).
+    import 'src/ts/easyMode/helperPlacesNow'
     // Easy mode: home → work page → chat, in the order of character-chat sites.
     // Everything underneath is the regular RisuAI/RisuBard data and chat engine.
     import { onMount } from 'svelte'

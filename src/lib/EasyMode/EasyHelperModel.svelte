@@ -47,6 +47,6 @@
         <p class="mt-1 text-xs leading-relaxed text-textcolor2" data-easy-helper-locked>앱이 "레거시 모델 모드 고정"이라 모델 프리셋은 고를 수 없습니다. 레거시 설정의 주 모델과 보조 모델 중에서 고릅니다.</p>
     {/if}
     {#if showLine}
-        <p class="mt-1 text-xs leading-relaxed" class:text-textcolor2={now.kind !== 'none'} class:text-red-400={now.kind === 'none'} data-easy-helper-line>{helperLine(now)}</p>
+        <p class="mt-1 text-xs leading-relaxed" class:text-textcolor2={now.kind !== 'none'} class:text-draculared={now.kind === 'none'} data-easy-helper-line>{helperLine(now)}</p>
     {/if}
 </div>

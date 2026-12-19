@@ -123,7 +123,7 @@
         {#if running}
             <span class="text-sm text-textcolor" data-easy-var-count-progress>{asking ? '저장된 채팅에 든 값을 서버에서 읽는 중…' : `작품 ${done} / ${total}개 보는 중…`}</span>
         {:else if failed}
-            <span class="text-sm text-red-400" data-easy-var-count-failed>채팅에 든 값을 읽지 못해 세지 못했습니다: {failed}</span>
+            <span class="text-sm text-draculared" data-easy-var-count-failed>채팅에 든 값을 읽지 못해 세지 못했습니다: {failed}</span>
         {:else if stopped}
             <span class="text-sm text-textcolor2" data-easy-var-count-progress>멈췄습니다. 센 것은 버렸습니다.</span>
         {/if}

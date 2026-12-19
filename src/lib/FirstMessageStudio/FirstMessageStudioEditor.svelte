@@ -2,7 +2,8 @@
     import { onDestroy } from 'svelte'
     import type { character as Character } from 'src/ts/storage/database.svelte'
     import { getCurrentLocale } from 'src/lang'
-    import { requestChatData } from 'src/ts/process/request/request'
+    import { requestChatDataAtFirstMessage as requestChatData } from 'src/ts/easyMode/helperPlaces' // bangju: 이 화면의 요청은 사용자가 고른 모델로(고르지 않았으면 전과 똑같이). 모델에 가는 글은 그대로
+    import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju: 이 화면에 쓸 모델 고르기
     import { downloadFile, saveAsset } from 'src/ts/globalApi.svelte'
     import { selectFileByDom } from 'src/ts/util'
     import {
@@ -571,6 +572,7 @@
                         </label>
                         <button type="button" data-studio-ai-translate disabled={translating || translationSource === translationTarget} onclick={translateStudio}>{translating ? '번역 중…' : '프로젝트 전체 번역'}</button>
                         {#if translationMessage}<p>{translationMessage}</p>{/if}
+                        <EasyHelperPlace place="firstMessage" disabled={translating} /><!-- bangju: 이 화면에 쓸 모델 고르기 -->
                     </section>
                 {/if}
 

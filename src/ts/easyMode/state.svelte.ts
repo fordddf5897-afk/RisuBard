@@ -5,7 +5,7 @@ import { writable } from 'svelte/store'
 import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedStore, type MenuDef } from '../stores.svelte'
 import { isNodeServer } from '../platform'
 import { startStartupWatch } from './startupWatch'
-import { cleanHelperId } from './helperModel'
+import { cleanHelperId, cleanHelperPlaces, type HelperPlace } from './helperModel'
 
 // 방주: 들어갈 때 얼마나 받았는지 보여 준다(지켜보기만 한다: startupWatch.ts). 이 파일은 앱의 코드가 처음 실행될 때
 // 함께 실행되므로(App.svelte가 불러온다), 앱이 저장 자료를 읽기 시작하기 전에 켜진다.
@@ -50,6 +50,11 @@ export interface EasyPrefs {
     handleY: number
     /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
     helperModel: string
+    /**
+     * 방주(g37): the model chosen on each of RisuBard's own screens that ask a model for something
+     * (페르소나 빌더 · 로어 빌더 · 첫 메시지 스튜디오의 번역 · 로어 분석). '' = follow the AI helper default. See helperModel.ts.
+     */
+    helperAt: Record<HelperPlace, string>
 }
 
 export const defaultEasyPrefs: EasyPrefs = {
@@ -63,7 +68,10 @@ export const defaultEasyPrefs: EasyPrefs = {
     topButtons: 'right',
     handleY: 0.5,
     helperModel: '',
+    helperAt: { persona: '', lore: '', firstMessage: '', loreAnalysis: '' },
 }
+/** The defaults as a value of its own (the settings are changed in place: the defaults themselves must not be). */
+const freshDefaults = (): EasyPrefs => ({ ...defaultEasyPrefs, helperAt: { ...defaultEasyPrefs.helperAt } })
 
 /** The handle stays on the screen: between 12% and 88% of its height (the middle when the kept value is broken). */
 export function clampHandleY(value: unknown): number {
@@ -73,7 +81,7 @@ export function clampHandleY(value: unknown): number {
 }
 
 export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
-    if (!raw) return { ...defaultEasyPrefs }
+    if (!raw) return freshDefaults()
     try {
         const value = JSON.parse(raw) as Partial<EasyPrefs>
         const every = Number(value.illustrateEvery)
@@ -88,9 +96,10 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
             handleY: clampHandleY(value.handleY),
             helperModel: cleanHelperId(value.helperModel),
+            helperAt: cleanHelperPlaces(value.helperAt),
         }
     } catch {
-        return { ...defaultEasyPrefs }
+        return freshDefaults()
     }
 }
 
@@ -98,7 +107,7 @@ function readPrefs(): EasyPrefs {
     try {
         return parseEasyPrefs(localStorage.getItem(PREFS_KEY))
     } catch {
-        return { ...defaultEasyPrefs }
+        return freshDefaults()
     }
 }
 

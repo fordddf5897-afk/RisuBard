@@ -3,7 +3,7 @@ import { DBState } from 'src/ts/stores.svelte'
 import type { ModelBindingTarget } from 'src/ts/process/request/modelPresetBinding'
 import { easyHelper, easyPrefs } from './state.svelte'
 import { getModelInfo } from 'src/ts/model/modellist'
-import { helperChoice, helperMode, helperOptions, helperRefusal, helperTarget, type HelperChoice, type HelperOption, type LegacyNames, type ModelLock, type PresetLike } from './helperModel'
+import { helperChoice, helperMode, helperOptions, helperRefusal, helperTarget, placeChoice, placeOptions, type HelperChoice, type HelperOption, type HelperPlace, type LegacyNames, type ModelLock, type PlaceChoice, type PresetLike } from './helperModel'
 
 const presetsNow = (): PresetLike[] => (DBState.db?.modelPresets ?? []) as PresetLike[]
 export const lockNow = (): ModelLock => {
@@ -32,3 +32,11 @@ export function helperForRequest(here?: string): { target: ModelBindingTarget; m
     const target = helperTarget(choice)
     return target ? { target, mode: helperMode(choice), refusal: '' } : { target: null, mode: 'submodel', refusal: helperRefusal(choice) }
 }
+
+// ---- RisuBard's own screens (g37): see helperModel.ts ----
+/** What a request of that screen would use now. */
+export const placeNow = (place: HelperPlace): PlaceChoice => placeChoice(easyPrefs.helperModel, easyPrefs.helperAt?.[place] ?? '', presetsNow(), lockNow(), legacyNow())
+/** What the AI helper default comes to for these screens (the first line of their pickers). */
+export const placeDefaultNow = (): PlaceChoice => placeChoice(easyPrefs.helperModel, '', presetsNow(), lockNow(), legacyNow())
+export const placeOptionsNow = (): HelperOption[] => placeOptions(presetsNow(), lockNow(), placeDefaultNow(), legacyNow())
+

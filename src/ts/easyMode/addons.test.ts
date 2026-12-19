@@ -154,6 +154,24 @@ describe('the top row buttons setting', () => {
     })
 })
 
+describe('the models chosen for RisuBard\'s own screens (g37)', () => {
+    const none = { persona: '', lore: '', firstMessage: '', loreAnalysis: '' }
+    test('nothing is chosen until something is; what is kept is read back for the four screens only', () => {
+        expect(parseEasyPrefs(null).helperAt).toEqual(none)
+        expect(parseEasyPrefs('{}').helperAt).toEqual(none)
+        expect(parseEasyPrefs('not json').helperAt).toEqual(none)
+        expect(parseEasyPrefs('{"helperAt":{"persona":"p-1","lore":"@legacy","firstMessage":"@as-before","loreAnalysis":7,"other":"x"}}').helperAt)
+            .toEqual({ persona: 'p-1', lore: '@legacy', firstMessage: '@as-before', loreAnalysis: '' })
+        expect(parseEasyPrefs('{"helperAt":"x","helperModel":"p-9"}')).toMatchObject({ helperModel: 'p-9', helperAt: none })
+    })
+    test('each reading gives a value of its own: changing one does not change the defaults or another reading', () => {
+        const first = parseEasyPrefs(null)
+        first.helperAt.persona = 'p-1'
+        expect(parseEasyPrefs(null).helperAt.persona).toBe('')
+        expect(parseEasyPrefs('broken').helperAt.persona).toBe('')
+    })
+})
+
 describe('several at once', () => {
     test('a list takes all of the ids, or loses all of them, and keeps its order', () => {
         const before = ['a', 'b']

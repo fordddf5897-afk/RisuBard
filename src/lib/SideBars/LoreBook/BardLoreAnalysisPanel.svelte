@@ -65,6 +65,7 @@
         stopBardLoreAnalysisJob,
         type BardLoreAnalysisJobTarget,
     } from 'src/ts/lorebook/bardLoreAnalysisRunner.svelte'
+    import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju: 이 화면에 쓸 모델 고르기
 
     interface Props {
         /** Owner of the saved run. Analysis keeps running for it after this panel closes. */
@@ -871,6 +872,7 @@
                             <option value="all">{language.lorebookWorkspace.bardAnalyzeAll}</option>
                         </select>
                     </label>
+                    <EasyHelperPlace place="loreAnalysis" disabled={analyzing} /><!-- bangju: 이 화면에 쓸 모델 고르기 -->
                     {#if planning}
                         <p class="status-line">{language.lorebookWorkspace.bardAnalysisPlanning}</p>
                     {:else if plan}

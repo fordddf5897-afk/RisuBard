@@ -154,7 +154,7 @@ async function executeJob(
     }
 
     try {
-        const { requestChatData } = await import('src/ts/process/request/request')
+        const { requestChatDataAtLoreAnalysis: requestChatData } = await import('src/ts/easyMode/helperPlaces') // bangju: 이 화면의 요청은 사용자가 고른 모델로(고르지 않았으면 전과 똑같이). 모델에 가는 글은 그대로
         for (;;) {
             if (controller.signal.aborted || !ownsRun()) break
             const reconciled = reconcile(next)

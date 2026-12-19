@@ -207,6 +207,9 @@
     // 어떤 파일로 할지는 이 화면 안의 상자에서 고른다(RisuBard의 고르는 창은 "선택된 캐릭터"가 있어야 그려지고,
     // 공용 고르는 창은 긴 글을 줄바꿈하지 않아 글이 삐져나왔다). 파일은 바깥 페이지·팝업 없이 넘긴다(cardExportRun.ts).
     const exportBlocked = $derived(exportRefusal(chara?.license))
+    // 방주(g37): 내보낼 수 없는 작품의 버튼은 흐리게 보이되 눌린다 — 누르면 까닭이 화면에 나온다.
+    // (g36까지는 버튼이 꺼져 있고 까닭은 마우스를 올렸을 때 뜨는 글에만 있어서, 그냥 죽은 버튼으로 보였다. 2026-12-19 사용자)
+    let exportWhy = $state(false)
     let exportOpen = $state(false)
     let exporting = $state('')
     let exportLine = $state('')
@@ -444,7 +447,7 @@
                 <div class="mt-2 flex flex-wrap items-center gap-1.5" data-easy-work-addons>
                     <!-- 방주: 이 작품을 캐릭터 카드 파일로 내보낸다(RisuBard의 내보내기를 그대로 부른다: 형식을 고르는 창이 뜬다). -->
                     <button type="button" class="inline-flex items-center gap-1 rounded-full border border-darkborderc bg-darkbg px-2.5 py-0.5 text-xs text-textcolor2 hover:border-borderc hover:text-textcolor disabled:opacity-50"
-                        disabled={Boolean(exportBlocked)} aria-expanded={exportOpen} title={exportBlocked || '이 작품을 캐릭터 카드 파일(CHARX · PNG · JSON)로 내보냅니다. 어떤 파일로 할지는 아래에 열리는 상자에서 고릅니다. 작품은 바뀌지 않습니다.'} data-easy-work-export onclick={() => { exportOpen = !exportOpen; if (!exportOpen && !exporting) exportLine = '' }}>
+                        class:opacity-50={Boolean(exportBlocked)} aria-disabled={Boolean(exportBlocked)} aria-expanded={exportBlocked ? exportWhy : exportOpen} title={exportBlocked || '이 작품을 캐릭터 카드 파일(CHARX · PNG · JSON)로 내보냅니다. 어떤 파일로 할지는 아래에 열리는 상자에서 고릅니다. 작품은 바뀌지 않습니다.'} data-easy-work-export onclick={() => { if (exportBlocked) { exportWhy = !exportWhy; return } exportOpen = !exportOpen; if (!exportOpen && !exporting) exportLine = '' }}>
                         <DownloadIcon size={12} class="shrink-0" />
                         카드 내보내기
                     </button>
@@ -475,6 +478,9 @@
                 </div>
 
                 <!-- 방주: 카드 내보내기. 종류의 이름은 짧게, 설명은 그 아래 줄에(줄바꿈된다. 옆으로 밀리지 않는다). -->
+                {#if exportBlocked && exportWhy}
+                    <p class="mt-2 break-words rounded-md border border-darkborderc bg-darkbg p-3 text-xs leading-relaxed text-draculared" role="status" data-easy-work-export-blocked>{exportBlocked} 작품에는 아무 문제가 없습니다.</p>
+                {/if}
                 {#if exportOpen && !exportBlocked}
                     <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-3 text-xs" data-easy-work-export-box>
                         <p class="break-words text-textcolor2" data-easy-work-export-asks>{exportAsks}</p>

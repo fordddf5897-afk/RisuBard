@@ -381,17 +381,30 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-work-export-close]');
     await sleep(300);
 
-    // a bot under a licence that forbids it: the button is there but cannot be pressed, and says why (the same rule as RisuBard's classic screen)
+    // a bot under a licence that forbids it: the same rule as RisuBard's classic screen, which shows no export button for it.
+    // (g37) The button is there, faded. Pressing it exports nothing and says why ON THE SCREEN. Until g36 it could not be pressed
+    // and the reason was only in the text that appears when the pointer rests on it, so it looked like a dead button (2026-12-19, the user).
     await press('button[aria-label="뒤로"]');
     await until(() => page.$('[data-easy-work-card]'), 8000);
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0004')).click());
     await until(() => page.$('[data-easy-work-export]'), 8000);
     await sleep(300);
-    const barred = await page.$eval('[data-easy-work-export]', item => `${item.disabled} / ${item.title}`);
+    const REFUSED = '만든 사람이 건 라이선스(CC BY-NC-ND 4.0) 때문에 내보낼 수 없습니다. 기존 화면에서도 같은 규칙입니다.';
+    const barredLook = () => page.$eval('[data-easy-work-export]', item => ({ disabled: item.disabled, marked: item.getAttribute('aria-disabled'), faded: getComputedStyle(item).opacity, title: item.title, open: item.getAttribute('aria-expanded') }));
+    const whyShown = () => page.$eval('[data-easy-work-export-blocked]', item => item.textContent.trim()).catch(() => null);
+    const barred = await barredLook();
+    const whyBefore = await whyShown();
     await press('[data-easy-work-export]');
-    await sleep(800);
-    ok('a bot whose maker set a licence that forbids exporting cannot be exported here either, and the button says why', barred === 'true / 만든 사람이 건 라이선스(CC BY-NC-ND 4.0) 때문에 내보낼 수 없습니다. 기존 화면에서도 같은 규칙입니다.'
-        && !(await exportBox()), barred);
+    await sleep(600);
+    const whyAfter = await whyShown();
+    const barredOpen = await barredLook();
+    const boxWhenBarred = await exportBox();
+    await press('[data-easy-work-export]');
+    await sleep(400);
+    ok('a bot whose maker set a licence that forbids exporting cannot be exported here either: the button is faded, pressing it opens no export box and shows the reason on the screen (pressing again puts the reason away)',
+        barred.disabled === false && barred.marked === 'true' && barred.faded === '0.5' && barred.title === REFUSED && barred.open === 'false' && whyBefore === null
+        && whyAfter === `${REFUSED} 작품에는 아무 문제가 없습니다.` && barredOpen.open === 'true' && !boxWhenBarred && (await whyShown()) === null,
+        `${JSON.stringify(barred)} / ${whyBefore} / ${whyAfter} / ${JSON.stringify(boxWhenBarred)} / ${await whyShown()}`);
     await press('button[aria-label="뒤로"]');
     await until(() => page.$('[data-easy-work-card]'), 8000);
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-work-card]')].find(card => card.textContent.includes('Bot 0001')).click());

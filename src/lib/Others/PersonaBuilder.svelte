@@ -8,7 +8,8 @@
     import DraftSplitHandle from 'src/lib/UI/GUI/DraftSplitHandle.svelte'
     import { persistElementHeight } from 'src/ts/gui/resizableSize'
     import { getModuleLorebooksWithSources } from 'src/ts/process/modules'
-    import { requestChatData } from 'src/ts/process/request/request'
+    import { requestChatDataAtPersona as requestChatData } from 'src/ts/easyMode/helperPlaces' // bangju: 이 화면의 요청은 사용자가 고른 모델로(고르지 않았으면 전과 똑같이). 모델에 가는 글은 그대로
+    import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju: 이 화면에 쓸 모델 고르기
     import {
         DEFAULT_PERSONA_BUILDER_TASK_PROMPT,
         buildPersonaBuilderMessages,
@@ -275,6 +276,8 @@
                 <p>{copy.noCharacterContext}</p>
             {/if}
         </fieldset>
+
+        <EasyHelperPlace place="persona" disabled={generating} /><!-- bangju: 이 화면에 쓸 모델 고르기 -->
 
         <section class="builder-section">
             <label for="persona-builder-instruction">{copy.instructionLabel}</label>

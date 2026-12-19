@@ -111,3 +111,99 @@ export function helperLine(choice: HelperChoice): string {
 }
 
 export const cleanHelperId = (value: unknown): string => (typeof value === 'string' && value.length <= 200 ? value : '')
+
+// ---- RisuBard의 화면들 (g37) ----
+// RisuBard에는 모델에게 따로 부탁하는 화면이 넷 더 있다: 페르소나 빌더, 로어 빌더, 첫 메시지 스튜디오의 번역, 로어 분석.
+// 넷 다 "열려 있는 채팅의 주 모델"로만 보내게 되어 있어서, 초안 하나 받는 데에도 가장 비싼 모델이 쓰였다(2026-12-19 사용자).
+// 이 화면들도 AI 도우미 모델을 따르게 하고, 화면마다 따로 고를 수 있게 한다.
+//   · 화면에서 고른 것이 있으면 그것(이 기기에 기억한다).
+//   · 없으면 AI 도우미 기본값.
+//   · 기본값도 없으면 **전과 똑같이** 보낸다(열려 있는 채팅의 주 모델). 방주의 제 일들은 "고르지 않으면 보내지 않는다"이지만,
+//     이 화면들은 방주가 생기기 전부터 쓰이던 것이라 아무것도 고르지 않은 사람에게는 아무것도 달라지지 않아야 한다.
+//   · 화면에서 "전과 같이"를 고를 수도 있다(기본값은 두고 이 화면만 전처럼).
+//   · 골라 둔 모델을 쓸 수 없게 됐으면(프리셋이 지워짐 등) 보내지 않고 까닭을 말한다. 말없이 다른 모델로 보내지 않는다.
+// 모델에 가는 글은 건드리지 않는다. 어느 모델이 받는지만 바뀐다.
+export type HelperPlace = 'persona' | 'lore' | 'firstMessage' | 'loreAnalysis'
+export const HELPER_PLACES: readonly HelperPlace[] = ['persona', 'lore', 'firstMessage', 'loreAnalysis']
+export const HELPER_PLACE_NAMES: Record<HelperPlace, string> = {
+    persona: '페르소나 빌더',
+    lore: '로어 빌더',
+    firstMessage: '첫 메시지 스튜디오의 번역',
+    loreAnalysis: '로어 분석',
+}
+/** The choice "as this screen did before": the main model of the chat that is open. */
+export const HELPER_AS_BEFORE = '@as-before'
+export const AS_BEFORE_NAME = '전과 같이 (열려 있는 채팅의 주 모델)'
+
+export interface PlaceChoice {
+    /** 'as-before': the request is not touched at all. 'gone': a model was chosen but cannot be used now; nothing is sent. */
+    kind: 'preset' | 'legacy' | 'legacy-main' | 'as-before' | 'gone'
+    id: string
+    name: string
+    /** Chosen on this screen, taken from the AI helper default, forced by the app's lock, or nothing chosen anywhere. */
+    from: 'here' | 'default' | 'lock' | 'none'
+}
+
+/** Which model a request of one of RisuBard's screens goes to. `placeId`: chosen on that screen ('' = follow the default). */
+export function placeChoice(defaultId: string, placeId: string, presets: readonly PresetLike[], lock: ModelLock, legacy?: LegacyNames): PlaceChoice {
+    if (placeId === HELPER_AS_BEFORE) return { kind: 'as-before', id: HELPER_AS_BEFORE, name: AS_BEFORE_NAME, from: 'here' }
+    // (the default itself cannot be "as before": that is what no default means)
+    const base = defaultId === HELPER_AS_BEFORE ? '' : defaultId
+    // Nothing chosen anywhere: exactly as before, whatever the app's lock says.
+    if (!placeId && !base) return { kind: 'as-before', id: '', name: AS_BEFORE_NAME, from: 'none' }
+    const choice = helperChoice(base, placeId, presets, lock, legacy)
+    if (choice.kind === 'none') return { kind: 'gone', id: '', name: '', from: placeId ? 'here' : 'default' }
+    return { kind: choice.kind, id: choice.id, name: choice.name, from: choice.from === 'none' ? 'default' : choice.from }
+}
+
+/** What to hand to the app's request, and as which of its two kinds. null: the request is left as it is ('as-before') or not sent ('gone'). */
+export function placeTarget(choice: PlaceChoice): { target: ModelBindingTarget; mode: 'model' | 'submodel' } | null {
+    if (choice.kind === 'preset') {
+        return { target: { useModelPreset: true, subUseModelPreset: true, modelBinding: { main: choice.id, sub: choice.id, separateAux: false, aux: {} } }, mode: 'submodel' }
+    }
+    if (choice.kind === 'legacy') return { target: { useModelPreset: false, subUseModelPreset: false }, mode: 'submodel' }
+    if (choice.kind === 'legacy-main') return { target: { useModelPreset: false, subUseModelPreset: false }, mode: 'model' }
+    return null
+}
+
+export const PLACE_MODEL_GONE = '이 화면에 골라 둔 모델을 지금은 쓸 수 없습니다(모델 프리셋이 지워졌거나 앱의 모델 모드 고정과 맞지 않습니다). 바로 위에서 다시 골라 주세요.'
+export const PLACE_DEFAULT_GONE = 'AI 도우미 기본값으로 골라 둔 모델을 지금은 쓸 수 없습니다(모델 프리셋이 지워졌거나 앱의 모델 모드 고정과 맞지 않습니다). 바로 위에서 이 화면에 쓸 모델을 고르거나, 간편 모드 설정의 AI 도우미 모델을 다시 골라 주세요.'
+
+/** Why nothing is sent; '' when the request goes out. */
+export function placeRefusal(choice: PlaceChoice): string {
+    if (choice.kind !== 'gone') return ''
+    return choice.from === 'here' ? PLACE_MODEL_GONE : PLACE_DEFAULT_GONE
+}
+
+/** The choices of a screen's picker. `defaultChoice`: what the AI helper default comes to now (placeChoice with no placeId). */
+export function placeOptions(presets: readonly PresetLike[], lock: ModelLock, defaultChoice: PlaceChoice, legacy?: LegacyNames): HelperOption[] {
+    const first: HelperOption = {
+        value: '',
+        label: defaultChoice.from === 'none' ? 'AI 도우미 기본값 (아직 고르지 않음 → 전과 같이 주 모델)'
+            : defaultChoice.kind === 'gone' ? 'AI 도우미 기본값 (지금은 쓸 수 없음)'
+            : `AI 도우미 기본값: ${defaultChoice.name}`,
+    }
+    const options = [first]
+    if (lock !== 'legacy') options.push(...presets.map((preset) => ({ value: preset.id, label: presetName(preset) })))
+    if (lock !== 'preset') {
+        options.push({ value: HELPER_LEGACY, label: legacyName('legacy', legacy) })
+        options.push({ value: HELPER_LEGACY_MAIN, label: legacyName('legacy-main', legacy) })
+    }
+    options.push({ value: HELPER_AS_BEFORE, label: AS_BEFORE_NAME })
+    return options
+}
+
+/** "쓰는 모델: …" under a screen's picker. */
+export function placeLine(choice: PlaceChoice): string {
+    if (choice.kind === 'gone') return placeRefusal(choice)
+    if (choice.kind === 'as-before') return choice.from === 'none' ? '쓰는 모델: 전과 같이 열려 있는 채팅의 주 모델 — AI 도우미 모델을 아직 고르지 않았습니다.' : '쓰는 모델: 전과 같이 열려 있는 채팅의 주 모델'
+    if (choice.from === 'lock') return `쓰는 모델: ${choice.name} — 앱이 "레거시 모델 모드 고정"이라 모델 프리셋을 쓰지 않습니다.`
+    return `쓰는 모델: ${choice.name}${choice.from === 'default' ? ' (AI 도우미 기본값)' : ''}`
+}
+
+/** The kept choices of the screens, cleaned: the four known screens, each a short text ('' when missing or broken). */
+export function cleanHelperPlaces(value: unknown): Record<HelperPlace, string> {
+    const kept = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+    return { persona: cleanHelperId(kept.persona), lore: cleanHelperId(kept.lore), firstMessage: cleanHelperId(kept.firstMessage), loreAnalysis: cleanHelperId(kept.loreAnalysis) }
+}
+
