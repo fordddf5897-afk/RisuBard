@@ -13,7 +13,7 @@ import type { character } from 'src/ts/storage/database.svelte'
 import { exportCharacterCard } from 'src/ts/characterCards'
 import { VirtualWriter } from 'src/ts/globalApi.svelte'
 import { alertStore } from 'src/ts/stores.svelte'
-import { exportFileName, type ExportKind } from './cardExport'
+import { JSON_TOO_LONG, assetHexKey, exportFileName, leanCopy, type ExportKind } from './cardExport'
 
 /** Gathers the pieces of the file as they are; knows whether the export reached its end. */
 class Gathering extends VirtualWriter {
@@ -66,12 +66,21 @@ export async function exportCardHere(copy: character, kind: ExportKind, onStep: 
     const sink = new Gathering((bytes) => onStep(step, percent, bytes))
     // exportCharacterCard catches what goes wrong inside and shows its own error window instead of throwing;
     // so whether it went well is read from "did the file reach its end" (and, for JSON, "is that window up").
+    // "JSON · 에셋 빼고": the extra pictures are taken out of the copy first (the work itself is not touched).
+    if (kind.lean) copy = leanCopy(copy)
     await exportCharacterCard(copy, kind.type, {
         spec: kind.spec,
         writer: sink,
         onProgress: (words, share) => { step = words; percent = share; onStep(step, percent, sink.bytes) },
     })
-    const failedWindow = get(alertStore).type === 'error'
+    const alertNow = get(alertStore)
+    const failedWindow = alertNow.type === 'error'
+    // JSON: the text got too long for the browser (the assets were bigger than could be known beforehand). RisuBard's window
+    // shows a stack trace for it; it is taken down and the reason is said in plain words instead.
+    if (kind.type === 'json' && failedWindow && /Invalid string length/i.test(String(alertNow.msg ?? ''))) {
+        alertStore.set({ type: 'none', msg: '' })
+        return failed(JSON_TOO_LONG, false)
+    }
     if (kind.type === 'json') {
         // JSON is handed over by RisuBard itself (an ordinary download, which works everywhere), under its own name
         return failedWindow ? failed('', true) : done('', 0)
@@ -83,3 +92,29 @@ export async function exportCardHere(copy: character, kind: ExportKind, onStep: 
     catch (error) { return failed(`파일을 브라우저에 넘기지 못했습니다: ${error instanceof Error ? error.message : String(error)}`, false) }
     return done(fileName, sink.bytes)
 }
+
+/**
+ * Asks the server how big the given stored files are together (sizes only; nothing is read). null when it cannot be told
+ * (an older server, no connection): the caller then does not block anything.
+ */
+export async function askAssetBytes(paths: readonly string[]): Promise<{ bytes: number; known: number; byExt: Record<string, number> } | null> {
+    const keys = paths.map(assetHexKey)
+    let bytes = 0
+    let known = 0
+    const byExt: Record<string, number> = {}
+    try {
+        for (let at = 0; at < keys.length; at += 300) {
+            const response = await fetch('/api/bangju/asset-bytes', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keys: keys.slice(at, at + 300) }) })
+            if (!response.ok) return null
+            const answer = await response.json() as { bytes?: unknown; known?: unknown; byExt?: unknown }
+            if (typeof answer.bytes !== 'number' || typeof answer.known !== 'number') return null
+            bytes += answer.bytes
+            known += answer.known
+            if (answer.byExt && typeof answer.byExt === 'object') {
+                for (const [ext, size] of Object.entries(answer.byExt as Record<string, unknown>)) if (typeof size === 'number') byExt[ext] = (byExt[ext] ?? 0) + size
+            }
+        }
+    } catch { return null }
+    return { bytes, known, byExt }
+}
+

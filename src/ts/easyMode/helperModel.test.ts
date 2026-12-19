@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { HELPER_LEGACY, HELPER_MODEL_GONE, HELPER_NEEDS_MODEL, LEGACY_NAME, cleanHelperId, helperChoice, helperLine, helperOptions, helperRefusal, helperTarget } from './helperModel'
+import { HELPER_LEGACY, HELPER_LEGACY_MAIN, HELPER_MODEL_GONE, HELPER_NEEDS_MODEL, LEGACY_MAIN_NAME, LEGACY_NAME, cleanHelperId, helperChoice, helperLine, helperMode, helperOptions, helperRefusal, helperTarget, legacyName } from './helperModel'
 
 const presets = [{ id: 'p1', name: 'Gemini Flash' }, { id: 'p2', name: ' Claude ' }, { id: 'p3' }]
 
@@ -54,7 +54,7 @@ describe('the model the AI helper uses (introductions, cast, name translation)',
     test('the choices of the pickers', () => {
         expect(helperOptions(presets, 'none', null)).toEqual([
             { value: '', label: '고르지 않음' }, { value: 'p1', label: 'Gemini Flash' }, { value: 'p2', label: 'Claude' }, { value: 'p3', label: '(이름 없는 프리셋)' },
-            { value: HELPER_LEGACY, label: LEGACY_NAME },
+            { value: HELPER_LEGACY, label: LEGACY_NAME }, { value: HELPER_LEGACY_MAIN, label: LEGACY_MAIN_NAME },
         ])
         expect(helperOptions(presets, 'preset', null).map((option) => option.value)).toEqual(['', 'p1', 'p2', 'p3'])
         expect(helperOptions(presets, 'none', helperChoice('p1', '', presets, 'none'))[0]).toEqual({ value: '', label: '기본값: Gemini Flash' })
@@ -66,5 +66,56 @@ describe('the model the AI helper uses (introductions, cast, name translation)',
         expect(cleanHelperId(5)).toBe('')
         expect(cleanHelperId('x'.repeat(201))).toBe('')
         expect(cleanHelperId(undefined)).toBe('')
+    })
+})
+
+describe('AI helper model: the app\'s old-way main and sub models (g36)', () => {
+    const presets = [{ id: 'p1', name: '프리셋 가' }, { id: 'p2', name: '프리셋 나' }]
+    const legacy = { main: '[PM] gemini-4-argon (Vertex AI 2)', sub: '[PM] gemini-3.8-flash (Vertex AI 2)' }
+
+    test('names the two old-way choices with the model each means now', () => {
+        expect(legacyName('legacy', legacy)).toBe(`${LEGACY_NAME} · [PM] gemini-3.8-flash (Vertex AI 2)`)
+        expect(legacyName('legacy-main', legacy)).toBe(`${LEGACY_MAIN_NAME} · [PM] gemini-4-argon (Vertex AI 2)`)
+        expect(legacyName('legacy-main', { main: '  ', sub: '' })).toBe(LEGACY_MAIN_NAME)
+        expect(legacyName('legacy')).toBe(LEGACY_NAME)
+    })
+    test('the old-way main model can be chosen, and is asked for as the main model', () => {
+        const choice = helperChoice(HELPER_LEGACY_MAIN, '', presets, 'none', legacy)
+        expect(choice).toEqual({ kind: 'legacy-main', id: HELPER_LEGACY_MAIN, name: `${LEGACY_MAIN_NAME} · ${legacy.main}`, from: 'default', gone: false })
+        expect(helperTarget(choice)).toEqual({ useModelPreset: false, subUseModelPreset: false })
+        expect(helperMode(choice)).toBe('model')
+        expect(helperRefusal(choice)).toBe('')
+    })
+    test('every other choice is asked for as the sub model', () => {
+        expect(helperMode(helperChoice(HELPER_LEGACY, '', presets, 'none', legacy))).toBe('submodel')
+        expect(helperMode(helperChoice('p1', '', presets, 'none', legacy))).toBe('submodel')
+        expect(helperMode(helperChoice('', '', presets, 'none', legacy))).toBe('submodel')
+    })
+    test('offers presets first, then the two old-way models', () => {
+        expect(helperOptions(presets, 'none', null, legacy)).toEqual([
+            { value: '', label: '고르지 않음' },
+            { value: 'p1', label: '프리셋 가' },
+            { value: 'p2', label: '프리셋 나' },
+            { value: HELPER_LEGACY, label: `${LEGACY_NAME} · ${legacy.sub}` },
+            { value: HELPER_LEGACY_MAIN, label: `${LEGACY_MAIN_NAME} · ${legacy.main}` },
+        ])
+    })
+    test('fixed to the old way: presets are not offered, either old-way model can be chosen, and nothing chosen goes to the sub model', () => {
+        expect(helperOptions(presets, 'legacy', null, legacy).map((option) => option.value)).toEqual(['', HELPER_LEGACY, HELPER_LEGACY_MAIN])
+        expect(helperOptions(presets, 'legacy', null, legacy)[0].label).toBe(`고르지 않음 (${LEGACY_NAME}로 보냄)`)
+        expect(helperChoice(HELPER_LEGACY_MAIN, '', presets, 'legacy', legacy)).toMatchObject({ kind: 'legacy-main', from: 'default' })
+        expect(helperChoice('p1', HELPER_LEGACY_MAIN, presets, 'legacy', legacy)).toMatchObject({ kind: 'legacy-main', from: 'here' })
+        expect(helperChoice(HELPER_LEGACY, '', presets, 'legacy', legacy)).toMatchObject({ kind: 'legacy', from: 'default' })
+        expect(helperChoice('p1', '', presets, 'legacy', legacy)).toMatchObject({ kind: 'legacy', from: 'lock', name: `${LEGACY_NAME} · ${legacy.sub}` })
+        expect(helperChoice('', '', presets, 'legacy', legacy)).toMatchObject({ kind: 'legacy', from: 'lock' })
+    })
+    test('fixed to presets: neither old-way model is offered, and one kept from before counts as gone', () => {
+        expect(helperOptions(presets, 'preset', null, legacy).map((option) => option.value)).toEqual(['', 'p1', 'p2'])
+        expect(helperChoice(HELPER_LEGACY_MAIN, '', presets, 'preset', legacy)).toMatchObject({ kind: 'none', gone: true })
+    })
+    test('the on-the-spot picker names the default it follows, old-way models included', () => {
+        const followed = helperChoice(HELPER_LEGACY_MAIN, '', presets, 'none', legacy)
+        expect(helperOptions(presets, 'none', followed, legacy)[0]).toEqual({ value: '', label: `기본값: ${LEGACY_MAIN_NAME} · ${legacy.main}` })
+        expect(helperLine(followed)).toBe(`쓰는 모델: ${LEGACY_MAIN_NAME} · ${legacy.main} (기본값)`)
     })
 })

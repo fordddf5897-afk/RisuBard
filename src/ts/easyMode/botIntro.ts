@@ -165,6 +165,16 @@ export function readCastAnswer(answer: unknown): CastPerson[] {
     return people
 }
 
+/**
+ * (g36) A cast as text the user can edit by hand: one person a line, "name: note" (the name alone when there is no note).
+ * readCastAnswer reads it back the same way it reads a model's answer. Never sent to a model.
+ */
+export function castAsText(people: readonly CastPerson[]): string {
+    return people.map((person) => (person.note ? `${person.name}: ${person.note}` : person.name)).join('\n')
+}
+/** Said over the box in which a cast is edited by hand. */
+export const CAST_EDIT_HINT = '한 줄에 한 명씩 적습니다. "이름: 설명" 모양이고, 설명은 없어도 됩니다.'
+
 /** A cast as it is stored with a work: only well-formed people, within the limits. */
 export function cleanCast(value: unknown): CastPerson[] {
     if (!Array.isArray(value)) return []

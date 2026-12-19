@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import {
     EASY_META_KEY, filterWorks, firstLine, listStartSituations, listWorks, popularTags, readEasyMeta,
     recentlyPlayed, sortWorks, withEasyMeta, withStartTitle, HOME_SORTS, pressSort, sortArrow, sortEnd, type EasyCharacterLike,
+ startSituationText,
 } from './works'
 
 const char = (patch: Partial<EasyCharacterLike>): EasyCharacterLike => ({
@@ -127,3 +128,23 @@ describe('the sort buttons of the home', () => {
         expect(sortEnd('name', true)).toBe('가나다 거꾸로')
     })
 })
+
+describe('reading a whole start situation before starting (g36)', () => {
+    const bot = { name: '달빛 여관', nickname: '', firstMessage: '<p>첫 줄, {{user}}.</p><p>둘째 줄은 {{char}}의 말.</p>{{setvar::a::1}}<img src="x.png">', alternateGreetings: ['다른 시작\n\n\n\n넷째 줄', ''] } as never
+    test('the whole first message as plain text: line breaks kept, names put in, tags and script macros left out, pictures named', () => {
+        expect(startSituationText(bot, -1, { user: '나' })).toBe('첫 줄, 나.\n둘째 줄은 달빛 여관의 말.\n[이미지]')
+    })
+    test('an alternate greeting by its number; long runs of empty lines become one', () => {
+        expect(startSituationText(bot, 0, { user: '나' })).toBe('다른 시작\n\n넷째 줄')
+    })
+    test('nothing for a greeting that is empty or not there', () => {
+        expect(startSituationText(bot, 1, { user: '나' })).toBe('')
+        expect(startSituationText(bot, 7, { user: '나' })).toBe('')
+    })
+    test('it is not cut short the way the line in the list is', () => {
+        const long = { name: 'b', firstMessage: '가'.repeat(5000), alternateGreetings: [] } as never
+        expect(startSituationText(long, -1, { user: 'u' }).length).toBe(5000)
+        expect(listStartSituations(long, { user: 'u' })[0].description.length).toBe(90)
+    })
+})
+

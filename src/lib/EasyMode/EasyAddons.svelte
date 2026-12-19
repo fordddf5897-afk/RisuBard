@@ -8,7 +8,7 @@
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
     //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 버튼을 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
-    import { ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
@@ -441,6 +441,7 @@
     function openIntro(id: string) {
         if (intro?.busy || intro?.id === id) return
         intro = { id, asked: false, busy: false, text: '', error: '' }
+        introEdit = null
     }
     async function writeIntro(id: string) {
         const module = (DBState.db.modules ?? []).find((item) => item.id === id)
@@ -448,15 +449,41 @@
         const stopper = new AbortController()
         introStopper = stopper
         intro = { id, asked: true, busy: true, text: '', error: '' }
+        introEdit = null
         const outcome = await askModuleIntro($state.snapshot(module) as object, stopper.signal, easyIntro.namesOnly)
         // (stopped, or another one was asked for meanwhile: this answer is not shown)
         if (introStopper !== stopper || intro?.id !== id || !intro.busy) return
         intro = { id, asked: true, busy: false, text: outcome.ok ? outcome.text : '', error: outcome.ok ? '' : outcome.error }
     }
+    // 방주(g36): 손으로 고치기(연필 버튼). 모델이 쓴 소개글을 넣기 전에 고치거나, 모듈의 설명을 그 자리에서 고친다.
+    // 고친 글은 모델에게 가지 않는다. 모듈의 다른 내용(로어북, 정규식, 에셋)은 건드리지 않는다.
+    let introEdit = $state<{ text: string; note: string } | null>(null)
+    function keepIntroEdit() {
+        if (!introEdit || !intro || intro.busy) return
+        const text = introEdit.text.trim()
+        if (!text) { introEdit = { ...introEdit, note: '글이 비어 있습니다.' }; return }
+        intro = { ...intro, text }
+        introEdit = null
+    }
+    let descriptionEdit = $state<{ id: string; text: string } | null>(null)
+    async function saveDescription() {
+        const now = descriptionEdit
+        if (!now) return
+        const module = (DBState.db.modules ?? []).find((item) => item.id === now.id)
+        if (!module) { descriptionEdit = null; return }
+        const text = now.text.trim()
+        const before = module.description?.trim() ?? ''
+        if (text === before) { descriptionEdit = null; return }
+        if (!text && !await alertConfirm('이 모듈의 설명을 비웁니다. 모듈의 다른 내용은 그대로입니다. 비울까요?')) return
+        module.description = text
+        descriptionEdit = null
+        notifySuccess(text ? '모듈의 설명을 고쳤습니다.' : '모듈의 설명을 비웠습니다.')
+    }
     function dropIntro() {
         introStopper?.abort()
         introStopper = null
         intro = null
+        introEdit = null
     }
     async function useIntro() {
         const now = intro
@@ -845,7 +872,19 @@
             </div>
             {#if opened === row.module.id}
                 <div class="easy-addon-more" data-easy-addon-more data-easy-module-more>
-                    <p class="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-textcolor2" data-easy-module-description>{row.module.description?.trim() || '설명이 없습니다.'}</p>
+                    {#if descriptionEdit?.id === row.module.id}
+                        <!-- 방주(g36): 모듈의 설명을 그 자리에서 고치기 -->
+                        <textarea class="w-full rounded-md border border-darkborderc bg-bgcolor p-2 text-xs leading-relaxed text-textcolor" rows="6" aria-label="모듈 설명 고치기" data-easy-module-description-box bind:value={descriptionEdit.text}></textarea>
+                        <div class="mt-1 flex flex-wrap gap-2">
+                            <button type="button" class="easy-addon-action" data-easy-module-description-save onclick={saveDescription}>저장</button>
+                            <button type="button" class="easy-addon-action" data-easy-module-description-cancel onclick={() => { descriptionEdit = null }}>취소</button>
+                        </div>
+                    {:else}
+                        <div class="flex items-start gap-1">
+                            <p class="min-w-0 flex-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-textcolor2" data-easy-module-description>{row.module.description?.trim() || '설명이 없습니다.'}</p>
+                            <button type="button" class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-textcolor2 hover:bg-selected hover:text-textcolor" aria-label="{name} 설명 고치기" title="설명 고치기" data-easy-module-description-edit onclick={() => { descriptionEdit = { id: row.module.id, text: row.module.description ?? '' } }}><PencilIcon size={13} /></button>
+                        </div>
+                    {/if}
                     {#if intro?.id === row.module.id}
                         <div class="mt-2 rounded-md border border-darkborderc bg-darkbg p-2" data-easy-module-intro-box>
                             <!-- 어느 모델에게 부탁할지. 결과가 마음에 안 들면 여기서 바꾸고 "AI 소개글"을 다시 누른다(기본값은 간편 설정에서 정한다). -->
@@ -877,13 +916,24 @@
                                 </div>
                             {:else}
                                 <p class="text-xs text-textcolor2">모델이 쓴 소개글입니다. 아직 어디에도 넣지 않았습니다.</p>
+                                {#if introEdit}
+                                    <!-- 방주(g36): 넣기 전에 손으로 고치기 -->
+                                    <textarea class="mt-1 w-full rounded-md border border-darkborderc bg-bgcolor p-2 text-xs leading-relaxed text-textcolor" rows="6" aria-label="소개글 고치기" data-easy-module-intro-edit-box bind:value={introEdit.text}></textarea>
+                                    {#if introEdit.note}<p class="mt-1 text-xs text-draculared" role="status">{introEdit.note}</p>{/if}
+                                    <div class="mt-2 flex flex-wrap gap-2">
+                                        <button type="button" class="easy-addon-action" data-easy-module-intro-edit-keep onclick={keepIntroEdit}>고친 대로 두기</button>
+                                        <button type="button" class="easy-addon-action" data-easy-module-intro-edit-cancel onclick={() => { introEdit = null }}>취소</button>
+                                    </div>
+                                {:else}
                                 <p class="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed" data-easy-module-intro-text>{intro.text}</p>
                                 <div class="mt-2 flex flex-wrap gap-2">
                                     <button type="button" class="easy-addon-action" data-easy-module-intro-use onclick={useIntro}>설명 칸에 넣기</button>
+                                    <button type="button" class="easy-addon-action" data-easy-module-intro-edit onclick={() => { if (intro) introEdit = { text: intro.text, note: '' } }}><PencilIcon size={12} class="mr-1 inline" />고치기</button>
                                     <!-- 결과가 마음에 안 들 때: 위에서 모델을 바꾸고 다시 받는다(지금 보이는 답은 버려진다. 아직 어디에도 넣지 않은 답이다). -->
                                     <button type="button" class="easy-addon-action" disabled={noHelper} data-easy-module-intro-again onclick={() => writeIntro(row.module.id)}>다시 받기</button>
                                     <button type="button" class="easy-addon-action" data-easy-module-intro-drop onclick={dropIntro}>버리기</button>
                                 </div>
+                                {/if}
                             {/if}
                         </div>
                     {/if}

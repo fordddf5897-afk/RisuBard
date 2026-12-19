@@ -4,7 +4,7 @@
     // auto illustrations). The chat itself is the unchanged ChatScreen.
     import { untrack } from 'svelte'
     import {
-        ArrowLeftIcon, BookMarkedIcon, BookOpenIcon, BrushIcon, FolderOpenIcon, ListIcon, LoaderCircleIcon,
+        ArrowLeftIcon, BookMarkedIcon, BookOpenIcon, BrushIcon, FolderOpenIcon, HomeIcon, ListIcon, LoaderCircleIcon,
         PaletteIcon, PlusIcon, SaveIcon, SettingsIcon, UserRoundIcon, WandSparklesIcon, XIcon, ZapIcon,
     } from '@lucide/svelte'
     import { DBState, openPersonaManager, selectedCharID, settingsOpen } from 'src/ts/stores.svelte'
@@ -22,13 +22,15 @@
 
     interface Props {
         onBack: () => void
+        /** 방주: straight to the easy-mode home. */
+        onHome?: () => void
         onNewChat: () => void
         onOpenChats: () => void
         onOpenEditor: (tab: number) => void
         onOpenSettings: () => void
     }
 
-    let { onBack, onNewChat, onOpenChats, onOpenEditor, onOpenSettings }: Props = $props()
+    let { onBack, onHome, onNewChat, onOpenChats, onOpenEditor, onOpenSettings }: Props = $props()
 
     const chara = $derived($selectedCharID >= 0 ? DBState.db.characters[$selectedCharID] as character | undefined : undefined)
     const chat = $derived(chara?.chats?.[chara.chatPage])
@@ -96,6 +98,12 @@
         <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="뒤로" style:order={topLeft ? -2 : undefined} onclick={onBack}>
             <ArrowLeftIcon size={20} />
         </button>
+        <!-- 방주(g36): 홈 버튼. 뒤로 버튼 바로 옆. -->
+        {#if onHome}
+            <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="간편 모드 홈으로" title="홈으로" style:order={topLeft ? -2 : undefined} data-easy-go-home onclick={onHome}>
+                <HomeIcon size={20} />
+            </button>
+        {/if}
         {#if chara}
             <EasyImage src={chara.image} alt="" fallback={chara.name} className="h-9 w-9 shrink-0 rounded-full object-cover text-sm" />
             <div class="min-w-0 flex-1 leading-tight">

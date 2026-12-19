@@ -3,6 +3,7 @@
 // 간편 홈이 원래 이름 밑에 보여 주고, 검색에서 같이 찾는다. 못 받으면 번역 이름 없이 보여 준다.
 import { writable } from 'svelte/store'
 import { forageStorage } from 'src/ts/globalApi.svelte'
+import { sha256Digest } from 'src/ts/secureCrypto'
 import type { EasyWork } from './works'
 
 export interface TranslatedNames {
@@ -35,7 +36,9 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 export async function botIdOf(chaId: string): Promise<string> {
     const raw = typeof chaId === 'string' ? chaId.trim() : ''
     if (SAFE_ID.test(raw) || !raw) return raw
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw))
+    // (g36) 앱을 http:// 주소로 열면 브라우저에 crypto.subtle이 없다. 그때는 RisuBard가 쓰는 대체 계산(같은 값이 나온다)으로 간다.
+    // 고치기 전에는 여기서 "Cannot read properties of undefined (reading 'digest')"가 났다.
+    const digest = await sha256Digest(new TextEncoder().encode(raw))
     return 'character-' + [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 24)
 }
 

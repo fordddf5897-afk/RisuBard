@@ -12,14 +12,18 @@ import type { ModelBindingTarget } from 'src/ts/process/request/modelPresetBindi
 
 /** The choice "the app's own sub model, set the old way" (for apps that do not use model presets). */
 export const HELPER_LEGACY = '@legacy'
+/** The choice "the app's own main model, set the old way" (g36: so that a model a plugin provides as the main one can be used too). */
+export const HELPER_LEGACY_MAIN = '@legacy-main'
+/** What the app's old-way settings point at now, by the name the app shows ('' when not known). Shown beside the two old-way choices. */
+export interface LegacyNames { main: string; sub: string }
 
 export interface PresetLike { id: string; name?: string }
 /** RisuBard's "모델 모드 설정": every chat fixed to the old way, to presets, or free. */
 export type ModelLock = 'none' | 'legacy' | 'preset'
 
 export interface HelperChoice {
-    kind: 'preset' | 'legacy' | 'none'
-    /** The preset's id, HELPER_LEGACY, or '' */
+    kind: 'preset' | 'legacy' | 'legacy-main' | 'none'
+    /** The preset's id, HELPER_LEGACY, HELPER_LEGACY_MAIN, or '' */
     id: string
     name: string
     /** Chosen on the spot, taken from the default, forced by the app's lock, or not chosen at all. */
@@ -29,19 +33,31 @@ export interface HelperChoice {
 }
 
 export const LEGACY_NAME = '앱의 보조 모델 (레거시 설정)'
+export const LEGACY_MAIN_NAME = '앱의 주 모델 (레거시 설정)'
 const NONE: HelperChoice = { kind: 'none', id: '', name: '', from: 'none', gone: false }
 const presetName = (preset: PresetLike) => (preset.name ?? '').trim() || '(이름 없는 프리셋)'
+/** "앱의 보조 모델 (레거시 설정) · [PM] gemini-3.8-flash": the choice, and which model it means now (left out when not known). */
+export function legacyName(kind: 'legacy' | 'legacy-main', legacy?: LegacyNames): string {
+    const model = ((kind === 'legacy' ? legacy?.sub : legacy?.main) ?? '').trim()
+    return (kind === 'legacy' ? LEGACY_NAME : LEGACY_MAIN_NAME) + (model ? ` · ${model}` : '')
+}
+const legacyKind = (id: string): 'legacy' | 'legacy-main' | '' => (id === HELPER_LEGACY ? 'legacy' : id === HELPER_LEGACY_MAIN ? 'legacy-main' : '')
 
-/** Which model an AI helper request goes to. `hereId`: chosen on the spot ('' = follow the default). */
-export function helperChoice(defaultId: string, hereId: string, presets: readonly PresetLike[], lock: ModelLock): HelperChoice {
-    // The app is fixed to the old way: presets are not used at all, whatever was chosen.
-    if (lock === 'legacy') return { kind: 'legacy', id: HELPER_LEGACY, name: LEGACY_NAME, from: 'lock', gone: false }
+/** Which model an AI helper request goes to. `hereId`: chosen on the spot ('' = follow the default). `legacy`: what the old-way settings point at (for the names). */
+export function helperChoice(defaultId: string, hereId: string, presets: readonly PresetLike[], lock: ModelLock, legacy?: LegacyNames): HelperChoice {
     const picked = hereId || defaultId
-    if (!picked) return NONE
     const from = hereId ? 'here' : 'default'
-    if (picked === HELPER_LEGACY) {
+    const old = legacyKind(picked)
+    if (lock === 'legacy') {
+        // The app is fixed to the old way: presets are not used at all. One of the two old-way models can still be chosen;
+        // anything else (a preset, or nothing) goes to the old-way sub model, as before.
+        if (old) return { kind: old, id: picked, name: legacyName(old, legacy), from, gone: false }
+        return { kind: 'legacy', id: HELPER_LEGACY, name: legacyName('legacy', legacy), from: 'lock', gone: false }
+    }
+    if (!picked) return NONE
+    if (old) {
         // Fixed to presets: the old way cannot be used.
-        return lock === 'preset' ? { ...NONE, gone: true } : { kind: 'legacy', id: HELPER_LEGACY, name: LEGACY_NAME, from, gone: false }
+        return lock === 'preset' ? { ...NONE, gone: true } : { kind: old, id: picked, name: legacyName(old, legacy), from, gone: false }
     }
     const preset = presets.find((item) => item.id === picked)
     return preset ? { kind: 'preset', id: preset.id, name: presetName(preset), from, gone: false } : { ...NONE, gone: true }
@@ -52,19 +68,29 @@ export function helperTarget(choice: HelperChoice): ModelBindingTarget | null {
     if (choice.kind === 'preset') {
         return { useModelPreset: true, subUseModelPreset: true, modelBinding: { main: choice.id, sub: choice.id, separateAux: false, aux: {} } }
     }
-    if (choice.kind === 'legacy') return { useModelPreset: false, subUseModelPreset: false }
+    if (choice.kind === 'legacy' || choice.kind === 'legacy-main') return { useModelPreset: false, subUseModelPreset: false }
     return null
+}
+
+/** Which of the app's two request kinds carries it: the old-way main model is asked for as 'model', everything else as 'submodel'. */
+export function helperMode(choice: HelperChoice): 'model' | 'submodel' {
+    return choice.kind === 'legacy-main' ? 'model' : 'submodel'
 }
 
 export interface HelperOption { value: string; label: string }
 
 /** The choices of a picker. `followDefault`: the first line of the on-the-spot picker ("기본값: …"); null for the picker of the default itself. */
-export function helperOptions(presets: readonly PresetLike[], lock: ModelLock, followDefault: HelperChoice | null): HelperOption[] {
+export function helperOptions(presets: readonly PresetLike[], lock: ModelLock, followDefault: HelperChoice | null, legacy?: LegacyNames): HelperOption[] {
     const first: HelperOption = followDefault
         ? { value: '', label: followDefault.kind === 'none' ? '기본값 (아직 고르지 않음)' : `기본값: ${followDefault.name}` }
-        : { value: '', label: '고르지 않음' }
-    const options = [first, ...presets.map((preset) => ({ value: preset.id, label: presetName(preset) }))]
-    if (lock !== 'preset') options.push({ value: HELPER_LEGACY, label: LEGACY_NAME })
+        : { value: '', label: lock === 'legacy' ? `고르지 않음 (${LEGACY_NAME}로 보냄)` : '고르지 않음' }
+    const options = [first]
+    // Fixed to the old way: presets are not used, so they are not offered. Fixed to presets: the old way is not offered.
+    if (lock !== 'legacy') options.push(...presets.map((preset) => ({ value: preset.id, label: presetName(preset) })))
+    if (lock !== 'preset') {
+        options.push({ value: HELPER_LEGACY, label: legacyName('legacy', legacy) })
+        options.push({ value: HELPER_LEGACY_MAIN, label: legacyName('legacy-main', legacy) })
+    }
     return options
 }
 

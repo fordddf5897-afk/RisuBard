@@ -5,6 +5,7 @@
 import { requestChatData } from 'src/ts/process/request/request'
 import { introMessages, readIntroAnswer, type IntroMessage } from './moduleIntro'
 import { helperForRequest } from './helperModelNow'
+import { ONLY_THOUGHTS, stripThoughts } from './helperAnswer'
 
 /** `text` is the introduction when `ok`; otherwise `error` says why none came. */
 export interface IntroOutcome { ok: boolean; text: string; error: string }
@@ -22,10 +23,12 @@ export async function askSubModel(messages: readonly IntroMessage[], signal?: Ab
             useStreaming: false,
             noMultiGen: true,
             tools: [],
-        }, 'submodel', signal)
+        }, helper.mode, signal)
         if (answer.type !== 'success') return { ok: false, text: '', error: typeof answer.result === 'string' && answer.result ? answer.result : '모델이 답하지 않았습니다' }
-        const text = readIntroAnswer(answer.result)
-        return text ? { ok: true, text, error: '' } : { ok: false, text: '', error: '모델이 빈 답을 보냈습니다' }
+        // The model's thoughts (<Thoughts>…</Thoughts>) are not part of the answer.
+        const stripped = stripThoughts(answer.result)
+        const text = readIntroAnswer(stripped.text)
+        return text ? { ok: true, text, error: '' } : { ok: false, text: '', error: stripped.hadThoughts ? ONLY_THOUGHTS : '모델이 빈 답을 보냈습니다' }
     } catch (error) {
         return { ok: false, text: '', error: error instanceof Error ? error.message : String(error) }
     }

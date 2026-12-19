@@ -44,6 +44,9 @@ const SKIPPED = Symbol('skipped');      // 기다리던 화면이 모두 떠나�
 const envMs = (name, fallback) => { const value = Number(process.env[name]); return Number.isFinite(value) && value > 0 ? value : fallback; };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// 크기를 한 번에 물을 수 있는 에셋의 수(앱은 이보다 적게 나눠 묻는다)
+const BYTES_ASK_LIMIT = 600;
+
 function registerBangjuCoverRoutes(app, { sessionAuth, auth, kv, vips, dataRoot, logger }) {
     const directory = path.join(dataRoot, 'bangju', 'covers');
     // 시험용: 그림마다 줄이기 전에 이만큼 쉰다(느린 기계를 흉내 낸다).
@@ -294,6 +297,36 @@ function registerBangjuCoverRoutes(app, { sessionAuth, auth, kv, vips, dataRoot,
         res.set('Cache-Control', 'no-store').json({ states, waiting: wanted.size, perPictureMs: average(), where: makerOff ? 'here' : 'maker' });
     });
 
+    // 에셋 여러 개의 크기 합(읽기만, 크기만 본다: 파일을 열지 않는다). 간편 모드의 카드 내보내기가 "JSON 한 파일로 만들 수 있는
+    // 크기인지"를 미리 보는 데 쓴다(JSON은 에셋을 전부 글자로 바꿔 한 덩어리 글에 넣는데, 브라우저가 만들 수 있는 글의 길이에 한계가 있다).
+    // 열쇠는 작은 그림을 물을 때와 같은 모양(에셋 이름의 hex)이고, 'assets/'로 시작하는 것만 센다. 없는 에셋은 0으로 치고 몇 개를 알았는지 같이 알려 준다.
+    // 확장자별 합(byExt)도 같이 준다: 앱의 "그림 압축"은 png·jpg·gif·bmp만 줄이므로, 줄지 않는 것이 얼마인지 앱이 가릴 수 있게.
+    app.post('/api/bangju/asset-bytes', sessionAuth, (req, res) => {
+        const keys = (req.body || {}).keys;
+        if (typeof kv.size !== 'function' || !Array.isArray(keys) || keys.length > BYTES_ASK_LIMIT
+            || keys.some(key => typeof key !== 'string' || !/^(?:[0-9a-f]{2}){1,600}$/i.test(key))) {
+            return res.status(400).set('Cache-Control', 'no-store').json({ error: 'BANGJU_ASSET_BYTES', limit: BYTES_ASK_LIMIT });
+        }
+        const asked = new Set(keys.map(key => key.toLowerCase()));
+        let bytes = 0;
+        let known = 0;
+        const byExt = {};
+        for (const hexKey of asked) {
+            const key = Buffer.from(hexKey, 'hex').toString('utf8');
+            if (!key.startsWith('assets/')) continue;
+            let size = 0;
+            try { size = Number(kv.size(key)) || 0; } catch { size = 0; }
+            if (!(size > 0)) continue;
+            bytes += size;
+            known += 1;
+            const dot = key.lastIndexOf('.');
+            const ext = dot > key.lastIndexOf('/') ? key.slice(dot + 1).toLowerCase() : '';
+            const group = /^[a-z0-9]{1,8}$/.test(ext) ? ext : '';
+            byExt[group] = (byExt[group] || 0) + size;
+        }
+        res.set('Cache-Control', 'no-store').json({ bytes, known, asked: asked.size, byExt });
+    });
+
     // 그림을 어디서 줄이는지. 물으면 별도 프로그램을 띄워 보고(그림은 만들지 않는다) 준비되는지 본다.
     // (방주 화면이 로그인표로 묻는다. 앱의 그림 요청과 달리 쿠키가 아니라 로그인표를 본다.)
     if (auth) app.get('/api/bangju/cover-status', async (req, res) => {
@@ -342,4 +375,4 @@ function registerBangjuCoverRoutes(app, { sessionAuth, auth, kv, vips, dataRoot,
     });
 }
 
-module.exports = { registerBangjuCoverRoutes, COVER_SIDE, PREVIEW_SIDE, ASK_LIMIT };
+module.exports = { registerBangjuCoverRoutes, COVER_SIDE, PREVIEW_SIDE, ASK_LIMIT, BYTES_ASK_LIMIT };

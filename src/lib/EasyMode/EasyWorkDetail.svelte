@@ -1,9 +1,9 @@
 <script lang="ts">
-    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, CopyPlusIcon, DownloadIcon, FolderIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowLeftIcon, CheckIcon, ChevronDownIcon, CopyPlusIcon, DownloadIcon, FolderIcon, HomeIcon, MessageCircleIcon, PencilIcon, PlayIcon, PuzzleIcon, SettingsIcon, SparklesIcon, TagsIcon, Trash2Icon, UserRoundCogIcon } from '@lucide/svelte'
     import { untrack } from 'svelte'
     import { DBState, openPersonaManager } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
-    import { listStartSituations, readEasyMeta, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
+    import { listStartSituations, readEasyMeta, startSituationText, toEasyWork, withEasyMeta, withStartTitle, type StartSituation } from 'src/ts/easyMode/works'
     import { defaultPersonaId, listPersonaChoices, saveWorkEdit } from 'src/ts/easyMode/chatStart'
     import { formatPreviewTime, toChatPreviewText } from 'src/ts/risubard/chatPreviewText'
     import { loadChatPreview } from 'src/ts/risubard/chatPreview'
@@ -18,12 +18,12 @@
     import EasyMakers from './EasyMakers.svelte'
     import { makersLine } from 'src/ts/easyMode/makers'
     import { easyIntro, easyPrefs, openEasyAddons, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
-    import { BOT_MATERIAL_LIMIT, CAST_SHOWN, castMaterial, castSendingLine, type CastPerson } from 'src/ts/easyMode/botIntro'
+    import { BOT_MATERIAL_LIMIT, CAST_EDIT_HINT, CAST_SHOWN, castAsText, castMaterial, castSendingLine, readCastAnswer, readLineAnswer, type CastPerson } from 'src/ts/easyMode/botIntro'
     import { askBotCast, askBotLine } from 'src/ts/easyMode/botIntroAsk'
     import EasyHelperModel from './EasyHelperModel.svelte'
     import { helperNow } from 'src/ts/easyMode/helperModelNow'
-    import { EXPORT_KINDS, exportDoneLine, exportProgressLine, exportQuestion, exportRefusal, type ExportKind } from 'src/ts/easyMode/cardExport'
-    import { exportCardHere } from 'src/ts/easyMode/cardExportRun'
+    import { EXPORT_KINDS, assetSizes, exportAssetPaths, exportDoneLine, exportProgressLine, exportQuestion, exportRefusal, jsonAbout, jsonRefusal, type ExportKind } from 'src/ts/easyMode/cardExport'
+    import { askAssetBytes, exportCardHere } from 'src/ts/easyMode/cardExportRun'
     import { isCharacterHasAssets } from 'src/ts/characterCards'
     import { botToModuleQuestion, countBotToModule, goneTies, isKeptShell } from 'src/ts/easyMode/addons'
     import { clearGoneTies, makeModuleFromBot } from 'src/ts/easyMode/addonsApply'
@@ -31,6 +31,8 @@
     interface Props {
         chaId: string
         onBack: () => void
+        /** 방주: straight to the easy-mode home, whatever lies under this page. */
+        onHome?: () => void
         onStart: (options: { fmIndex: number; personaId: string; title: string }) => void
         onOpenChat: (chatId: string) => void
         onEdit: () => void
@@ -38,7 +40,7 @@
         onEditSite?: () => void
     }
 
-    let { chaId, onBack, onStart, onOpenChat, onEdit, onEditSite }: Props = $props()
+    let { chaId, onBack, onHome, onStart, onOpenChat, onEdit, onEditSite }: Props = $props()
     // 방주: this work's tags, edited in a sheet of their own.
     let editingTags = $state(false)
     let editingMakers = $state(false)
@@ -49,6 +51,10 @@
     const work = $derived(chara ? toEasyWork(chara, DBState.db.characters.indexOf(chara)) : undefined)
     const userName = $derived(DBState.db.username || '나')
     const situations = $derived(chara ? listStartSituations(chara, { user: userName }) : [])
+    // 방주(g36): 시작 상황 펼쳐 보기. 목록은 두 줄만 보여 줘서, 긴 시작 상황은 무슨 내용인지 알려면 대화를 새로 만들어야 했다.
+    // 펼치면 그 첫 메시지 전체를 글로(꾸밈·그림 없이) 그 자리에서 보여 준다. 읽기만 한다: 고르는 것은 그대로 왼쪽 동그라미.
+    let startOpen = $state<{ chaId: string; fmIndex: number } | null>(null)
+    const startOpenText = $derived(startOpen && chara && startOpen.chaId === chaId ? startSituationText(chara, startOpen.fmIndex, { user: userName }) : '')
     const personas = $derived(listPersonaChoices(chara))
     // 방주: modules tied to this bot. An id whose module is no longer in the app is counted apart (it does nothing).
     const tiedIds = $derived(chara?.modules ?? [])
@@ -206,8 +212,28 @@
     let exportLine = $state('')
     let exportFailed = $state(false)
     const exportAsks = $derived(exportOpen && chara ? exportQuestion(isCharacterHasAssets(chara)) : '')
+    // 방주(g36): JSON은 에셋을 전부 글자로 바꿔 한 덩어리에 넣어서, 에셋이 큰 작품은 다 읽은 끝에 실패한다.
+    // 상자를 열 때 이 작품 에셋의 크기 합을 서버에 물어(크기만) 너무 크면 JSON 버튼을 누르기 전에 막고 까닭을 말한다.
+    // 크기를 모르면(옛 서버, 연결 끊김) 막지 않는다. 그때 실패하면 까닭을 우리말로 말한다(cardExportRun.ts).
+    let exportAssets = $state<{ chaId: string; bytes: number; known: number; byExt: Record<string, number> } | null>(null)
+    $effect(() => {
+        // asked anew each time the box is opened (the assets may have been changed in 작품 설정 meanwhile)
+        if (!exportOpen) { exportAssets = null; return }
+        const id = chaId
+        // (only the few fields that name stored files are read, and reading them here does not tie this to the work's every change)
+        const paths = untrack(() => (chara ? exportAssetPaths(chara) : null))
+        if (!paths) return
+        void askAssetBytes(paths).then((answer) => {
+            if (answer && untrack(() => exportOpen) && chaId === id) exportAssets = { chaId: id, ...answer }
+        })
+    })
+    // (앱의 "이미지 압축"이 켜져 있으면 png·jpg·gif·bmp는 들어가면서 줄어든다: 줄지 않는 것만으로 넘을 때만 막는다)
+    const exportSizes = $derived(exportAssets && exportAssets.chaId === chaId ? assetSizes(exportAssets, DBState.db.imageCompression !== false) : null)
+    const jsonBlocked = $derived(jsonRefusal(exportSizes))
+    const jsonSays = $derived(jsonBlocked || jsonAbout(exportSizes))
     async function exportCard(kind: ExportKind) {
         if (exportBlocked || exporting) return
+        if (kind.id === 'json' && jsonBlocked) return
         const now = (DBState.db.characters ?? []).find((item) => item?.chaId === chaId)
         if (!now) { notifyError('작품을 찾지 못했습니다. 그사이에 지워졌거나 옮겨졌습니다.'); return }
         exporting = kind.id
@@ -253,6 +279,7 @@
         const stopper = new AbortController()
         aiStopper = stopper
         ai = { kind, busy: true, text: '', people: [], error: '' }
+        if (handEdit && handEdit.what !== 'cast') handEdit = null
         const bot = $state.snapshot(chara) as object
         const outcome = kind === 'line' ? await askBotLine(bot, stopper.signal) : await askBotCast(bot, stopper.signal, easyIntro.namesOnly)
         // (stopped, or the page moved on: this answer is not shown)
@@ -263,6 +290,7 @@
         aiStopper?.abort()
         aiStopper = null
         ai = null
+        if (handEdit && handEdit.what !== 'cast') handEdit = null
     }
     async function useAi() {
         const now = ai
@@ -283,6 +311,35 @@
         saveWorkEdit(chara.chaId)
         ai = null
         notifySuccess(`등장인물 ${now.people.length}명을 넣었습니다.`)
+    }
+    // 방주(g36): 손으로 고치기(연필 버튼). 모델이 쓴 답을 넣기 전에 고치거나, 이미 넣어 둔 등장인물을 고친다.
+    // 고친 글은 모델에게 가지 않는다. 등장인물은 "이름: 설명"을 한 줄에 한 명씩 적는 글로 고치고, 모델의 답을 읽을 때와 같은 규칙으로 다시 읽는다.
+    let handEdit = $state<{ what: 'ai-line' | 'ai-cast' | 'cast'; text: string; note: string } | null>(null)
+    function startHandEdit(what: 'ai-line' | 'ai-cast' | 'cast') {
+        if (what === 'cast') handEdit = { what, text: castAsText(cast), note: '' }
+        else if (ai && !ai.busy && !ai.error) handEdit = { what, text: what === 'ai-line' ? ai.text : castAsText(ai.people), note: '' }
+    }
+    function keepHandEdit() {
+        const now = handEdit
+        if (!now || !chara) return
+        if (now.what === 'ai-line') {
+            const line = readLineAnswer(now.text)
+            if (!line) { handEdit = { ...now, note: '글이 비어 있습니다. 한 줄을 적어 주세요.' }; return }
+            if (ai && ai.kind === 'line') ai = { ...ai, text: line }
+            handEdit = null
+            return
+        }
+        const people = readCastAnswer(now.text)
+        if (!people.length) { handEdit = { ...now, note: now.what === 'cast' ? '한 명도 적혀 있지 않습니다. 모두 지우려면 "취소"를 누른 뒤 "등장인물 지우기"를 쓰세요.' : '한 명도 적혀 있지 않습니다.' }; return }
+        if (now.what === 'ai-cast') {
+            if (ai && ai.kind === 'cast') ai = { ...ai, people }
+            handEdit = null
+            return
+        }
+        chara.extentions = withEasyMeta(chara.extentions, { cast: people.map((person) => ({ name: person.name, note: person.note })) })
+        saveWorkEdit(chara.chaId)
+        handEdit = null
+        notifySuccess(`등장인물 ${people.length}명으로 고쳤습니다.`)
     }
     async function clearCast() {
         if (!chara || !cast.length) return
@@ -316,6 +373,12 @@
         <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full bg-darkbg/80 backdrop-blur-sm hover:bg-selected md:bg-transparent" aria-label="뒤로" style:order={topLeft ? -2 : undefined} onclick={onBack}>
             <ArrowLeftIcon size={20} />
         </button>
+        <!-- 방주(g36): 홈 버튼. 뒤로 버튼 바로 옆(윗줄 버튼을 왼쪽에 두었을 때는 뒤로와 "작품 설정" 사이). -->
+        {#if onHome}
+            <button type="button" class="flex h-10 w-10 items-center justify-center rounded-full bg-darkbg/80 backdrop-blur-sm hover:bg-selected md:bg-transparent" aria-label="간편 모드 홈으로" title="홈으로" style:order={topLeft ? -2 : undefined} data-easy-go-home onclick={onHome}>
+                <HomeIcon size={20} />
+            </button>
+        {/if}
         <span class="hidden min-w-0 flex-1 truncate text-base font-semibold md:block">{work.name}</span>
         <span class="flex-1 md:hidden"></span>
         <!-- 방주: 윗줄 버튼 묶음. 설정에서 "왼쪽"을 고르면 뒤로 버튼 바로 옆으로 온다. -->
@@ -417,9 +480,12 @@
                         <p class="break-words text-textcolor2" data-easy-work-export-asks>{exportAsks}</p>
                         <div class="mt-2 flex flex-col gap-1.5">
                             {#each EXPORT_KINDS as kind (kind.id)}
-                                <button type="button" class="w-full min-w-0 rounded-md border border-darkborderc px-3 py-2 text-left hover:border-borderc disabled:opacity-50" disabled={Boolean(exporting)} data-easy-work-export-kind={kind.id} onclick={() => exportCard(kind)}>
+                                <button type="button" class="w-full min-w-0 rounded-md border border-darkborderc px-3 py-2 text-left hover:border-borderc disabled:opacity-50" disabled={Boolean(exporting) || (kind.id === 'json' && Boolean(jsonBlocked))} data-easy-work-export-kind={kind.id} onclick={() => exportCard(kind)}>
                                     <span class="block break-words text-sm font-medium text-textcolor">{kind.name}{exporting === kind.id ? ' — 만드는 중' : ''}</span>
                                     <span class="mt-0.5 block break-words text-textcolor2">{kind.about}</span>
+                                    {#if kind.id === 'json' && jsonSays}
+                                        <span class="mt-0.5 block break-words {jsonBlocked ? 'text-draculared' : 'text-textcolor2'}" data-easy-work-export-json-says>{jsonSays}</span>
+                                    {/if}
                                 </button>
                             {/each}
                         </div>
@@ -486,6 +552,16 @@
                                     </div>
                                 {:else}
                                     <p class="text-textcolor2">모델이 쓴 {ai.kind === 'line' ? '한 줄 소개' : `등장인물 ${ai.people.length}명`}입니다. 아직 어디에도 넣지 않았습니다.</p>
+                                    {#if handEdit && handEdit.what !== 'cast'}
+                                        <!-- 방주(g36): 넣기 전에 손으로 고치기 -->
+                                        {#if handEdit.what === 'ai-cast'}<p class="mt-1 text-textcolor2">{CAST_EDIT_HINT}</p>{/if}
+                                        <textarea class="mt-1 w-full rounded-md border border-darkborderc bg-bgcolor p-2 text-sm text-textcolor" rows={handEdit.what === 'ai-line' ? 3 : Math.min(14, Math.max(4, handEdit.text.split('\n').length + 1))} aria-label={handEdit.what === 'ai-line' ? '한 줄 소개 고치기' : '등장인물 고치기'} data-easy-work-ai-edit-box bind:value={handEdit.text}></textarea>
+                                        {#if handEdit.note}<p class="mt-1 text-draculared" role="status" data-easy-work-ai-edit-note>{handEdit.note}</p>{/if}
+                                        <div class="mt-2 flex flex-wrap gap-2">
+                                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-edit-keep onclick={keepHandEdit}>고친 대로 두기</button>
+                                            <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-edit-cancel onclick={() => { handEdit = null }}>취소</button>
+                                        </div>
+                                    {:else}
                                     {#if ai.kind === 'line'}
                                         <p class="mt-1 whitespace-pre-wrap break-words text-sm text-textcolor" data-easy-work-ai-text>{ai.text}</p>
                                     {:else}
@@ -497,10 +573,12 @@
                                     {/if}
                                     <div class="mt-2 flex flex-wrap gap-2">
                                         <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-use onclick={useAi}>{ai.kind === 'line' ? '한 줄 소개에 넣기' : '등장인물에 넣기'}</button>
+                                        <button type="button" class="flex items-center gap-1 rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-edit onclick={() => startHandEdit(ai?.kind === 'line' ? 'ai-line' : 'ai-cast')}><PencilIcon size={12} />고치기</button>
                                         <!-- 결과가 마음에 안 들 때: 맨 위에서 모델을 바꾸고 같은 것을 다시 받는다(지금 보이는 답은 버려진다. 아직 어디에도 넣지 않은 답이다). -->
                                         <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc disabled:opacity-50" disabled={noHelper} data-easy-work-ai-again onclick={() => { if (ai) askAi(ai.kind) }}>다시 받기</button>
                                         <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-ai-drop onclick={dropAi}>버리기</button>
                                     </div>
+                                    {/if}
                                 {/if}
                             </div>
                         {/if}
@@ -509,7 +587,20 @@
 
                 {#if cast.length}
                     <section class="mt-6" data-easy-work-cast>
-                        <h2 class="mb-2 text-base font-bold">등장인물 <span class="text-xs font-normal text-textcolor2">{cast.length}명</span></h2>
+                        <h2 class="mb-2 flex items-center gap-2 text-base font-bold">등장인물 <span class="text-xs font-normal text-textcolor2">{cast.length}명</span>
+                            {#if handEdit?.what !== 'cast'}
+                                <button type="button" class="flex h-7 w-7 items-center justify-center rounded-full text-textcolor2 hover:bg-selected hover:text-textcolor" aria-label="등장인물 고치기" title="등장인물 고치기" data-easy-work-cast-edit onclick={() => startHandEdit('cast')}><PencilIcon size={14} /></button>
+                            {/if}
+                        </h2>
+                        {#if handEdit?.what === 'cast'}
+                            <p class="text-xs text-textcolor2">{CAST_EDIT_HINT} 작품의 설정(로어북, 설명)은 바뀌지 않습니다.</p>
+                            <textarea class="mt-1 w-full rounded-md border border-darkborderc bg-bgcolor p-2 text-sm text-textcolor" rows={Math.min(16, Math.max(4, handEdit.text.split('\n').length + 1))} aria-label="등장인물 고치기" data-easy-work-cast-edit-box bind:value={handEdit.text}></textarea>
+                            {#if handEdit.note}<p class="mt-1 text-xs text-draculared" role="status" data-easy-work-cast-edit-note>{handEdit.note}</p>{/if}
+                            <div class="mt-2 flex flex-wrap gap-2 text-sm">
+                                <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-cast-edit-save onclick={keepHandEdit}>저장</button>
+                                <button type="button" class="rounded-md border border-darkborderc px-2.5 py-1 hover:border-borderc" data-easy-work-cast-edit-cancel onclick={() => { handEdit = null }}>취소</button>
+                            </div>
+                        {:else}
                         <ul class="space-y-1 text-sm leading-relaxed">
                             {#each (castOpen ? cast : cast.slice(0, CAST_SHOWN)) as person, at (at)}
                                 <li class="break-words" data-easy-work-cast-person><span class="font-medium">{person.name}</span>{#if person.note}{' '}<span class="text-textcolor2">— {person.note}</span>{/if}</li>
@@ -521,6 +612,7 @@
                             {/if}
                             <button type="button" class="text-sm text-textcolor2 hover:text-textcolor" data-easy-work-cast-clear onclick={clearCast}>등장인물 지우기</button>
                         </div>
+                        {/if}
                     </section>
                 {/if}
 
@@ -544,7 +636,9 @@
                     <div class="flex flex-col gap-2" role="radiogroup" aria-labelledby="easy-start-title">
                         {#each situations as situation (situation.fmIndex)}
                             {@const checked = situation.fmIndex === activeStart}
-                            <div class="flex items-stretch gap-1 rounded-xl border bg-darkbg" class:border-primary={checked} class:border-darkborderc={!checked}>
+                            {@const opened = startOpen?.chaId === chaId && startOpen.fmIndex === situation.fmIndex}
+                            <div class="rounded-xl border bg-darkbg" class:border-primary={checked} class:border-darkborderc={!checked} data-easy-start={situation.fmIndex}>
+                            <div class="flex items-stretch gap-1">
                                 <button type="button" role="radio" aria-checked={checked} class="flex min-w-0 flex-1 items-start gap-3 p-3 text-start" onclick={() => { selectedStart = situation.fmIndex }}>
                                     <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border" class:border-primary={checked} class:bg-primary={checked} class:text-accenttext={checked} class:border-darkborderc={!checked}>
                                         {#if checked}<CheckIcon size={13} />{/if}
@@ -556,12 +650,24 @@
                                                 <span class="shrink-0 rounded-full bg-selected px-1.5 text-[10px] leading-4 text-textcolor2">기본</span>
                                             {/if}
                                         </span>
-                                        <span class="mt-0.5 line-clamp-2 block text-xs leading-snug text-textcolor2">{situation.description}</span>
+                                        {#if !opened}
+                                            <span class="mt-0.5 line-clamp-2 block text-xs leading-snug text-textcolor2">{situation.description}</span>
+                                        {/if}
                                     </span>
+                                </button>
+                                <button type="button" class="flex w-10 shrink-0 items-center justify-center text-textcolor2 hover:text-textcolor" aria-expanded={opened} aria-label="{situation.title} {opened ? '접기' : '전체 보기'}" title={opened ? '접기' : '첫 메시지 전체 보기'} data-easy-start-open onclick={() => { startOpen = opened ? null : { chaId, fmIndex: situation.fmIndex } }}>
+                                    <ChevronDownIcon size={16} class={opened ? 'rotate-180' : ''} />
                                 </button>
                                 <button type="button" class="flex w-10 shrink-0 items-center justify-center text-textcolor2 hover:text-textcolor" aria-label="{situation.title} 제목 바꾸기" onclick={() => renameSituation(situation)}>
                                     <PencilIcon size={14} />
                                 </button>
+                            </div>
+                            {#if opened}
+                                <div class="border-t border-darkborderc px-3 py-2">
+                                    <p class="max-h-96 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-textcolor" data-easy-start-full>{startOpenText || '빈 첫 메시지로 시작합니다.'}</p>
+                                    <p class="mt-1.5 text-xs text-textcolor2">첫 메시지의 글만 보여 줍니다. 꾸밈과 그림은 대화를 시작하면 보입니다.</p>
+                                </div>
+                            {/if}
                             </div>
                         {/each}
                     </div>

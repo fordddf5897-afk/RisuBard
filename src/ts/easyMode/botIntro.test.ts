@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
     BOT_CAST_PROMPT, BOT_LINE_PROMPT, BOT_MATERIAL_LIMIT, CAST_EXCERPT, CAST_NAME_LIMIT, CAST_NOTE_LIMIT, LINE_LIMIT,
-    castMaterial, castMessages, castSendingLine, cleanCast, lineMaterial, lineMessages, readCastAnswer, readLineAnswer,
-} from './botIntro'
+    castMaterial, castMessages, castSendingLine, cleanCast, lineMaterial, lineMessages, readCastAnswer, readLineAnswer, CAST_EDIT_HINT, castAsText } from './botIntro'
 import { EASY_META_KEY, readEasyMeta, withEasyMeta } from './works'
 
 const lore = (comment: string, content: string, extra: Record<string, unknown> = {}) => ({ key: '', comment, content, mode: 'normal', ...extra })
@@ -167,3 +166,20 @@ describe('asking the sub model for a bot\'s cast', () => {
         expect(cleanCast([{ name: '  미라  ', note: ' 여관\n주인 ' }, { name: '' }, 'x'])).toEqual([{ name: '미라', note: '여관 주인' }])
     })
 })
+
+describe('editing a cast by hand (g36)', () => {
+    test('a cast becomes one person a line, "name: note", and reading it back gives the same cast', () => {
+        const people = [{ name: '미라', note: '여관 주인. 비밀이 많다.' }, { name: '레온', note: '' }, { name: '검은 달', note: '수상한 조직의 우두머리: 정체 불명' }]
+        const asText = castAsText(people)
+        expect(asText).toBe('미라: 여관 주인. 비밀이 많다.\n레온\n검은 달: 수상한 조직의 우두머리: 정체 불명')
+        expect(readCastAnswer(asText)).toEqual(people)
+        expect(castAsText([])).toBe('')
+    })
+    test('what the user types is read by the same rules as a model\'s answer: empty lines and a repeated name go, list marks are dropped', () => {
+        expect(readCastAnswer('미라: 주인\n\n- 레온\n미라: 또 적음\n   \n2) 새 사람: 손으로 넣음')).toEqual([{ name: '미라', note: '주인' }, { name: '레온', note: '' }, { name: '새 사람', note: '손으로 넣음' }])
+    })
+    test('the hint over the box says the form', () => {
+        expect(CAST_EDIT_HINT).toBe('한 줄에 한 명씩 적습니다. "이름: 설명" 모양이고, 설명은 없어도 됩니다.')
+    })
+})
+

@@ -352,7 +352,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const exportAsked = await until(exportBox, 8000);
     ok('the work\'s page has "카드 내보내기" right before "모듈 묶기", and it opens a box on the page that asks which kind of file (the kinds RisuBard\'s own window has, by short names) — without anything breaking', chipRow.startsWith('카드 내보내기 | 모듈 묶기') && exportTitle.startsWith('false / 이 작품을 캐릭터 카드 파일')
         && Boolean(exportAsked) && exportAsked.asks === '어떤 파일로 내보낼지 골라 주세요. 작품은 바뀌지 않습니다.'
-        && exportAsked.kinds.join(' | ') === 'CHARX (권장) | CHARX-JPEG | PNG 카드 | JSON | PNG 카드 · 옛 V2 형식' && exportAsked.line === ''
+        && exportAsked.kinds.join(' | ') === 'CHARX (권장) | CHARX-JPEG | PNG 카드 | JSON | JSON · 에셋 빼고 | PNG 카드 · 옛 V2 형식' && exportAsked.line === ''
         && !(await page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].length)) && errors.length === 0, `${chipRow} / ${exportTitle} / ${JSON.stringify(exportAsked)} / ${errors.join(' | ')}`);
     await press('[data-easy-work-export-close]');
     await until(async () => !(await exportBox()), 6000);

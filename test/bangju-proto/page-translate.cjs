@@ -88,7 +88,14 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     ok('the window lists the picked bots with the names they have, and says which need no translating', (await lines()) === 'Bot 0001 → 봇 하나 | Bot 0002 →  | Bot 0003 →  | 이미 한국어 이름 → '
         && (await text('translateStatus')).startsWith('고른 봇 4개 (이미 한국어인 이름 1개는 번역하지 않습니다).'), `${await lines()} / ${await text('translateStatus')}`);
     const namesBefore = JSON.stringify((await saved()).names);
+    const pressed = id => page.$eval(`#${id}`, item => item.getAttribute('aria-pressed'));
+    ok('the window opens with no way chosen: "시작" cannot be pressed, and it says that choosing alone sends nothing', (await pressed('translateAi')) === 'false' && (await pressed('translateGoogle')) === 'false'
+        && await page.$eval('#translateStart', button => button.disabled) && (await text('translateStartNote')) === '방법을 고른 뒤 시작을 누르면 보냅니다. 고르기만 해서는 아무것도 보내지 않습니다.' && !(await shown('translateModelRow')), await text('translateStartNote'));
     await press('#translateGoogle');
+    await sleep(700);
+    ok('choosing "구글 번역" sends nothing yet: it is marked, "시작" can be pressed, and no model is asked for', (await pressed('translateGoogle')) === 'true' && stub.seen.length === 0 && !(await page.$eval('#translateStart', button => button.disabled))
+        && (await text('translateStartNote')) === '시작을 누르면 봇의 이름만 NAS를 거쳐 구글 번역으로 보냅니다.' && !(await shown('translateModelRow')) && (await lines()).includes('Bot 0002 →  |'), `${stub.seen.length} / ${await text('translateStartNote')}`);
+    await press('#translateStart');
     await until(async () => (await text('translateStatus')).startsWith('구글 번역: 이름'));
     const googleSaid = await text('translateStatus');
     ok('Google fills the empty boxes only: a bot that has a name is skipped, a Korean name is not sent', (await lines()) === 'Bot 0001 → 봇 하나 | Bot 0002 → 번역:Bot 0002 | Bot 0003 → 번역:Bot 0003 | 이미 한국어 이름 → '
@@ -118,6 +125,10 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     await press('#translateButton');
     await page.waitForFunction(() => document.getElementById('translateDialog').open, { timeout: 10000 });
     await press('#translateAi');
+    await sleep(700);
+    ok('choosing "AI 번역" sends nothing either; with no app open the model row says the list could not be had and what a start would do', (await pressed('translateAi')) === 'true' && await shown('translateModelRow')
+        && (await text('translateModelNote')).startsWith('모델 목록을 받지 못했습니다.') && (await text('translateStatus')).startsWith('고른 봇 4개') && (await text('translateStartNote')) === '시작을 누르면 봇의 이름만 앱을 거쳐 모델로 보냅니다.', await text('translateModelNote'));
+    await press('#translateStart');
     await until(async () => (await text('translateStatus')).startsWith('번역해 줄 앱을 찾지 못했습니다'), 8000);
     ok('with no app open in another tab, AI translating says what to do', (await text('translateStatus')).startsWith('번역해 줄 앱을 찾지 못했습니다. 이 브라우저의 다른 탭에 앱(RisuBard)을 열고')
         && (await lines()) === 'Bot 0001 → 봇 하나 | Bot 0002 →  | Bot 0003 →  | 이미 한국어 이름 → ', `${await text('translateStatus')} / ${await lines()}`);
@@ -132,6 +143,8 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
             const message = event.data || {};
             window.heard.push(message);
             if (message.type === 'ask') channel.postMessage({ type: 'here', id: message.id, tab: 'app-1' });
+            if (message.type === 'models') channel.postMessage({ type: 'models-are', id: message.id, tab: 'app-1', line: '쓰는 모델: 프리셋 가 (기본값)',
+                options: [{ value: '', label: '기본값: 프리셋 가' }, { value: 'p-b', label: '프리셋 나' }, { value: '@legacy', label: '앱의 보조 모델 (레거시 설정) · 옛 보조' }, { value: '@legacy-main', label: '앱의 주 모델 (레거시 설정) · 옛 주' }] });
             if (message.type === 'go' && message.tab === 'app-1') {
                 if (window.mode === 'fail') { channel.postMessage({ type: 'failed', id: message.id, error: 'API 키가 없습니다' }); return; }
                 const names = message.names.map(name => '에이아이:' + name);
@@ -147,18 +160,29 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     // the archive page is the tab in front, the app is a tab behind it (as when one works in the table)
     await page.bringToFront();
     await press('#translateAi');
+    const modelChoices = () => page.$$eval('#translateModel option', items => items.map(item => item.value + '=' + item.textContent).join(' | '));
+    await until(async () => (await modelChoices()).includes('프리셋 나'), 6000);
+    ok('with the app open, choosing "AI 번역" asks it which models there are and lists them (names only), the default first; still nothing is sent',
+        (await modelChoices()) === '=기본값: 프리셋 가 | p-b=프리셋 나 | @legacy=앱의 보조 모델 (레거시 설정) · 옛 보조 | @legacy-main=앱의 주 모델 (레거시 설정) · 옛 주'
+        && (await text('translateModelNote')) === '쓰는 모델: 프리셋 가 (기본값)' && await app.evaluate(() => window.heard.every(message => message.type !== 'go')), `${await modelChoices()} / ${await text('translateModelNote')}`);
+    await press('#translateStart');
     await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름'));
     const heard = await app.evaluate(() => window.heard.filter(message => message.type === 'go').map(message => message.names));
+    const helpersHeard = () => app.evaluate(() => window.heard.filter(message => message.type === 'go').map(message => message.helper));
+    ok('started without choosing a model, the app is told to use its default', JSON.stringify(await helpersHeard()) === '[""]', JSON.stringify(await helpersHeard()));
     ok('with the app open, it is asked for the names that need it and its answers fill the boxes part by part', (await lines()) === 'Bot 0001 → 봇 하나 | Bot 0002 → 에이아이:Bot 0002 | Bot 0003 → 에이아이:Bot 0003 | 이미 한국어 이름 → '
         && (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름 2개를 보내 2개를 채웠습니다. 걸린 시간 ') && JSON.stringify(heard) === '[["Bot 0002","Bot 0003"]]',
         `${await lines()} / ${await text('translateStatus')} / ${JSON.stringify(heard)}`);
     // translating again over names that are there: only when the box is unticked
     await press('#translateSkip');
-    await press('#translateAi');
-    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 AI 도우미 모델): 이름 3개를 보내'));
+    await page.select('#translateModel', '@legacy-main');
+    ok('a model chosen in the window is for this translation only, and the window says so', (await text('translateModelNote')) === '이번 번역만 이 모델로 보냅니다.', await text('translateModelNote'));
+    await press('#translateStart');
+    await until(async () => (await text('translateStatus')).startsWith('AI 번역(앱의 주 모델 (레거시 설정) · 옛 주): 이름 3개를 보내'));
+    ok('the app is told which model was chosen, and the result names it', JSON.stringify(await helpersHeard()) === '["","@legacy-main"]', JSON.stringify(await helpersHeard()));
     ok('with "건너뛰기" off, bots that have a name are translated again too', (await lines()) === 'Bot 0001 → 에이아이:Bot 0001 | Bot 0002 → 에이아이:Bot 0002 | Bot 0003 → 에이아이:Bot 0003 | 이미 한국어 이름 → ', await lines());
     await app.evaluate(() => { window.mode = 'fail'; });
-    await press('#translateAi');
+    await press('#translateStart');
     await until(async () => (await text('translateStatus')).startsWith('앱이 번역하지 못했습니다'));
     ok('when the app cannot translate, its reason is shown and the boxes keep what they had', (await text('translateStatus')).startsWith('앱이 번역하지 못했습니다: API 키가 없습니다 — 앱의 간편 설정에서 AI 도우미 모델을 골랐는지와, 그 모델의 키를 확인해 주세요.')
         && (await lines()).startsWith('Bot 0001 → 에이아이:Bot 0001'), await text('translateStatus'));

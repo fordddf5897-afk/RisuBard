@@ -262,6 +262,18 @@ export function listStartSituations(
     return situations
 }
 
+/**
+ * (g36) The whole first message of one start situation as plain text, line breaks kept: for reading it on the work's page
+ * before starting (the list shows only the first two lines). Tags, pictures and script macros are left out the same way the
+ * short line does it; {{user}} and {{char}} become the names. '' when that greeting does not exist or is empty.
+ */
+export function startSituationText(character: EasyCharacterLike, fmIndex: number, names: { user: string; char?: string }): string {
+    const greetings = [character.firstMessage ?? '', ...(character.alternateGreetings ?? [])]
+    const text = greetings[fmIndex + 1]
+    if (typeof text !== 'string') return ''
+    return toChatPreviewText(text, { user: names.user, char: names.char ?? (character.nickname || character.name) })
+}
+
 /** Metadata slot (see EasyWorkMeta.startTitles) for a Chat.fmIndex value. */
 export function startSlot(fmIndex: number): number {
     return fmIndex + 1

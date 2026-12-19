@@ -48,39 +48,115 @@
         easyView.chaId = chaId
     }
 
-    // History entries this shell pushed, so Back never leaves the app.
-    let pushed = 0
+    // 방주(g36): 뒤로 가기와 홈.
+    //
+    // 화면의 뒤로 버튼은 언제나 한 단계 위로 간다 — 대화 → 작품 화면 → 홈. 홈 버튼은 어디서든 홈으로 간다.
+    //
+    // 전에는 "이 틀이 쌓은 기록의 수를 세어, 있으면 브라우저의 뒤로, 없으면 새로 쌓기"였다. 설정 화면에 다녀오면 이 틀이 새로
+    // 떠서 그 수를 0으로 알게 되고, 그때부터 뒤로가 "작품 화면을 새로 쌓기 → 브라우저의 뒤로(대화로 돌아감)"를 번갈아 해서
+    // 대화와 작품 화면만 오가고 홈으로는 가지 못했다(2026-12-19 사용자의 원본).
+    //
+    // 지금은 수를 세지 않는다. 기록을 쌓을 때 "이 기록 아래에 무엇이 있는지"(risuEasyTrail)를 그 기록 자체에 같이 적어 둔다.
+    // 그러면 틀이 새로 떠도, 브라우저의 앞으로·뒤로로 옮겨 다녀도 지금 기록이 제 아래를 안다.
+    //   · 바로 아래 기록이 가려는 곳이면 브라우저의 뒤로를 쓴다(기록이 깔끔하게 줄어든다).
+    //   · 아니거나 모르면(휴대폰에서는 앱이 제 뒤로 가기용 기록을 위에 얹어서 모른다) 지금 기록을 가려는 곳으로 바꾼다.
+    // 어느 쪽이든 가려는 곳에 닿는다: 브라우저의 뒤로를 쓴 뒤 도착한 기록이 무엇을 말하든, 또는 도착 신호가 오지 않아도.
+    const same = (a: HistoryEntry, b: HistoryEntry) => a.page === b.page && a.chaId === b.chaId
+    const here = (): HistoryEntry => ({ page: easyView.page, chaId: easyView.chaId })
+    const TRAIL_MOST = 40
+    /** What lies under the current history entry, bottom first ([] when it is not known). */
+    function trailNow(): HistoryEntry[] {
+        try {
+            const trail = (history.state as { risuEasyTrail?: unknown } | null)?.risuEasyTrail
+            if (!Array.isArray(trail)) return []
+            return trail.filter((entry): entry is HistoryEntry => Boolean(entry) && typeof entry.page === 'string' && typeof entry.chaId === 'string')
+        } catch {
+            return []
+        }
+    }
 
     function go(page: EasyPage, chaId = '') {
+        if (awaited) return
+        const from = here()
+        const trail = [...trailNow(), from].slice(-TRAIL_MOST)
         apply(page, chaId)
         try {
-            history.pushState({ risuEasy: { page: easyView.page, chaId: easyView.chaId } satisfies HistoryEntry }, '')
-            pushed += 1
+            history.pushState({ risuEasy: here(), risuEasyTrail: trail }, '')
         } catch {
             // History can be unavailable in embedded webviews.
         }
     }
 
+    /** The current history entry becomes `want` (nothing is known about what lies under it any more). */
+    function settle(want: HistoryEntry) {
+        apply(want.page, want.chaId)
+        try {
+            history.replaceState({ ...(history.state ?? {}), risuEasy: here(), risuEasyTrail: [] }, '')
+        } catch {
+            // Ignore.
+        }
+    }
+
+    // A walk down the browser's history that this shell asked for, until its popstate arrives.
+    let awaited: { want: HistoryEntry; timer: number } | null = null
+    function travel(steps: number, want: HistoryEntry) {
+        // (no arrival within a moment: the history was not what the entry said. The place is reached anyway.)
+        const timer = window.setTimeout(() => { awaited = null; settle(want) }, 700)
+        awaited = { want, timer }
+        try {
+            history.go(steps)
+        } catch {
+            window.clearTimeout(timer)
+            awaited = null
+            settle(want)
+        }
+    }
+
     function back() {
-        if (pushed > 0) history.back()
-        else go(easyView.page === 'chat' ? 'detail' : 'home', easyView.page === 'chat' ? easyView.chaId : '')
+        if (awaited) return
+        const want: HistoryEntry = easyView.page === 'chat' ? { page: 'detail', chaId: easyView.chaId } : { page: 'home', chaId: '' }
+        const below = trailNow().at(-1)
+        if (below && same(below, want)) travel(-1, want)
+        else settle(want)
+    }
+
+    // 홈 버튼. 아래에 홈 기록이 있는 줄 알면 거기까지 내려가고(기록이 줄어든다), 모르면 지금 기록을 홈으로 바꾼다.
+    function goHome() {
+        if (awaited || easyView.page === 'home') return
+        const want: HistoryEntry = { page: 'home', chaId: '' }
+        const trail = trailNow()
+        const at = trail.findLastIndex((entry) => entry.page === 'home')
+        if (at >= 0) travel(at - trail.length, want)
+        else settle(want)
     }
 
     onMount(() => {
         // Settings replaces this shell while open; returning remounts it on the same page.
         if (easyView.page === 'chat' && get(selectedCharID) === -1) apply('detail', easyView.chaId)
         try {
-            history.replaceState({ ...(history.state ?? {}), risuEasy: { page: easyView.page, chaId: easyView.chaId } satisfies HistoryEntry }, '')
+            // (what the entry knows about the entries under it is kept: it is still true)
+            history.replaceState({ ...(history.state ?? {}), risuEasy: here() }, '')
         } catch {
             // Ignore.
         }
         const onPop = (event: PopStateEvent) => {
-            pushed = Math.max(0, pushed - 1)
             const entry = event.state?.risuEasy as HistoryEntry | undefined
+            if (awaited) {
+                // this shell's own walk has arrived: it goes where it meant to, whatever the entry says
+                const { want, timer } = awaited
+                window.clearTimeout(timer)
+                awaited = null
+                if (entry && same(entry, want)) apply(want.page, want.chaId)
+                else settle(want)
+                return
+            }
             apply(entry?.page ?? 'home', entry?.chaId ?? '')
         }
         window.addEventListener('popstate', onPop)
-        return () => window.removeEventListener('popstate', onPop)
+        return () => {
+            window.removeEventListener('popstate', onPop)
+            if (awaited) { window.clearTimeout(awaited.timer); awaited = null }
+        }
     })
 
     function openWork(chaId: string) {
@@ -92,6 +168,8 @@
     }
 
     function startChat(options: { fmIndex: number; personaId: string; title: string }) {
+        // (a walk through the history is on its way: nothing is made that would not be shown)
+        if (awaited) return
         try {
             startEasyChat(easyView.chaId, options)
             go('chat', easyView.chaId)
@@ -101,6 +179,7 @@
     }
 
     function openExistingChat(chatId: string) {
+        if (awaited) return
         try {
             openEasyChat(easyView.chaId, chatId)
             go('chat', easyView.chaId)
@@ -168,6 +247,7 @@
             <EasyWorkDetail
                 chaId={easyView.chaId}
                 onBack={back}
+                onHome={goHome}
                 onStart={startChat}
                 onOpenChat={openExistingChat}
                 onEdit={() => openEditor(0)}
@@ -177,6 +257,7 @@
     {:else if easyView.page === 'chat'}
         <EasyChat
             onBack={back}
+            onHome={goHome}
             onNewChat={() => go('detail', easyView.chaId)}
             onOpenChats={() => { sheet = 'chats' }}
             onOpenEditor={openEditor}

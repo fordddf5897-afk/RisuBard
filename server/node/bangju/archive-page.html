@@ -633,11 +633,22 @@
 <dialog id="translateDialog">
   <h2>이름 번역</h2>
   <p class="note">고른 봇의 이름을 한국어로 옮겨 <b>번역 이름</b>으로 따로 적습니다. 봇의 <b>원래 이름과 봇 파일(설명, 로어북, 에셋)은 바뀌지 않습니다.</b> 번역 이름은 이 표와 앱의 간편 홈에서 원래 이름과 같이 보이고, 검색에서도 찾아집니다.</p>
-  <p class="note">번역할 때는 봇의 <b>이름만</b> 보냅니다. <b>AI 번역</b>은 이 브라우저의 다른 탭에 열려 있는 앱이 앱에서 고른 <b>AI 도우미 모델</b>로 해 줍니다(앱의 간편 설정 → AI 도우미 모델)(<a href="/" target="_blank" rel="noopener">앱 열기</a>). <b>구글 번역</b>은 앱이 열려 있지 않아도 됩니다. 이미 한국어인 이름은 보내지 않습니다.</p>
+  <p class="note">번역할 때는 봇의 <b>이름만</b> 보냅니다. <b>AI 번역</b>은 이 브라우저의 다른 탭에 열려 있는 앱이 해 줍니다(<a href="/" target="_blank" rel="noopener">앱 열기</a>). 어느 모델로 보낼지는 아래에서 고르고, 고르지 않으면 앱의 <b>AI 도우미 모델</b>(앱의 간편 설정 → AI 도우미 모델)로 갑니다. <b>구글 번역</b>은 앱이 열려 있지 않아도 됩니다. 이미 한국어인 이름은 보내지 않습니다. <b>방법을 고른 뒤 "시작"을 눌러야 보냅니다.</b></p>
+  <!-- 방법을 고르는 것만으로는 아무것도 보내지 않는다. "시작"을 눌러야 보낸다(g36). -->
   <div class="chips-row">
-    <button type="button" class="chip" id="translateAi">AI로 번역 (앱의 AI 도우미 모델)</button>
-    <button type="button" class="chip" id="translateGoogle">구글 번역으로</button>
+    <span class="chips-label">방법</span>
+    <button type="button" class="chip" id="translateAi" aria-pressed="false">AI 번역</button>
+    <button type="button" class="chip" id="translateGoogle" aria-pressed="false">구글 번역</button>
     <label class="chip"><input type="checkbox" id="translateSkip" checked> 번역 이름이 이미 있는 봇은 건너뛰기</label>
+  </div>
+  <div class="chips-row hidden" id="translateModelRow">
+    <span class="chips-label">모델</span>
+    <span class="chip group-chip"><select id="translateModel" aria-label="AI 번역에 쓸 모델"></select></span>
+    <span class="note" id="translateModelNote"></span>
+  </div>
+  <div class="chips-row">
+    <button type="button" id="translateStart" class="primary" disabled>시작</button>
+    <span class="note" id="translateStartNote"></span>
   </div>
   <p class="note" id="translateStatus"></p>
   <div class="tr-row tr-head"><span>원래 이름 (바뀌지 않습니다)</span><span>번역 이름 (고칠 수 있습니다. 비우면 지웁니다)</span></div>
@@ -3324,9 +3335,54 @@
   }
   let translating = null;   // 열려 있는 번역 창: { rows: [{ id, name, was, input }], working, askId }
   const sayTranslate = text => { $('translateStatus').textContent = text; };
+  // 번역 방법: '' (아직 안 고름) | 'ai' | 'google'. 고르기만 해서는 보내지 않는다.
+  let translateKind = '';
+  // AI 번역에 쓸 모델: 열려 있는 앱이 알려 준 목록에서 고른다('' = 앱의 기본값). 목록은 창을 열 때와 "AI 번역"을 고를 때 앱에 묻는다.
+  let translateModels = null;   // null: 아직 못 받음 | { options: [{ value, label }], line }
+  let translateModel = '';
   function drawTranslateButtons() {
     const working = Boolean(translating && translating.working);
-    for (const id of ['translateAi', 'translateGoogle', 'translateApply']) $(id).disabled = working;
+    for (const id of ['translateAi', 'translateGoogle', 'translateApply', 'translateModel']) $(id).disabled = working;
+    $('translateAi').setAttribute('aria-pressed', translateKind === 'ai' ? 'true' : 'false');
+    $('translateGoogle').setAttribute('aria-pressed', translateKind === 'google' ? 'true' : 'false');
+    $('translateModelRow').classList.toggle('hidden', translateKind !== 'ai');
+    if (translateKind === 'ai') {
+      const select = $('translateModel');
+      const options = translateModels ? translateModels.options : [{ value: '', label: '앱의 기본값 (AI 도우미 모델)' }];
+      if (!options.some(option => option.value === translateModel)) translateModel = '';
+      select.textContent = '';
+      for (const option of options) { const item = document.createElement('option'); item.value = option.value; item.textContent = option.label; select.append(item); }
+      select.value = translateModel;
+      $('translateModelNote').textContent = translateModels
+        ? (translateModel ? '이번 번역만 이 모델로 보냅니다.' : (translateModels.line || ''))
+        : '모델 목록을 받지 못했습니다. 이 브라우저의 다른 탭에 앱이 열려 있어야 합니다. 그대로 시작하면 앱의 기본값(AI 도우미 모델)으로 보냅니다.';
+    }
+    $('translateStart').disabled = working || !translateKind;
+    $('translateStartNote').textContent = working ? '' : !translateKind ? '방법을 고른 뒤 시작을 누르면 보냅니다. 고르기만 해서는 아무것도 보내지 않습니다.'
+      : translateKind === 'ai' ? '시작을 누르면 봇의 이름만 앱을 거쳐 모델로 보냅니다.' : '시작을 누르면 봇의 이름만 NAS를 거쳐 구글 번역으로 보냅니다.';
+  }
+  // 열려 있는 앱에게 고를 수 있는 모델의 이름을 묻는다(이름만 온다). 답이 없으면(앱이 없거나 예전 판) 목록 없이 둔다.
+  function askModels() {
+    if (!aliasChannel) return;
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const hear = event => {
+      const message = event.data;
+      if (!message || message.id !== id || message.type !== 'models-are') return;
+      aliasChannel.removeEventListener('message', hear);
+      const options = Array.isArray(message.options) ? message.options.filter(option => option && typeof option.value === 'string' && typeof option.label === 'string').slice(0, 200) : [];
+      if (!options.length) return;
+      translateModels = { options, line: typeof message.line === 'string' ? message.line : '' };
+      if (translating && !translating.working) drawTranslateButtons();
+    };
+    aliasChannel.addEventListener('message', hear);
+    setTimeout(() => aliasChannel.removeEventListener('message', hear), 4000);
+    try { aliasChannel.postMessage({ type: 'models', id }); } catch {}
+  }
+  function chooseTranslateKind(kind) {
+    if (translating && translating.working) return;
+    translateKind = kind;
+    if (kind === 'ai') askModels();
+    drawTranslateButtons();
   }
   function openTranslate() {
     if (busy || !tableShown() || !picked.size || document.querySelector('dialog[open]')) return;
@@ -3355,8 +3411,12 @@
       rows.push({ id: item.id, name: item.name || '', was: aliasOf(item), input });
     }
     translating = { rows, working: false, askId: '' };
+    // 창을 열 때마다 방법은 다시 고른다(고르지 않은 채로 열린다). 모델 목록도 다시 묻는다.
+    translateKind = '';
+    translateModels = null;
+    translateModel = '';
     const korean = rows.filter(row => koreanOnly(row.name)).length;
-    sayTranslate('고른 봇 ' + rows.length + '개' + (korean ? ' (이미 한국어인 이름 ' + korean + '개는 번역하지 않습니다)' : '') + '. 위의 버튼으로 번역하면 아래 칸이 채워집니다. 칸은 직접 고칠 수 있고, "적용"을 눌러야 적힙니다.'
+    sayTranslate('고른 봇 ' + rows.length + '개' + (korean ? ' (이미 한국어인 이름 ' + korean + '개는 번역하지 않습니다)' : '') + '. 방법을 고르고 "시작"을 누르면 아래 칸이 채워집니다. 칸은 직접 고칠 수 있고, "적용"을 눌러야 적힙니다.'
       + (chosen.length > rows.length ? ' 한 번에 ' + TRANSLATE_MOST + '개까지입니다. 나머지 ' + (chosen.length - rows.length) + '개는 빠졌습니다.' : ''));
     drawTranslateButtons();
     $('translateDialog').showModal();
@@ -3377,7 +3437,7 @@
         if (message.type === 'here') {
           if (chosen) return;   // 앱이 여러 탭에 열려 있으면 먼저 답한 앱에게만 맡긴다
           chosen = String(message.tab || '');
-          aliasChannel.postMessage({ type: 'go', id, tab: chosen, names });
+          aliasChannel.postMessage({ type: 'go', id, tab: chosen, names, helper: job.helper || '' });
           idle();
         } else if (message.type === 'part') {
           idle();
@@ -3400,9 +3460,12 @@
       return;
     }
     job.working = true;
+    // 이번 번역에 쓸 모델(창에서 고른 것. '' = 앱의 기본값)과 그 이름
+    job.helper = kind === 'ai' ? translateModel : '';
+    const modelLabel = kind === 'ai' && translateModel && translateModels ? ((translateModels.options.find(option => option.value === translateModel) || {}).label || '') : '';
     drawTranslateButtons();
     const began = performance.now();
-    const word = kind === 'google' ? '구글 번역' : 'AI 번역(앱의 AI 도우미 모델)';
+    const word = kind === 'google' ? '구글 번역' : modelLabel ? 'AI 번역(' + modelLabel + ')' : 'AI 번역(앱의 AI 도우미 모델)';
     let filled = 0;
     let same = 0;
     let none = 0;
@@ -4638,8 +4701,10 @@
     setTimeout(() => document.removeEventListener('click', swallow, true), 700);
   }, true);
   $('translateButton').addEventListener('click', openTranslate);
-  $('translateAi').addEventListener('click', () => runTranslate('ai'));
-  $('translateGoogle').addEventListener('click', () => runTranslate('google'));
+  $('translateAi').addEventListener('click', () => chooseTranslateKind('ai'));
+  $('translateGoogle').addEventListener('click', () => chooseTranslateKind('google'));
+  $('translateModel').addEventListener('change', () => { translateModel = $('translateModel').value; drawTranslateButtons(); });
+  $('translateStart').addEventListener('click', () => { if (translateKind) runTranslate(translateKind); });
   $('translateApply').addEventListener('click', applyTranslate);
   $('translateCancel').addEventListener('click', () => $('translateDialog').close());
   $('translateDialog').addEventListener('close', closeTranslate);

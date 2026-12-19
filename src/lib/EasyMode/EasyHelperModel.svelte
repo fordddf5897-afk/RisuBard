@@ -21,6 +21,8 @@
     const locked = $derived(lockNow() === 'legacy')
     // a kept choice that is no longer among the choices is shown as such, not as the first line
     const known = $derived(options.some((option) => option.value === value))
+    // fixed to the old way: a preset kept from before is not used, so the picker shows "not chosen" (it goes to the old-way sub model)
+    const shown = $derived(known ? value : locked ? '' : '__gone__')
 
     function choose(next: string) {
         if (here) { easyHelper.here = next; return }
@@ -30,19 +32,19 @@
 </script>
 
 <div class="min-w-0" data-easy-helper-model={here ? 'here' : 'default'}>
+    <!-- 레거시 고정일 때도 고를 수 있다: 레거시의 주 모델과 보조 모델 둘 중 하나(g36). 모델 프리셋은 그때 목록에 나오지 않는다. -->
+    <label class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+        <span class="shrink-0 font-medium text-textcolor">{here ? '모델' : '기본 모델'}</span>
+        <select class="min-w-[min(9rem,100%)] max-w-full flex-1 rounded-md border border-darkborderc bg-bgcolor px-2 py-1.5 text-xs text-textcolor" data-easy-helper-select
+            value={shown} onchange={(event) => choose(event.currentTarget.value === '__gone__' ? '' : event.currentTarget.value)}>
+            {#if shown === '__gone__'}<option value="__gone__">(없어진 모델 프리셋)</option>{/if}
+            {#each options as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+            {/each}
+        </select>
+    </label>
     {#if locked}
-        <p class="text-xs leading-relaxed text-textcolor2" data-easy-helper-locked>앱이 "레거시 모델 모드 고정"이라 모델 프리셋을 쓰지 않습니다. 앱의 보조 모델로 보냅니다.</p>
-    {:else}
-        <label class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-            <span class="shrink-0 font-medium text-textcolor">{here ? '모델' : '기본 모델'}</span>
-            <select class="min-w-[min(9rem,100%)] max-w-full flex-1 rounded-md border border-darkborderc bg-bgcolor px-2 py-1.5 text-xs text-textcolor" data-easy-helper-select
-                value={known ? value : '__gone__'} onchange={(event) => choose(event.currentTarget.value === '__gone__' ? '' : event.currentTarget.value)}>
-                {#if !known}<option value="__gone__">(없어진 모델 프리셋)</option>{/if}
-                {#each options as option (option.value)}
-                    <option value={option.value}>{option.label}</option>
-                {/each}
-            </select>
-        </label>
+        <p class="mt-1 text-xs leading-relaxed text-textcolor2" data-easy-helper-locked>앱이 "레거시 모델 모드 고정"이라 모델 프리셋은 고를 수 없습니다. 레거시 설정의 주 모델과 보조 모델 중에서 고릅니다.</p>
     {/if}
     {#if showLine}
         <p class="mt-1 text-xs leading-relaxed" class:text-textcolor2={now.kind !== 'none'} class:text-red-400={now.kind === 'none'} data-easy-helper-line>{helperLine(now)}</p>

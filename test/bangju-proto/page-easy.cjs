@@ -740,7 +740,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await sleep(300);
     await asker.bringToFront();
     const bridged = await askNames(asker);
-    ok('with the app\'s own sub model chosen as the default in the easy-mode settings, the open app (in a tab behind) answers the archive page: the names go to that model and come back in order', helperLine === '쓰는 모델: 앱의 보조 모델 (레거시 설정) (기본값)' && bridged.here === 1 && bridged.failed === null && bridged.done === 0
+    ok('with the app\'s own sub model chosen as the default in the easy-mode settings, the open app (in a tab behind) answers the archive page: the names go to that model and come back in order', helperLine === '쓰는 모델: 앱의 보조 모델 (레거시 설정) · For Developer Echo (기본값)' && bridged.here === 1 && bridged.failed === null && bridged.done === 0
         && JSON.stringify(bridged.parts) === '[{"at":0,"names":["에코 하나","에코 둘"],"done":2,"total":2}]', JSON.stringify(bridged));
     // an answer that is not the list asked for (three names for two) is not trusted: nothing is made up
     const apiT3 = await client(base).login();
