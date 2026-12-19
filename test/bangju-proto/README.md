@@ -105,3 +105,5 @@ node t4.cjs http://127.0.0.1:7801 /tmp/bangju-a 7801 /tmp/bangju-a.log   # 옮�
 | `t11.cjs` | 많이 옮길 때(seed3 자료): 진행 상황이 보이는지, 그동안 서버가 상태 물음에 답하는지, 걸리는 시간과 순서 |
 | `probe.cjs`, `probe2.cjs` | 시작 읽기 확인, 앱 전체 백업에 들어가는 파일 목록 |
 | `page-test.cjs` | 시험 화면(`/bangju/archive`)을 실제 브라우저로 조작. `puppeteer-core`와 Chrome이 따로 필요 |
+| `one.sh` | 시험 하나만 돌리기(새 서버와 새 가짜 자료로): `bash one.sh <시험 파일> [가짜 봇 수]`. 전체 점검 전에 하나씩 볼 때 |
+| `image-check.sh` | 만들어진 설치본이 작업 폴더의 것과 같은지 보기: `bash image-check.sh sha-<커밋> "<앱에서 찾을 글자>"…` |
