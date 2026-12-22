@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openModelPresetList, openModelProfileBrowser, openPersonaList, openPersonaManager, personaSelectCallback, openHypaV3PresetList, openThemePresetList, MobileGUI, loadedStore, alertStore, LoadingStatusState, bookmarkListOpen, popupStore, popUpEditorStore, promptAssistantOpen, characterAssistantOpen, readerBoardOpen } from './ts/stores.svelte';
+    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openModelPresetList, openModelProfileBrowser, openPersonaList, openPersonaManager, personaSelectCallback, openHypaV3PresetList, openThemePresetList, MobileGUI, loadedStore, alertStore, LoadingStatusState, popupStore, popUpEditorStore, promptAssistantOpen, characterAssistantOpen, readerBoardOpen } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
     // easy-mode: Eden-style home/work/chat shell (src/lib/EasyMode)
     import EasyModeShell from './lib/EasyMode/EasyModeShell.svelte';
@@ -19,7 +19,6 @@
     import CharacterUpdateDialog from './lib/Others/CharacterUpdateDialog.svelte';
     import RealmPopUp from './lib/UI/Realm/RealmPopUp.svelte';
     import GridChars from './lib/Others/GridCatalog.svelte';
-    import BookmarkList from './lib/Others/BookmarkList.svelte';
     import { showRealmInfoStore, importCharacterProcess } from './ts/characterCards';
     import { importPreset, getDatabase, setDatabase, nodeOnlyVer } from './ts/storage/database.svelte';
     import { importRisum } from './ts/process/modules';
@@ -370,9 +369,6 @@
     {/if}
     {#if $openHypaV3PresetList}
         <ListedHypaV3Preset close={() => {$openHypaV3PresetList = false}} />
-    {/if}
-    {#if $bookmarkListOpen}
-        <BookmarkList />
     {/if}
     {#if $hypaV3ModalOpen}
         <HypaV3Modal />
