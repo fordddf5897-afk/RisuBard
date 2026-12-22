@@ -436,7 +436,8 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         // Kept image names whose bot is not archived (a move stopped half way):
         // give the images back to the app and drop the extra names.
         let returned = 0;
-        const archivedIds = new Set(index.characters.map(entry => entry.id));
+        // (a bot in the trash still needs its names: it must come back whole)
+        const archivedIds = new Set(index.characters.concat(reconcileTrash().characters).map(entry => entry.id));
         let kept = [];
         try { kept = fs.readdirSync(path.join(archiveRoot, 'assets')); } catch { /* nothing kept */ }
         for (const id of kept) {

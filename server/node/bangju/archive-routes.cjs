@@ -1091,11 +1091,11 @@ function registerBangjuArchiveRoutes(app, {
     });
 
     // --- 번역 이름 ---
-    // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 bangju/names.json)에 따로 적는다.
+    // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 risubard/bangju-archive/names.json)에 따로 적는다.
     // 쓰는 봇과 보관된 봇에 똑같이 쓴다(봇 아이디로 적는다). 봇 파일과 앱의 자료는 읽지도 쓰지도 않는다.
-    const names = createNames({ file: path.join(dataRoot, 'bangju', 'names.json'), logger });
+    const names = createNames({ file: path.join(dataRoot, STORE_DIRECTORY, 'names.json'), copy: path.join(dataRoot, 'bangju', 'names.json'), logger });
     // --- 플러그인 보관함(addon-archive.cjs): 앱에서 뺀 플러그인의 기록을 맡아 둔다. 앱에서 빼고 다시 넣는 일은 앱이 한다.
-    const addons = createAddonArchive({ directory: path.join(dataRoot, 'bangju', 'addons'), logger });
+    const addons = createAddonArchive({ directory: path.join(dataRoot, STORE_DIRECTORY, 'addons'), olderDirectory: path.join(dataRoot, 'bangju', 'addons'), logger });
     const addonAnswer = (res, work) => {
         try { res.set('Cache-Control', 'no-store').json(work()); }
         catch (error) {

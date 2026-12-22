@@ -144,6 +144,11 @@ const tree = directory => {
     ok('the bot\'s folder is in the trash, file for file, and its picture list is kept', tree(path.join(store, 'trash/characters', dir6)) === files6 && !fs.existsSync(path.join(store, 'characters', dir6))
         && fs.existsSync(path.join(store, 'references', `${b[6]}.json`)) && fs.existsSync(path.join(store, 'references', `${b[7]}.json`)));
     ok('nothing in use changed', (await fresh()).characters.length === db.characters.length);
+    // the server is started again while the bot is in the trash: its pictures keep their second protection (the spare names)
+    const spare = () => { try { return fs.readdirSync(path.join(root, 'bangju/archive/assets', b[6])).sort().join(); } catch { return ''; } };
+    const spareBefore = spare();
+    stop(); start(); tab = await client(base).login();
+    ok('a restart does not take the picture names of a bot in the trash away', spareBefore.length > 0 && spare() === spareBefore, `${spareBefore} → ${spare()}`);
     const back = await tab.post('/api/bangju/archive/trash/restore', { ids: [b[6]] });
     const afterBack = await list();
     ok('a bot brought back from the trash is in the archive again exactly as it was', back.json.count === 1 && afterBack.trash.length === 1 && tree(path.join(store, 'characters', dir6)) === files6

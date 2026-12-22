@@ -214,6 +214,25 @@ const DEFAULT_GONE = 'AI 도우미 기본값으로 골라 둔 모델을 지금�
     await press('[data-studio-ai-translation-toggle]');
     await until(() => page.$('[data-studio-ai-translation-panel] [data-easy-helper-place="firstMessage"]'), 8000);
     const studioAtFirst = await picker('firstMessage');
+    // g38: in a narrow window the "UI 자동번역" button and the language box do not lie over each other, and the button's words stay on one line
+    const viewBefore = page.viewport();
+    const narrow = [];
+    for (const width of [1600, 1400, 1300, 1160, 1000, 800, 420]) {
+        await page.setViewport({ ...viewBefore, width });
+        await sleep(250);
+        narrow.push(await page.evaluate(wide => {
+            const box = selector => { const item = document.querySelector(selector); if (!item) return null; const at = item.getBoundingClientRect(); return { left: at.left, right: at.right, top: at.top, bottom: at.bottom, width: at.width, height: at.height, item }; };
+            const [bar, toggle, language, panel, go] = ['[data-studio-screen-toolbar]', '[data-studio-ai-translation-toggle]', '[data-studio-edit-language]', '[data-studio-ai-translation-panel]', '[data-studio-ai-translate]'].map(box);
+            const lines = item => { const range = document.createRange(); range.selectNodeContents(item); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size; };
+            const inside = (part, whole) => part.left >= whole.left - 1 && part.right <= whole.right + 1;
+            return { wide, apart: toggle.right <= language.left || language.right <= toggle.left, inside: inside(toggle, bar) && inside(language, bar) && inside(go, panel), oneLine: lines(toggle.item) === 1 && lines(go.item) === 1, language: Math.round(language.width) };
+        }, width));
+    }
+    ok('the first message studio in narrow windows: the translation button and the language box are apart, and the button\'s words are on one line', narrow.every(item => item.apart && item.inside && item.oneLine && item.language >= 60)
+        && (await page.$eval('[data-studio-edit-language]', item => item.getAttribute('aria-label') === '편집 언어' && !item.closest('label').textContent.includes('편집 언어'))), JSON.stringify(narrow));
+    if (process.env.BANGJU_SHOT) { await page.setViewport({ ...viewBefore, width: 1160 }); await sleep(250); await page.screenshot({ path: process.env.BANGJU_SHOT }); }
+    await page.setViewport(viewBefore);
+    await sleep(250);
     // the phrases of the new project are in English: translate them into Japanese
     await page.select('[data-studio-ai-translation-panel] label select:not([data-studio-ai-target-language])', 'en');
     await page.select('[data-studio-ai-translation-panel] [data-studio-ai-target-language]', 'ja');

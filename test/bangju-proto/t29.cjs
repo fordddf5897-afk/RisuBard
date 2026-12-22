@@ -18,7 +18,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const api = await client(base).login();
     const before = await api.readDb();
     const dbHash = db => crypto.createHash('sha256').update(JSON.stringify(db)).digest('hex');
-    const folder = path.join(root, 'bangju/addons/plugins');
+    const folder = path.join(root, 'risubard/bangju-archive/addons/plugins');
     const files = () => { try { return fs.readdirSync(folder).sort(); } catch { return []; } };
     const plugin = (name, more = {}) => ({ name, displayName: '보이는 이름 ' + name, script: `//@name ${name}\n//@api 3.0\nconst 값 = "한글 ✓";\n`, arguments: { key: 'string', level: 'int' }, realArg: { key: '비밀 아닌 값', level: 3 }, version: '3.0', customLink: [], argMeta: {}, enabled: true, versionOfPlugin: '1.2.3', ...more });
 
@@ -35,7 +35,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     ok('a plugin is taken: the answer names it, its version, API, state, folder and size', kept.status === 200 && /^[0-9a-f]{32}$/.test(kept.json.key) && kept.json.name === '모듈 매니저' && kept.json.versionOfPlugin === '1.2.3' && kept.json.api === '3.0' && kept.json.enabled === true && kept.json.folder === '도구들' && kept.json.bytes > 100 && kept.json.archivedAt > 0, kept.text);
     const back = await api.get(`/api/bangju/addons/record?kind=plugins&key=${kept.json.key}`);
     ok('what comes back is the record letter for letter (code, settings, state), with the folder it was in', back.status === 200 && JSON.stringify(back.json.record) === JSON.stringify(record) && back.json.folderId === 'f-1', back.text.slice(0, 200));
-    ok('it is one file of its own in bangju/addons/plugins', files().join() === `${kept.json.key}.json`, files().join());
+    ok('it is one file of its own in risubard/bangju-archive/addons/plugins (a folder the app\'s backup carries)', files().join() === `${kept.json.key}.json`, files().join());
 
     // --- 같은 이름
     const again = await api.post('/api/bangju/addons/keep', { kind: 'plugins', name: record.name, record: plugin('모듈 매니저', { versionOfPlugin: '9.9.9' }) });

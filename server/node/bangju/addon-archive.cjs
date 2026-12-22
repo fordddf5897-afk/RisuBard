@@ -2,7 +2,9 @@
 // 방주: 플러그인과 모듈의 보관함.
 // 앱에서 뺀 기록을 그대로(플러그인: 코드, 설정값, 켜짐 여부 / 모듈: 로어북, 정규식, 트리거, 그림 이름표까지) 파일 하나로 둔다.
 // 다시 불러오면 그 기록이 그대로 앱에 들어간다.
-// 적는 곳은 자료 폴더의 bangju/addons/<종류>/ 뿐이고, 앱의 자료(database, 봇, 에셋)에는 손대지 않는다:
+// 적는 곳은 자료 폴더의 risubard/bangju-archive/addons/<종류>/ 뿐이고, 앱의 자료(database, 봇, 에셋)에는 손대지 않는다:
+// (보관된 봇과 같은 폴더 안이다. 앱의 전체 백업은 정해진 폴더만 담는데 risubard/는 그 안에 있다. g37까지는 백업에
+//  담기지 않는 bangju/addons/에 두었다: 서버를 켤 때 거기 남은 것을 옮겨 온다 — 아래 moveIn.)
 // 앱에서 빼고 다시 넣는 일은 앱(브라우저)이 앱의 방식으로 한다. 이 파일은 "맡아 두는 곳"만 맡는다.
 //   종류 plugins          앱에서 뺀 플러그인. 이름으로 가린다.
 //   종류 modules          속을 맡긴 모듈(앱에는 껍데기가 남는다). 고유 번호(id)로 가린다: 이름이 같은 모듈이 둘일 수 있다.
@@ -24,11 +26,20 @@ const MAX_NAME = 300;
 class AddonArchiveError extends Error {
     constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
 }
+const FILE = /^[0-9a-f]{32}\.json$/;
 const keyOf = name => crypto.createHash('sha256').update(String(name), 'utf8').digest('hex').slice(0, 32);
 const count = value => (Array.isArray(value) ? value.length : 0);
 const validKey = key => typeof key === 'string' && /^[0-9a-f]{32}$/.test(key);
 
-function createAddonArchive({ directory, logger = console }) {
+function fsyncDirectory(directory) {
+    try {
+        const descriptor = fs.openSync(directory, 'r');
+        try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+    } catch { /* Directory fsync is unavailable on some platforms. */ }
+}
+
+/** `olderDirectory`: where earlier versions kept the items. What is still there is moved to `directory` once, here. */
+function createAddonArchive({ directory, olderDirectory = '', logger = console }) {
     const folderOf = kind => {
         if (!KINDS.has(kind)) throw new AddonArchiveError('BANGJU_ADDON_KIND', 'Unknown kind');
         return path.join(directory, kind);
@@ -43,6 +54,46 @@ function createAddonArchive({ directory, logger = console }) {
         if (!kept || kept.version !== VERSION || !kept.record || typeof kept.record !== 'object') throw new Error('not an archived item');
         return { kept, bytes: Buffer.byteLength(text, 'utf8') };
     }
+    // Items an earlier version kept outside the app's backup. Each is one rename on the same disk, so an item is always in
+    // exactly one of the two places. The same item in both (the user went back to an earlier version for a while and kept it
+    // again there) is not decided silently: the later one is used, the other one stays beside the old place under `-aside`.
+    function moveIn() {
+        const outcome = { moved: 0, aside: 0, left: 0 };
+        if (!olderDirectory) return outcome;
+        for (const kind of KINDS) {
+            const from = path.join(olderDirectory, kind);
+            let names = [];
+            try { names = fs.readdirSync(from).filter(name => FILE.test(name)); } catch { continue; }
+            if (!names.length) { try { fs.rmdirSync(from); } catch { /* holds something else */ } continue; }
+            const to = folderOf(kind);
+            fs.mkdirSync(to, { recursive: true });
+            for (const name of names) {
+                const older = path.join(from, name);
+                const here = path.join(to, name);
+                try {
+                    if (!fs.existsSync(here)) { fs.renameSync(older, here); outcome.moved += 1; continue; }
+                    if (fs.readFileSync(older).equals(fs.readFileSync(here))) { fs.rmSync(older); outcome.moved += 1; continue; }
+                    const at = file => { try { return Number(readFile(file).kept.archivedAt) || 0; } catch { return -1; } };
+                    const aside = path.join(`${olderDirectory}-aside`, kind);
+                    fs.mkdirSync(aside, { recursive: true });
+                    const spare = path.join(aside, `${name.slice(0, 32)}-${Date.now()}.json`);
+                    if (at(older) > at(here)) { fs.renameSync(here, spare); fs.renameSync(older, here); }
+                    else fs.renameSync(older, spare);
+                    outcome.aside += 1;
+                } catch (error) {
+                    outcome.left += 1;
+                    logger.warn?.(`[Bangju addons] ${kind}/${name} could not be moved to the new place`, error?.message || error);
+                }
+            }
+            fsyncDirectory(to);
+            try { fs.rmdirSync(from); } catch { /* holds something else */ }
+        }
+        try { fs.rmdirSync(olderDirectory); } catch { /* holds something else, or was never there */ }
+        if (outcome.moved || outcome.aside || outcome.left) logger.info?.(`[Bangju addons] moved ${outcome.moved} kept item(s) into the folder the app's backup carries (${outcome.aside} set aside, ${outcome.left} left)`);
+        return outcome;
+    }
+    try { moveIn(); } catch (error) { logger.error?.('[Bangju addons] Moving the kept items failed', error); }
+
     const summary = (key, kept, bytes) => (kept.kind === 'plugin-stored' ? {
         key,
         name: String(kept.name || ''),
@@ -78,7 +129,7 @@ function createAddonArchive({ directory, logger = console }) {
         let names = [];
         try { names = fs.readdirSync(folder); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
         for (const name of names) {
-            if (!/^[0-9a-f]{32}\.json$/.test(name)) continue;
+            if (!FILE.test(name)) continue;
             const key = name.slice(0, 32);
             try { const { kept, bytes } = readFile(path.join(folder, name)); items.push(summary(key, kept, bytes)); }
             catch (error) { broken.push(key); logger.warn?.(`[Bangju addons] ${kind}/${name} cannot be read`, error?.message || error); }
@@ -89,7 +140,8 @@ function createAddonArchive({ directory, logger = console }) {
 
     /**
      * Keeps one item. Refuses to write over the same item (a plugin of the same name, a module of the same id) unless `replace` is given.
-     * The file is written whole and then given its name, so a half-written file never stands in for the item.
+     * The file is written whole, pushed out to the disk, and then given its name, so a half-written file never stands in for the
+     * item — also when the power goes out right after the app let go of its own copy.
      */
     function keep(kind, { name, record, folder = null, replace = false }, now = Date.now()) {
         folderOf(kind); // an unknown kind is refused before anything else is looked at
@@ -116,8 +168,10 @@ function createAddonArchive({ directory, logger = console }) {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const temporary = `${file}.${process.pid}.${now}.tmp`;
         try {
-            fs.writeFileSync(temporary, text);
+            const descriptor = fs.openSync(temporary, 'w');
+            try { fs.writeFileSync(descriptor, text); fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
             fs.renameSync(temporary, file);
+            fsyncDirectory(path.dirname(file));
         } finally { try { fs.rmSync(temporary, { force: true }); } catch { /* it was renamed */ } }
         return summary(key, kept, bytes);
     }

@@ -872,6 +872,14 @@
     if (measure.mc) parts.push('커뮤 ' + measure.mc);
     return parts.length ? parts.join(' · ') : (measure.cr ? '제작자 ' + measure.cr : '');
   }
+  // 뒤에서 읽은 값이 와서 표를 다시 그릴 때는, 사용자가 표의 칸에 글을 적는 중이면(또는 끌어서 고르는 중, 저장·옮기는 중이면) 끝날 때까지 기다린다.
+  // 표를 다시 그리면 칸이 새 칸으로 바뀐다. 적던 칸이 사라지는 순간 브라우저가 그때까지 적은 글자만 "다 적은 것"으로 알려서
+  // 반만 적힌 아이디가 저장되고, 나머지 글자는 아무 데도 들어가지 않았다(2026-12-22에 찾음).
+  const writingInList = () => { const at = document.activeElement; return Boolean(at && at.closest && at.closest('#list') && at.matches('input[data-kind]')); };
+  async function untilHandsOff(current) {
+    while ((writingInList() || busy || dragSelecting) && current()) await sleep(200);
+    return current();
+  }
   async function watchTwins(fresh) {
     const mine = ++twinsWatch;
     for (let attempt = 0; attempt < 200 && mine === twinsWatch; attempt++) {
@@ -897,7 +905,10 @@
       const now = Object.keys(measures.active).length + Object.keys(measures.archived).length;
       // 다시 그리는 때: 똑같은 봇이 달라졌을 때, 값이 처음 왔을 때와 다 왔을 때, 그리고 그 값으로 정렬해 보는 중일 때.
       const again = JSON.stringify(twins) !== before || (now !== had && (!had || !measuresLeft || SORTS_BY_MEASURE[$('sort').value])) || (leftBefore > 0 && !measuresLeft);
-      if (again && !busy && !dragSelecting) redraw(); else showSortNote();
+      if (again) {
+        if (!await untilHandsOff(() => mine === twinsWatch)) return;
+        redraw();
+      } else showSortNote();
       if (!answer.pending) return;
       await sleep(3000);
     }
@@ -936,7 +947,10 @@
           item.tags = known.tags; item.hasCover = known.hasCover; item.site = known.site; changed = true;
         }
       }
-      if (changed && !busy) render();
+      if (changed) {
+        if (!await untilHandsOff(() => mine === factsWatch)) return;
+        redraw();
+      }
       if (!answer.pending) return;
     }
   }

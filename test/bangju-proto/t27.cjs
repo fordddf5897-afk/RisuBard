@@ -1,7 +1,7 @@
 'use strict';
 // 번역 이름(서버). 봇의 이름은 그대로 두고 따로 적는 이름:
 //   - 적기, 지우기, 한 걸음 되돌리기, 다듬기(한 줄, 120자), 거절(모양이 틀린 것, 로그인 없음)
-//   - 봇 파일(쓰는 봇, 보관된 봇)과 설정은 한 글자도 바뀌지 않는지: 번역 이름은 bangju/names.json 한 곳에만 적힌다
+//   - 봇 파일(쓰는 봇, 보관된 봇)과 설정은 한 글자도 바뀌지 않는지: 번역 이름은 제 파일(risubard/bangju-archive/names.json, 예전 자리에 한 벌 더)에만 적힌다
 //   - 구글 번역: 이름만 보내는지, 한국어로 받는지, 일부·전부 실패했을 때
 // 사용: BANGJU_ARCHIVE_SETTLE=now BANGJU_GOOGLE_TRANSLATE_URL=http://127.0.0.1:<stub> 로 띄운 서버에  node t27.cjs <base> <root> <stub port>   (seed2 자료 12개)
 const fs = require('node:fs'); const path = require('node:path'); const crypto = require('node:crypto');
@@ -23,8 +23,8 @@ function snapshot(folder) {
     tab = await client(base).login();
     list = (await tab.get('/api/bangju/archive')).json;
     const used = list.active[0].id; const kept = list.archived[0].id; const other = list.archived[1].id;
-    const file = path.join(root, 'bangju/names.json');
-    const stored = () => ({ archive: snapshot(path.join(root, 'risubard/bangju-archive')), characters: snapshot(path.join(root, 'characters')), settings: snapshot(path.join(root, 'settings')), assets: snapshot(path.join(root, 'assets')) });
+    const file = path.join(root, 'risubard/bangju-archive/names.json');
+    const stored = () => ({ archive: Object.fromEntries(Object.entries(snapshot(path.join(root, 'risubard/bangju-archive'))).filter(([name]) => name !== 'names.json')), characters: snapshot(path.join(root, 'characters')), settings: snapshot(path.join(root, 'settings')), assets: snapshot(path.join(root, 'assets')) });
     const before = stored();
 
     const empty = (await tab.get('/api/bangju/names')).json;
@@ -34,7 +34,7 @@ function snapshot(folder) {
     ok('names are written for a bot in use and a kept bot alike, tidied to one line', wrote.status === 200 && wrote.json.changed === 2 && wrote.json.now[used] === '쓰는 봇 이름'
         && after.names[used] === '쓰는 봇 이름' && after.names[kept] === '보관된 봇 이름' && after.undo?.count === 2, `${wrote.status} ${JSON.stringify(after)}`);
     const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    ok('they are kept in one file of their own (bangju/names.json)', onDisk.version === 1 && onDisk.names[kept] === '보관된 봇 이름' && Object.keys(onDisk.names).length === 2, JSON.stringify(onDisk).slice(0, 200));
+    ok('they are kept in a file of their own that the app\'s backup carries, with a second copy where earlier versions look', JSON.parse(fs.readFileSync(path.join(root, 'bangju/names.json'), 'utf8')).names[kept] === '보관된 봇 이름' && onDisk.version === 1 && onDisk.names[kept] === '보관된 봇 이름' && Object.keys(onDisk.names).length === 2, JSON.stringify(onDisk).slice(0, 200));
     ok('not a letter of the bots changed: the kept bots, the bots in use, the settings and the pictures are as they were', JSON.stringify(stored()) === JSON.stringify(before));
 
     const same = await tab.post('/api/bangju/names', { set: { [kept]: '보관된 봇 이름' } });

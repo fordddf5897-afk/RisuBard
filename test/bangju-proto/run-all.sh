@@ -36,6 +36,7 @@ seeded() { node seed2.cjs "$BASE" 12 > /dev/null 2>&1; }
 check "t10 그림 찾기(모듈)" node t10.cjs
 check "t16 업데이트 미리 합쳐 보기와 위험도" node t16.cjs
 check "t17 내용이 똑같은 봇 견주기" node t17.cjs
+check "t36 모듈·플러그인 보관함과 번역 이름을 백업에 담기는 폴더로 옮겨 오기" node t36.cjs
 
 for t in t1 t2 t3 t8 t12; do
   case $t in t1) label="t1 보관·불러오기 핵심";; t2) label="t2 V3 폴더 봇";; t3) label="t3 그림 보호 두 겹";; t8) label="t8 마지막 결과 남기기";; t12) label="t12 목록 정보와 표지";; esac
@@ -89,6 +90,7 @@ if [ -n "$CHROME" ]; then
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 만든 사람(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-makers.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 표 보기·중복 정리·내려받기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-table.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 짝 채우기·전체 보기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-pairs.cjs "$BASE" "$ROOT"; finish
+    start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 표의 칸에 적는 도중에 표가 다시 그려져도 글이 끊기지 않기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-typing.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now && seeded && check "보관함 화면의 이름으로 Realm에서 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-namefind.cjs "$BASE" "$ROOT"; finish
     start BANGJU_ARCHIVE_SETTLE=now BANGJU_LOOK_FETCH_LOCAL=1 && seeded && check "보관함 화면의 그림·카드로 봇 찾기(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-lookalike.cjs "$BASE" "$ROOT" 7993; finish
     start BANGJU_ARCHIVE_SETTLE=now BANGJU_GOOGLE_TRANSLATE_URL=http://127.0.0.1:7991 && seeded && check "보관함 화면의 번역 이름과 이름 번역(실제 브라우저)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-translate.cjs "$BASE" "$ROOT" 7991; finish

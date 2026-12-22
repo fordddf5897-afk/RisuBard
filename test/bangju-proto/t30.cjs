@@ -18,7 +18,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const api = await client(base).login();
     const before = await api.readDb();
     const dbHash = db => crypto.createHash('sha256').update(JSON.stringify(db)).digest('hex');
-    const folderOf = kind => path.join(root, 'bangju/addons', kind);
+    const folderOf = kind => path.join(root, 'risubard/bangju-archive/addons', kind);
     const files = kind => { try { return fs.readdirSync(folderOf(kind)).sort(); } catch { return []; } };
     const lore = (key, content) => ({ key, comment: key, content, mode: 'normal', insertorder: 100, alwaysActive: false, secondkey: '', selective: false });
     const module = (id, name, more = {}) => ({ name, description: `${name}의 설명 "따옴표" ✓`, lorebook: [lore('숲', '깊은 숲'), lore('탑', '높은 탑')], regex: [{ comment: 'r', in: 'a', out: 'b', type: 'editdisplay' }], trigger: [], id, namespace: `ns-${id}`, assets: [['숲 그림', 'assets/forest.png', 'png']], lowLevelAccess: true, ...more });
@@ -34,7 +34,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
         && kept.json.lore === 2 && kept.json.regex === 1 && kept.json.trigger === 0 && kept.json.assets === 1 && kept.json.bytes > 100 && kept.json.archivedAt > 0, kept.text);
     const back = await api.get(`/api/bangju/addons/record?kind=modules&key=${kept.json.key}`);
     ok('what comes back is the module record letter for letter', back.status === 200 && JSON.stringify(back.json.record) === JSON.stringify(one), back.text);
-    ok('it is one file of its own in bangju/addons/modules, named after the id (not the name)', files('modules').join() === `${kept.json.key}.json`
+    ok('it is one file of its own in risubard/bangju-archive/addons/modules (a folder that the backup of the app carries), named after the id (not the name)', files('modules').join() === `${kept.json.key}.json`
         && kept.json.key === crypto.createHash('sha256').update('m-1', 'utf8').digest('hex').slice(0, 32), files('modules').join());
 
     // --- 이름이 같은 다른 모듈, 같은 번호를 또

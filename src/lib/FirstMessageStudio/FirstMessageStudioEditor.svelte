@@ -547,8 +547,8 @@
                             title="프로젝트의 모든 화면·선택지·변수 표시 문구를 원본 언어에서 대상 언어로 번역합니다. 변수명과 저장값은 변경하지 않습니다."
                             onclick={() => showAiTranslation = !showAiTranslation}
                         >UI 자동번역</button>
-                        <label>편집 언어
-                            <select data-studio-edit-language value={editLocale} onchange={(event) => editLocale = event.currentTarget.value}>
+                        <label><!-- bangju: 창이 좁을 때 'UI 자동번역' 버튼과 겹치던 글자 '편집 언어'를 뺐다(이름은 읽어 주는 프로그램과 마우스를 올린 글로 남김) -->
+                            <select data-studio-edit-language aria-label="편집 언어" title="편집 언어" value={editLocale} onchange={(event) => editLocale = event.currentTarget.value}>
                                 {#each draft.localization.languages as language}<option value={language.id}>{language.label}</option>{/each}
                             </select>
                         </label>
@@ -944,5 +944,7 @@
     .preview{padding:.9rem;border-left:1px solid var(--risu-theme-darkborderc);background:var(--risu-theme-darkbg)}.preview details{margin-top:.7rem;padding:.5rem;border:1px solid var(--risu-theme-darkborderc);border-radius:calc(var(--risu-radius-lg) * 0.9)}.preview details p{color:var(--risu-theme-textcolor2);font-size:.65rem}
     .footer{padding:.7rem 1rem;border-top:1px solid var(--risu-theme-darkborderc);background:var(--risu-theme-darkbg)}.footer>span{color:var(--risu-theme-textcolor2);font-size:.67rem}.footer>div{display:flex;gap:.45rem}
     button{padding:.4rem .58rem;border-radius:calc(var(--risu-radius-lg) * 0.8);color:inherit}button.save{color:var(--risu-theme-darkbg);background:var(--risu-theme-primary);font-weight:800}
+    /* bangju: 첫 메시지 스튜디오의 좁은 자리 — 언어 고르는 칸은 자리만큼 줄고, 번역 칸의 버튼 글자는 한 줄로 */
+    .screen-toolbar>label{min-width:0;max-width:100%}.screen-toolbar>label select{min-width:0;flex:0 1 8.5rem}.translation-panel{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.translation-panel>div{grid-column:1/-1}.translation-panel>button{white-space:nowrap}
     @media(max-width:72rem){.workspace{grid-template-columns:12rem 1fr}.preview{display:none}.translation-panel{grid-template-columns:1fr 1fr}.translation-panel>div{grid-column:1/-1}}@media(max-width:48rem){.overlay{padding:0}.shell{border:0;border-radius:0}.topbar{padding:.75rem}.title-row{gap:.55rem}.title-row p{display:none}.workspace{grid-template-columns:1fr}.rail{max-height:11rem}.stage-list{display:flex;overflow:auto}.stage-list button{min-width:9rem}.mode-tabs{grid-template-columns:repeat(6,minmax(7rem,1fr))}.screen-toolbar{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}.screen-toolbar>span{display:block}.screen-toolbar>label{font-size:0}.screen-toolbar>label select{width:7rem;font-size:.7rem}.translation-panel,.language-project-fields,.language-row,.two-columns,.three-columns,.color-grid,.design-card.toggles,.scenario-header,.condition-row{grid-template-columns:1fr}.share-card{display:grid}.skin-grid{grid-template-columns:1fr}}
 </style>
