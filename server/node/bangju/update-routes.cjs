@@ -54,7 +54,7 @@ function recordInstall(dataRoot, build, appVersion, now = new Date()) {
 
 // 설치본마다 "바뀐 것과 있는 곳"(changes.json). 이 설치본에 든 파일을 읽기만 한다: 밖에서 받아 오지 않고, 저장 자료와도 상관없다.
 // 모양이 어긋난 줄은 버린다(없는 것을 지어내지 않는다). 파일이 없거나 깨졌으면 빈 목록이다.
-const CHANGES_LIMIT = 12;
+const CHANGES_LIMIT = 200; // 묶음마다 하나씩 는다. 12였을 때는 13번째부터 맨 옛것이 말없이 빠졌다.
 const CHANGE_ITEMS_LIMIT = 20;
 const short = (value, most) => (typeof value === 'string' ? value.trim().slice(0, most) : '');
 function readChanges(file = path.join(__dirname, 'changes.json')) {
