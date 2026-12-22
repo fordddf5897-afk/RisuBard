@@ -4822,6 +4822,9 @@ require('./bangju/vars-routes.cjs').registerBangjuVarsRoutes(app, { auth: checkA
 // bangju: 작품 하나의 대화마다 마지막 메시지를 한 번에 알려 주는 길(읽기만 함, 저장 자료 전체를 풀어 읽는 예비 길로는 가지 않음). 코드는 server/node/bangju/에 있다.
 require('./bangju/chat-lines-routes.cjs').registerBangjuChatLinesRoutes(app, { auth: checkAuth, repository: userDataRepository, liveChat: (chaId, chatId) => fullChatStore?.get(chaId)?.get(chatId) ?? null, isCold: isColdStorageChat, filesReady: () => canonicalProjectionReady && isRemoteMigrationDone(), logger });
 
+// bangju: 앱을 여는 데 걸린 시간을 기기마다 받아 14일 동안 모아 두는 길(숫자와 기기 종류만, 앱의 자료에는 쓰지 않음). 코드는 server/node/bangju/에 있다.
+require('./bangju/startup-routes.cjs').registerBangjuStartupRoutes(app, { auth: checkAuth, dataRoot: savePath, logger });
+
 // bangju: 간편 모드 홈의 작은 표지(E2). 원본 그림은 그대로 두고 줄인 그림을 따로 내준다. 코드는 server/node/bangju/에 있다.
 require('./bangju/cover-routes.cjs').registerBangjuCoverRoutes(app, { sessionAuth: sessionAuthMiddleware, auth: checkAuth, kv: { get: kvGet, updatedAt: kvGetUpdatedAt, size: kvSize }, vips: getVips, dataRoot: savePath, logger });
 

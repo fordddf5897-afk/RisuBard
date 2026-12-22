@@ -114,6 +114,8 @@ export function isDatabaseRead(input: unknown, init?: { headers?: unknown; metho
 interface WatchDeps {
     /** Becomes true once the app has finished starting. */
     onLoaded: (done: () => void) => void
+    /** Called after this start has been written into the device's record (startupLog.ts). */
+    onRecorded?: () => void
 }
 
 let watching = false
@@ -232,6 +234,7 @@ export function startStartupWatch(deps: WatchDeps): () => void {
                     bytes: progress.done ? progress.received : 0, receiveMs: progress.done ? Math.round(progress.receiveMs) : 0,
                 }
                 localStorage.setItem(STARTUP_LOG_KEY, JSON.stringify(addRun(parseRuns(localStorage.getItem(STARTUP_LOG_KEY)), run)))
+                deps.onRecorded?.()
             } catch { /* not kept: the app has started all the same */ }
         }
     }

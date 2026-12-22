@@ -1,6 +1,7 @@
 // 방주: 앱을 여는 데 걸린 시간과 받은 양을 이 기기(브라우저)에 적어 둔다. 이 파일은 계산만 한다.
 // - 적는 것은 숫자뿐이다: 언제, 걸린 시간, 받은 양, 받는 데 걸린 시간, 탭이 뒤에 있던 시간. 작품·대화의 이름이나 내용은 들어가지 않는다.
-// - 서버로 보내지 않는다. 이 브라우저의 저장소(localStorage)에만 있고, 최근 30번까지만 남긴다.
+// - 이 브라우저의 저장소(localStorage)에 최근 30번까지 남긴다. g40부터는 같은 숫자를 NAS에도 14일 동안 모아 다른 기기에서 볼 수 있다
+//   (startupShare.ts, startupSend.ts).
 // - 저장소를 읽고 쓰는 일은 부르는 쪽(startupWatch.ts, EasyStartupLog.svelte)이 한다.
 import { formatBytes, formatSeconds } from './startupFormat'
 

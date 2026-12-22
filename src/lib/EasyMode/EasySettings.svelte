@@ -109,13 +109,13 @@
         </section>
     {/if}
 
-    <!-- 방주: 앱을 여는 데 걸린 시간과 받은 양. 서버(NAS)로 쓸 때만 잰다. 이 기기에만 적어 두고 서버로 보내지 않는다. -->
+    <!-- 방주: 앱을 여는 데 걸린 시간과 받은 양. 서버(NAS)로 쓸 때만 잰다. 이 기기에 적고, NAS에도 14일 동안 모아 다른 기기의 것도 본다. -->
     {#if isNodeServer}
         <section aria-labelledby="easy-startup-title" data-easy-startup-section>
             <h3 id="easy-startup-title" class="text-base font-bold">앱을 여는 데 걸린 시간</h3>
             <p class="mt-1 text-sm text-textcolor2">
                 앱을 열 때마다 걸린 시간과 받은 저장 자료의 양을 한 줄씩 적어 둬요. 모듈이나 작품을 정리한 뒤에 정말 빨라졌는지 견줘 볼 수 있어요.
-                숫자만 적고, 이 기기에만 있어요(서버로 보내지 않아요). 최근 30번까지만 남아요.
+                적은 것은 NAS에도 14일 동안 모아 둬서, 휴대폰에서 연 기록을 PC에서도 볼 수 있어요. 숫자와 기기 종류, 어느 길로 열었는지(테일스케일·집 안)만 적고, 접속한 주소나 대화 내용은 적지 않아요.
                 걸린 시간은 페이지를 열기 시작한 때부터 앱이 다 켜질 때까지예요.
             </p>
             <div class="mt-3"><EasyStartupLog /></div>

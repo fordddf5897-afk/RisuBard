@@ -16,6 +16,8 @@ if (isNodeServer) {
                 let off = () => {}
                 off = loadedStore.subscribe((loaded) => { if (loaded) { done(); setTimeout(() => off(), 0) } })
             },
+            // (g40) the line goes to the server as well, a little later so that nothing about the start waits for it
+            onRecorded: () => { setTimeout(() => { void import('./startupSend').then((send) => send.sendStartupRuns()).catch(() => {}) }, 4000) },
         })
     } catch { /* the app starts all the same, without the numbers */ }
 }
