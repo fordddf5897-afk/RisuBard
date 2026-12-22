@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'vitest'
-import { parseEasyPrefs, urlModeOverride, defaultEasyPrefs, registerArchiveEntry, ARCHIVE_PATH } from './state.svelte'
+import {
+    parseEasyPrefs, urlModeOverride, defaultEasyPrefs, registerArchiveEntry, ARCHIVE_PATH,
+    chooseSideTab, closeSide, easyAddons, easyPrefs, easyView, openChatBeside, openEasyAddons, openSide, sideShown, sideTabNow,
+} from './state.svelte'
 import { additionalHamburgerMenu, additionalSettingsMenu } from '../stores.svelte'
 import { LIST_PAGE, nextLimit } from './visible'
 import { shouldIllustrate, wholeMessageAnchor } from './autoIllustrate'
@@ -95,5 +98,60 @@ describe('drawing a long list a page at a time', () => {
         expect(nextLimit(0, 10, 4)).toBe(4)
         expect(nextLimit(8, 10, 4)).toBe(10)
         expect(nextLimit(10, 0)).toBe(0)
+    })
+})
+
+describe('the side panel (대화 · 모듈 · 플러그인)', () => {
+    const wide = (width: number) => { Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true }) }
+    const state = () => `${sideShown() ? sideTabNow() : 'shut'} / kept ${easyPrefs.sideOpen ? easyPrefs.sideTab : 'shut'}`
+
+    test('reads the kept choice, and anything odd as shut on the modules', () => {
+        expect(parseEasyPrefs(JSON.stringify({ sideOpen: true, sideTab: 'chat' }))).toEqual({ ...defaultEasyPrefs, sideOpen: true, sideTab: 'chat' })
+        expect(parseEasyPrefs(JSON.stringify({ sideOpen: 'yes', sideTab: 'home' }))).toEqual(defaultEasyPrefs)
+    })
+
+    test('left open on 대화 it waits for the next chat, and a list opened elsewhere does not undo that', () => {
+        wide(1280)
+        easyView.page = 'chat'
+        expect(openChatBeside()).toBe(true)
+        expect(state()).toBe('chat / kept chat')
+        easyView.page = 'home'
+        expect(state()).toBe('shut / kept chat')
+        openSide()
+        expect(state()).toBe('modules / kept chat')
+        chooseSideTab('plugins')
+        expect(state()).toBe('plugins / kept chat')
+        closeSide()
+        expect(state()).toBe('shut / kept chat')
+        easyView.page = 'detail'
+        openEasyAddons('modules', true)
+        expect(state()).toBe('modules / kept chat')
+        easyAddons.kept = false
+        closeSide()
+        easyView.page = 'chat'
+        expect(state()).toBe('chat / kept chat')
+        closeSide()
+        expect(state()).toBe('shut / kept shut')
+        // shut on 대화: the handle on the home opens a list, not an empty tab
+        easyView.page = 'home'
+        openSide()
+        expect(state()).toBe('modules / kept modules')
+        closeSide()
+    })
+
+    test('on a phone nothing is kept, and the chat\'s settings keep their own window', () => {
+        wide(1280)
+        easyView.page = 'chat'
+        openChatBeside()
+        wide(390)
+        closeSide()
+        expect(easyPrefs.sideOpen).toBe(true)
+        expect(openChatBeside()).toBe(false)
+        openSide()
+        chooseSideTab('plugins')
+        expect(easyPrefs.sideTab).toBe('chat')
+        wide(1280)
+        closeSide()
+        easyView.page = 'home'
     })
 })

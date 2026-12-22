@@ -1,3 +1,8 @@
+<script module lang="ts">
+    /** What was measured for "용량" (m:<module id>, p:<plugin name> → bytes), while the app is open. */
+    const sizes = new Map<string, number>()
+</script>
+
 <script lang="ts">
     // 방주: 옆 창 안의 모듈·플러그인 목록. 켜고 끄기, 봇에 묶기, 폴더로 나누기, 모듈로 작품 만들기, 지우기, 보관함으로 보내고 불러오기,
     //   플러그인의 API·버전·날짜·쓰는 곳(홈/채팅) 보기와 업데이트, 홈에서 쓰는 플러그인 버튼 누르기.
@@ -8,7 +13,7 @@
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
     //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 버튼을 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
-    import { ArchiveIcon, ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
@@ -42,18 +47,25 @@
 
     interface Props {
         tab?: 'modules' | 'plugins'
+        /** Goes up with every press on the tabs (they are in the panel's head, EasyAddonsDock): the list starts over. */
+        turn?: number
         /** The bot a module can be tied to. None on the home: then only "전체" is offered. */
         chaId?: string
         /** In the chat page the chat's own list and the persona tied to the chat count too. */
         inChat?: boolean
-        /** Back to the menu this list was opened from (when it was opened from one). */
-        onBack?: () => void
         onClose: () => void
+        /** Every row of the list is on the screen's page now. */
+        onFilled?: () => void
     }
 
-    let { tab = $bindable('modules'), chaId = '', inChat = false, onBack, onClose }: Props = $props()
+    let { tab = 'modules', turn = 0, chaId = '', inChat = false, onClose, onFilled }: Props = $props()
 
     const STEP = 60
+    // (g41) The rows are made a few at a time, a handful for the first picture and the rest in the pictures after it:
+    // sixty rows at once held the screen still while the panel was opening.
+    const FIRST_ROWS = 10
+    const MORE_ROWS = 6
+    let rowsMade = $state(FIRST_ROWS)
     let query = $state('')
     let onlyOn = $state(false)
     let opened = $state('')
@@ -91,16 +103,12 @@
         } catch { /* 기억하지 못해도 정렬은 된다 */ }
     })
     // The size of a module (its text: lore, scripts; not its picture files) or a plugin (its code), as it takes room in the app's save file.
-    // Measured only when the list is put in order of size (many big modules take a moment), and remembered while the panel is open.
-    const sizes = new Map<string, number>()
-    function sizeOf(key: string, item: object): number {
-        const known = sizes.get(key)
-        if (known !== undefined) return known
-        let bytes = 0
-        try { bytes = utf8Length(JSON.stringify(item) ?? '') } catch { bytes = 0 }
-        sizes.set(key, bytes)
-        return bytes
-    }
+    // Measured only when the list is put in order of size. (g41) Many big modules take a moment, and all of them used to be measured
+    // in one go every time the panel opened: now a few at a time, between the pictures, and what was measured is remembered while the
+    // app is open. The remembered order is shown at once, and is put right afterwards where something has changed since.
+    let sizesSeen = $state(0)
+    const sizeKnown = (key: string): number | undefined => { void sizesSeen; return sizes.get(key) }
+    const sizeWords = (key: string): string => { const bytes = sizeKnown(key); return bytes === undefined ? '재는 중' : formatBytes(bytes) }
     // A module's picture files are stored apart from the save file. Their sizes are asked of the server once, when the modules
     // are put in order of size, and written next to the size of the text (null: not known — not asked yet, or no server to ask).
     let pictureBytes = $state<Record<string, number> | null>(null)
@@ -213,13 +221,38 @@
         const rows = shownModules
         const chosen = order
         const turned = backwards
-        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeOf(`m:${row.module.id}`, row.module), turned))
+        // (not all measured yet: the app's own order until they are)
+        if (chosen === 'size' && rows.some((row) => sizeKnown(`m:${row.module.id}`) === undefined)) return rows
+        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeKnown(`m:${row.module.id}`) ?? 0, turned))
     })
     const listPlugins = $derived.by(() => {
         const rows = shownPlugins
         const chosen = order
         const turned = backwards
-        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeOf(`p:${row.plugin.name}`, row.plugin), turned))
+        if (chosen === 'size' && rows.some((row) => sizeKnown(`p:${row.plugin.name}`) === undefined)) return rows
+        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeKnown(`p:${row.plugin.name}`) ?? 0, turned))
+    })
+    const sizeKeys = $derived(order !== 'size' ? '' : (tab === 'modules' ? moduleRows.map((row) => row.module.id) : pluginRows.map((row) => row.plugin.name)).join('\n'))
+    $effect(() => {
+        if (!sizeKeys) return
+        const items: [string, object][] = untrack(() => tab === 'modules' ? moduleRows.map((row) => [`m:${row.module.id}`, row.module]) : pluginRows.map((row) => [`p:${row.plugin.name}`, row.plugin]))
+        let on = true
+        let settled = false
+        void (async () => {
+            const rest = () => new Promise((resolve) => setTimeout(resolve, 0))
+            let changed = false
+            await rest()
+            let began = performance.now()
+            for (const [key, item] of items) {
+                if (!on) return
+                let bytes = 0
+                try { bytes = utf8Length(JSON.stringify(item) ?? '') } catch { bytes = 0 }
+                if (sizes.get(key) !== bytes) { sizes.set(key, bytes); changed = true }
+                if (performance.now() - began > 8) { await rest(); began = performance.now() }
+            }
+            if (on && (changed || !settled)) { settled = true; sizesSeen++ }
+        })()
+        return () => { on = false }
     })
     const total = $derived(tab === 'modules' ? moduleRows.length : pluginRows.length)
     const shown = $derived(tab === 'modules' ? shownModules.length : shownPlugins.length)
@@ -687,14 +720,27 @@
         try { menu.callback() } catch (error) { notifyError(`플러그인의 버튼이 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`) }
     }
 
-    function choose(next: 'modules' | 'plugins') {
-        tab = next
-        opened = ''
-        limit = STEP
-        folder = ''
-        showKept = false
-        unpick()
-    }
+    // a press on a tab: its list from the start
+    let turnSeen = untrack(() => turn)
+    $effect.pre(() => {
+        if (turn === turnSeen) return
+        turnSeen = turn
+        untrack(() => {
+            opened = ''
+            limit = STEP
+            rowsMade = FIRST_ROWS
+            folder = ''
+            // (the opener that asks for the kept list presses the tab too)
+            if (!easyAddons.kept) showKept = false
+            unpick()
+        })
+    })
+    $effect(() => {
+        const rows = tab === 'modules' ? listModules.length : listPlugins.length
+        if (rowsMade >= limit || rowsMade >= rows) { untrack(() => onFilled?.()); return }
+        const frame = requestAnimationFrame(() => { rowsMade += MORE_ROWS })
+        return () => cancelAnimationFrame(frame)
+    })
 
     function manage() {
         const route = tab === 'modules' ? SettingsRoute.Module : SettingsRoute.Plugin
@@ -713,22 +759,6 @@
 </script>
 
 <svelte:window onpointerup={paintEnd} onpointercancel={paintEnd} onpointermove={paintMove} onclick={clickAway} />
-
-<div class="flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={tab}>
-    {#if onBack}
-        <button type="button" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="메뉴로 돌아가기" data-easy-addons-back onclick={onBack}>
-            <ArrowLeftIcon size={18} />
-        </button>
-    {/if}
-    <div class="easy-addon-tabs" role="tablist" aria-label="모듈 · 플러그인">
-        <button type="button" role="tab" aria-selected={tab === 'modules'} class:is-active={tab === 'modules'} data-easy-addons-tab="modules" onclick={() => choose('modules')}>모듈 {moduleRows.length}</button>
-        <button type="button" role="tab" aria-selected={tab === 'plugins'} class:is-active={tab === 'plugins'} data-easy-addons-tab="plugins" onclick={() => choose('plugins')}>플러그인 {pluginRows.length}</button>
-    </div>
-    <span class="flex-1"></span>
-    <button type="button" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="닫기" data-easy-addons-close onclick={onClose}>
-        <XIcon size={18} />
-    </button>
-</div>
 
 <div class="shrink-0 border-b border-darkborderc p-3" data-easy-addons-head>
     <label class="flex h-10 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-3 focus-within:border-borderc">
@@ -834,7 +864,7 @@
             <p class="p-3 text-xs text-textcolor2" data-easy-kept-broken>읽을 수 없는 파일 {keptModulesBroken}개가 보관함 폴더에 있습니다. 그대로 두었습니다.</p>
         {/if}
     {:else if tab === 'modules'}
-        {#each listModules.slice(0, limit) as row (row.module.id)}
+        {#each listModules.slice(0, Math.min(limit, rowsMade)) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
             {@const inside = folderOf(row.module.id)}
             <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-addon-key={row.module.id} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)}>
@@ -850,7 +880,7 @@
                         </span>
                         {#if order === 'size'}
                             <span class="block truncate text-xs text-textcolor2">
-                                글 <span data-easy-addon-size>{formatBytes(sizeOf(`m:${row.module.id}`, row.module))}</span>{#if pictureBytes}{@const pictures = picturesOf(row.module, pictureBytes)}{' · '}<span data-easy-addon-pictures>{pictures.count ? `그림 ${formatBytes(pictures.bytes)} (${pictures.count}개)` : '그림 없음'}</span>{:else if pictureTrouble === 'asking'}{' · '}<span data-easy-addon-pictures-wait>그림 크기 읽는 중</span>{/if}
+                                글 <span data-easy-addon-size>{sizeWords(`m:${row.module.id}`)}</span>{#if pictureBytes}{@const pictures = picturesOf(row.module, pictureBytes)}{' · '}<span data-easy-addon-pictures>{pictures.count ? `그림 ${formatBytes(pictures.bytes)} (${pictures.count}개)` : '그림 없음'}</span>{:else if pictureTrouble === 'asking'}{' · '}<span data-easy-addon-pictures-wait>그림 크기 읽는 중</span>{/if}
                             </span>
                         {/if}
                         {#if inside}
@@ -991,7 +1021,7 @@
             {/if}
         {/if}
     {:else}
-        {#each listPlugins.slice(0, limit) as row (row.plugin.name)}
+        {#each listPlugins.slice(0, Math.min(limit, rowsMade)) as row (row.plugin.name)}
             {@const key = row.plugin.name}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
             {@const inside = folderOf(key)}
@@ -1008,7 +1038,7 @@
                         <span class="block truncate text-sm font-semibold">{name}</span>
                         <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state
                             title={since ? '날짜는 이 브라우저가 이 버전을 처음 본 날입니다(앱은 날짜를 적어 두지 않습니다)' : '이 버전이 언제 들어왔는지는 모릅니다(앱은 날짜를 적어 두지 않습니다). 버전이 바뀌면 그날부터 적습니다'}>
-                            {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}{order === 'size' ? ` · ${formatBytes(sizeOf(`p:${key}`, row.plugin))}` : ''}
+                            {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}{order === 'size' ? ` · ${sizeWords(`p:${key}`)}` : ''}
                         </span>
                         <span class="flex items-center gap-1 truncate text-xs text-textcolor2">
                             <span data-easy-plugin-use>{row.useLabel}</span>
@@ -1125,24 +1155,6 @@
 </div>
 
 <style>
-    .easy-addon-tabs {
-        display: inline-flex;
-        padding: 0.125rem;
-        border-radius: 999px;
-        background: var(--color-darkbg);
-        font-size: 0.8125rem;
-    }
-    .easy-addon-tabs button {
-        padding: 0.35rem 0.8rem;
-        border-radius: 999px;
-        color: var(--color-textcolor2);
-        white-space: nowrap;
-    }
-    .easy-addon-tabs button.is-active {
-        background: var(--color-selected);
-        color: var(--color-textcolor);
-        font-weight: 600;
-    }
     .is-kept-open {
         border-color: var(--color-primary);
         color: var(--color-textcolor);

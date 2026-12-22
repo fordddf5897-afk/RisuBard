@@ -13,11 +13,13 @@
          * behind stays in use). 0 or left out: the panel lies over the screen, and pressing outside it closes it.
          */
         docked?: number
+        /** 방주(g41): Esc leaves the panel as it is (a panel that is meant to stay beside the chat). */
+        stays?: boolean
         onClose: () => void
         children: Snippet
     }
 
-    let { label, wide = false, docked = 0, onClose, children }: Props = $props()
+    let { label, wide = false, docked = 0, stays = false, onClose, children }: Props = $props()
     const left = $derived(easyPrefs.topButtons === 'left')
 
     // A popup or a question in front of the panel takes Esc (it closes itself); the panel stays.
@@ -33,7 +35,7 @@
         return () => window.removeEventListener('keydown', note, true)
     })
     function onKeydown(event: KeyboardEvent) {
-        if (event.key === 'Escape' && !inFrontAtKey) onClose()
+        if (event.key === 'Escape' && !inFrontAtKey && !(stays && docked > 0)) onClose()
     }
 </script>
 

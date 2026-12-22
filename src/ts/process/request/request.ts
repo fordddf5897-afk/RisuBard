@@ -4,6 +4,7 @@ import { language } from "../../../lang";
 import { globalFetch, fetchNative } from "../../globalApi.svelte";
 import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/modellist";
 import { risuChatParser, risuEscape, risuUnescape } from "../../parser/parser.svelte";
+import { missingModelAnswer } from '../../easyMode/missingModel' // bangju
 import { pluginProcess, pluginV2, type PluginV2ProviderArgument } from "../../plugins/plugins.svelte";
 import { resolvePluginRequestStatus } from "../../plugins/providerRequestStatus";
 import {
@@ -507,6 +508,11 @@ export async function requestChatDataMain(arg:requestDataArgument, model:ModelMo
             targ.modelInfo = getModelInfo(targ.aiModel)
         }
     }
+
+    // bangju: 플러그인 모델이 없으면 OpenAI로 보내지 않고 "모델을 찾을 수 없습니다"라고 답한다(앱을 연 직후에는 플러그인을 잠깐 기다린다)
+    const missingModel = await missingModelAnswer(targ.aiModel, model, Boolean(db.seperateModelsForAxModels && !arg.staticModel && db.seperateModels[model]), abortSignal)
+    if(missingModel) return missingModel
+    if(targ.aiModel?.startsWith('pluginmodel:::')) targ.modelInfo = getModelInfo(targ.aiModel) // bangju: 기다리는 동안 들어온 모델
 
     if(arg.blockPlugins && targ.modelInfo.id.startsWith('pluginmodel:::')){
         return {
