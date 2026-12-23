@@ -2,6 +2,7 @@
     // 방주: 옆에서 나오는 창의 틀. 윗줄 버튼이 있는 쪽에서 나온다(간편 모드 설정의 "윗줄 버튼 자리").
     import { modalInFront } from 'src/ts/easyMode/inFront'
     import type { Snippet } from 'svelte'
+    import { resizeHandle } from 'src/ts/gui/resizeHandle'
     import { easyPrefs } from 'src/ts/easyMode/state.svelte'
 
     interface Props {
@@ -15,11 +16,13 @@
         docked?: number
         /** 방주(g41): Esc leaves the panel as it is (a panel that is meant to stay beside the chat). */
         stays?: boolean
+        /** 방주(g42): the edge between the panel and the screen can be dragged (docked only). */
+        resize?: Parameters<typeof resizeHandle>[1]
         onClose: () => void
         children: Snippet
     }
 
-    let { label, wide = false, docked = 0, stays = false, onClose, children }: Props = $props()
+    let { label, wide = false, docked = 0, stays = false, resize, onClose, children }: Props = $props()
     const left = $derived(easyPrefs.topButtons === 'left')
 
     // A popup or a question in front of the panel takes Esc (it closes itself); the panel stays.
@@ -42,7 +45,8 @@
 <svelte:window onkeydown={onKeydown} />
 
 {#if docked > 0}
-    <div class="fixed inset-y-0 z-40 flex" class:right-0={!left} class:left-0={left} style:width="{docked}px" data-easy-side={left ? 'left' : 'right'} data-easy-side-docked>
+    <!-- (under the floating music player, z-35: the panel covers nothing, and the player must not vanish behind it) -->
+    <div class="fixed inset-y-0 z-[34] flex" class:right-0={!left} class:left-0={left} style:width="{docked}px" data-easy-side={left ? 'left' : 'right'} data-easy-side-docked>
         <nav
             class="easy-side-nav relative flex h-full w-full flex-col overflow-hidden border-darkborderc bg-bgcolor text-textcolor"
             class:from-left={left}
@@ -51,6 +55,10 @@
             aria-label={label}
         >
             {@render children()}
+            {#if resize}
+                <button type="button" class="easy-side-edge" class:at-right={left} aria-label="옆 창 크기 조절 · {docked}픽셀"
+                    title="끌어서 크기를 바꿔요. 두 번 누르면 원래 크기로 돌아가요." data-easy-side-edge use:resizeHandle={resize}></button>
+            {/if}
         </nav>
     </div>
 {:else}
@@ -70,6 +78,48 @@
 {/if}
 
 <style>
+    /* 옆 창과 대화 사이의 경계. 창 안쪽에 있어서 대화의 스크롤 막대를 가리지 않는다. */
+    .easy-side-edge {
+        position: absolute;
+        z-index: 5;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 0.5rem;
+        padding: 0;
+        cursor: col-resize;
+        touch-action: none;
+    }
+    .easy-side-edge.at-right {
+        left: auto;
+        right: 0;
+    }
+    .easy-side-edge::after {
+        content: '';
+        position: absolute;
+        top: calc(50% - 1.5rem);
+        left: 2px;
+        width: 3px;
+        height: 3rem;
+        border-radius: 999px;
+        background: var(--color-darkborderc);
+        transition: background-color 0.15s;
+    }
+    .easy-side-edge.at-right::after {
+        left: auto;
+        right: 2px;
+    }
+    .easy-side-edge:hover,
+    .easy-side-edge:focus-visible,
+    .easy-side-edge:global([data-resizing]) {
+        outline: none;
+        background: color-mix(in srgb, var(--color-borderc) 18%, transparent);
+    }
+    .easy-side-edge:hover::after,
+    .easy-side-edge:focus-visible::after,
+    .easy-side-edge:global([data-resizing])::after {
+        background: var(--color-borderc);
+    }
     /* 옆에서 밀려 나온다. 움직임을 줄이도록 해 둔 기기에서는 바로 나타난다. */
     .easy-side-nav {
         animation: easy-side-in 0.18s ease-out;

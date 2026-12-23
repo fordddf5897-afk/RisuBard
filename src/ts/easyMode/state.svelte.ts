@@ -24,9 +24,15 @@ if (isNodeServer) {
 
 const PREFS_KEY = 'risu-easy-mode:prefs:v1'
 
-/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글) is there in a chat only. */
-export type SideTab = 'chat' | 'modules' | 'plugins'
-export type AddonTab = Exclude<SideTab, 'chat'>
+/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글) and 'work' (갤러리 · 배경음악 · 작품 설정, g42) are there in a chat only. */
+export type SideTab = 'chat' | 'work' | 'modules' | 'plugins'
+export type AddonTab = 'modules' | 'plugins'
+export const isChatTab = (tab: SideTab): tab is 'chat' | 'work' => tab === 'chat' || tab === 'work'
+
+/** 방주(g42): the narrowest and the widest the side panel can be dragged, and what the screen beside it always keeps. */
+export const SIDE_MIN = 300
+export const SIDE_MOST = 1000
+export const CHAT_MIN = 380
 
 export interface EasyPrefs {
     /** Show the easy shell instead of the classic RisuAI layout. */
@@ -60,6 +66,8 @@ export interface EasyPrefs {
      */
     sideOpen: boolean
     sideTab: SideTab
+    /** 방주(g42): how wide the panel stands beside the screen, in pixels, as it was dragged. 0: by the window's width. */
+    sideWidth: number
     /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
     helperModel: string
     /**
@@ -81,6 +89,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     handleY: 0.5,
     sideOpen: false,
     sideTab: 'modules',
+    sideWidth: 0,
     helperModel: '',
     helperAt: { persona: '', lore: '', firstMessage: '', loreAnalysis: '' },
 }
@@ -110,7 +119,8 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
             handleY: clampHandleY(value.handleY),
             sideOpen: value.sideOpen === true,
-            sideTab: value.sideTab === 'chat' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
+            sideTab: value.sideTab === 'chat' || value.sideTab === 'work' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
+            sideWidth: typeof value.sideWidth === 'number' && value.sideWidth >= SIDE_MIN && value.sideWidth <= SIDE_MOST ? Math.round(value.sideWidth) : 0,
             helperModel: cleanHelperId(value.helperModel),
             helperAt: cleanHelperPlaces(value.helperAt),
         }
@@ -173,26 +183,32 @@ export const easyView = $state({
     homeFolder: null as string | null,
 })
 
-/** Beside the screen when the window has room for both; over the screen on a narrow one (a phone). */
-export function addonsDockWidth(windowWidth: number): number {
+/**
+ * Beside the screen when the window has room for both; over the screen on a narrow one (a phone).
+ * `wanted`: the width it was dragged to (0: none). It keeps to what this window can give: the chat never gets narrower than CHAT_MIN.
+ */
+export function addonsDockWidth(windowWidth: number, wanted = 0): number {
     if (!Number.isFinite(windowWidth) || windowWidth < 720) return 0
+    if (wanted > 0) return Math.round(Math.min(windowWidth - CHAT_MIN, SIDE_MOST, Math.max(SIDE_MIN, wanted)))
     return Math.round(Math.min(432, Math.max(320, windowWidth * 0.4)))
 }
 const roomBeside = () => typeof window !== 'undefined' && addonsDockWidth(window.innerWidth) > 0
 
 /**
- * 방주: the side panel (대화 · 모듈 · 플러그인). There is one for the whole easy shell: the handle at the
+ * 방주: the side panel (대화 · 작품 · 모듈 · 플러그인). There is one for the whole easy shell: the handle at the
  * screen edge opens it, and so do the work page's "모듈 묶기" and, on a wide window, the chat's "대화 목록 · 모델 · 채팅 설정".
  *
- * (g41) "대화" belongs to the chat page. Left open on it, the panel is out of sight on the home and on a work's page, and is
+ * (g41) "대화" (and "작품", g42) belongs to the chat page. Left open on it, the panel is out of sight on the home and on a work's page, and is
  * there again in the next chat. The handle on those pages then opens the lists only for there (`outside`).
  */
 export const easyAddons = $state({
     open: easyPrefs.sideOpen && roomBeside(),
     tab: easyPrefs.sideTab as SideTab,
-    /** The list seen last: what the panel shows outside a chat while its tab is "대화". */
+    /** The list seen last: what the panel shows outside a chat while its tab is one of the chat's. */
     list: (easyPrefs.sideTab === 'plugins' ? 'plugins' : 'modules') as AddonTab,
     outside: false,
+    /** "작품": the part of the work's settings that is open (CharConfig's sub-menu number). */
+    work: 0,
     /** Counts the presses on the tabs: a press on the tab that is already open brings its list back to the start. */
     turn: 0,
     /** Asked for by the opener: show the kept (archived) list of the tab. The panel takes it and sets it back. */
@@ -204,9 +220,9 @@ export const easyAddons = $state({
     dockWidth: 0,
 })
 /** The panel is left open on the chat's tab, and this page is not a chat. */
-const awayFromChat = () => easyAddons.open && easyAddons.tab === 'chat' && easyView.page !== 'chat'
+const awayFromChat = () => easyAddons.open && isChatTab(easyAddons.tab) && easyView.page !== 'chat'
 export const sideShown = () => easyAddons.open && (!awayFromChat() || easyAddons.outside)
-export const sideTabNow = (): SideTab => (easyAddons.tab === 'chat' && easyView.page !== 'chat' ? easyAddons.list : easyAddons.tab)
+export const sideTabNow = (): SideTab => (isChatTab(easyAddons.tab) && easyView.page !== 'chat' ? easyAddons.list : easyAddons.tab)
 
 /** Written down only while the panel stands beside the screen: what a phone does leaves the kept choice as it was. */
 function rememberSide(): void {
@@ -217,7 +233,7 @@ function rememberSide(): void {
     saveEasyPrefs()
 }
 export function chooseSideTab(tab: SideTab): void {
-    if (tab !== 'chat') easyAddons.list = tab
+    if (!isChatTab(tab)) easyAddons.list = tab
     if (!awayFromChat()) easyAddons.tab = tab
     easyAddons.turn++
     rememberSide()
@@ -225,7 +241,7 @@ export function chooseSideTab(tab: SideTab): void {
 export function openSide(): void {
     if (awayFromChat()) { easyAddons.outside = true; return }
     // (shut, with "대화" seen last, on a page that has no chat: it opens on a list)
-    if (easyAddons.tab === 'chat' && easyView.page !== 'chat') easyAddons.tab = easyAddons.list
+    if (isChatTab(easyAddons.tab) && easyView.page !== 'chat') easyAddons.tab = easyAddons.list
     easyAddons.open = true
     rememberSide()
 }

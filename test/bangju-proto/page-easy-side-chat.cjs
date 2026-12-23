@@ -1,6 +1,7 @@
 'use strict';
 // 간편 모드의 옆 창 "대화" 탭(g41)을 실제 앱에서 본다: 대화 옆에 세워 둔 채로 모델·토글·대화를 바꾸기, 홈에 다녀와도·앱을 새로 열어도 그대로,
-// 폰에서는 저절로 열리지 않기, 창을 여는 순서(틀이 먼저 보이고 줄은 나눠서), 용량 순서를 나눠서 재기.
+// 폰에서는 저절로 열리지 않기, 창을 여는 순서(틀이 먼저 보이고 줄은 보이는 만큼만), 용량 순서를 나눠서 재기.
+// ("작품" 탭과 크기 조절은 page-easy-side-work.cjs)
 // 사용: node page-easy-side-chat.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
 const { client, serverHash } = require('./h.cjs');
 const { appPage, until, sleep, SUB_MODEL_OPS } = require('./app-page.cjs');
@@ -43,13 +44,18 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
         const seen = [];
         const look = () => ({ panel: Boolean(document.querySelector('[data-easy-side]')), narrowed: document.querySelector('[data-easy-shell]').getBoundingClientRect().width < window.innerWidth, rows: document.querySelectorAll('[data-easy-module]').length });
         document.querySelector('[data-easy-addons-handle]').click();
-        for (let at = 0; at < 80; at++) { await new Promise(done => requestAnimationFrame(done)); seen.push(look()); if (document.querySelector('[data-easy-addons]')) break; }
+        for (let at = 0; at < 120; at++) { await new Promise(done => requestAnimationFrame(done)); seen.push(look()); if (document.querySelector('[data-easy-addons]')) break; }
         return seen;
     });
     const at = test => order.findIndex(test);
     ok('the panel opens in steps: its frame, then the screen gives up the width, then the rows a few at a time', at(now => now.panel) >= 0 && at(now => now.panel) < at(now => now.narrowed) && at(now => now.narrowed) <= at(now => now.rows > 0)
-        && order.find(now => now.rows > 0).rows <= 10 && order.at(-1).rows === 60, JSON.stringify(order.map(now => `${now.panel ? 1 : 0}${now.narrowed ? 1 : 0}:${now.rows}`)));
-    ok('the rest of a long list is behind "더 보기" as before', (await text('[data-easy-addons-more]')).includes('10개 남음'), await text('[data-easy-addons-more]'));
+        && order.find(now => now.rows > 0).rows <= 10 && order.at(-1).rows >= 14 && order.at(-1).rows <= 40, JSON.stringify(order.map(now => `${now.panel ? 1 : 0}${now.narrowed ? 1 : 0}:${now.rows}`)));
+    const rowCount = () => page.$$eval('[data-easy-module]', list => list.length);
+    await sleep(700);
+    const resting = await rowCount();
+    const scrolled = await until(async () => { await page.$eval('[data-easy-addons-list]', list => { list.scrollTop = list.scrollHeight; }); return await rowCount() === 70; }, 15000);
+    ok('only what is near the screen is made; the rest comes while the list is scrolled, to the last one', resting < 45 && Boolean(scrolled) && Boolean(await page.$('[data-easy-module="m-69"]')), `${resting} → ${await rowCount()}`);
+    await page.$eval('[data-easy-addons-list]', list => { list.scrollTop = 0; });
 
     // ---- 용량 순서: 나눠서 재고, 다 재면 큰 것부터
     await page.select('[data-easy-addons-head] select[aria-label="정렬"]', 'size');
@@ -68,7 +74,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await newChat();
     await press('[data-easy-addons-handle]');
     await until(() => page.$('[data-easy-addons]'), 8000);
-    ok('in a chat the panel has the tab 대화 as well', await tabs() === 'chat,modules,plugins', await tabs());
+    ok('in a chat the panel has the tabs 대화 and 작품 as well', await tabs() === 'chat,work,modules,plugins', await tabs());
     await press('[data-easy-addons-close]');
     await pressChats();
     await until(() => page.$('[data-easy-side-chat] [data-chat-list-header]'), 10000);

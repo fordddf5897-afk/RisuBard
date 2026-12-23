@@ -4,6 +4,7 @@
     import { getHordeModels } from "src/ts/horde/getModels";
     import { language } from "src/lang";
     import { getModelInfo, getModelList } from 'src/ts/model/modellist';
+    import { pluginModelsSeen } from 'src/ts/easyMode/pluginModelsSeen.svelte'; // bangju: 플러그인이 모델을 늦게 알려도 이름이 고쳐지게
     import { normalizeRecentModelLimit, readRecentModels, recordRecentModel, type RecentModelSlot } from 'src/ts/model/recentModels';
     import { ArrowLeft, CheckIcon, ChevronRight, ListIcon, TriangleAlert } from "@lucide/svelte";
     import ShButton from "./GUI/ShButton.svelte";
@@ -73,8 +74,8 @@
     let pluginModels = $derived(providers.find(g => g.providerName === 'Plugins')?.models ?? [])
     let hasPlugins = $derived(pluginModels.length > 0)
 
-    let currentFullLabel = $derived((blankable && !value && blankLabel) ? blankLabel : (getModelInfo(value)?.fullName || getModelInfo(value)?.name || language.none))
-    let currentShortLabel = $derived((blankable && !value && blankLabel) ? blankLabel : (getModelInfo(value)?.shortName || getModelInfo(value)?.name || language.none))
+    let currentFullLabel = $derived((pluginModelsSeen(), blankable && !value && blankLabel) ? blankLabel : (getModelInfo(value)?.fullName || getModelInfo(value)?.name || language.none))
+    let currentShortLabel = $derived((pluginModelsSeen(), blankable && !value && blankLabel) ? blankLabel : (getModelInfo(value)?.shortName || getModelInfo(value)?.name || language.none))
 
     $effect(() => {
         if (!recentSlot) return

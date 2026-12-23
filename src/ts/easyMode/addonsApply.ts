@@ -10,6 +10,7 @@ import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/inter
 import { pinCharacterVaultQuickAccess } from 'src/ts/characterVault'
 import { customProviderStore, loadPlugins, pluginProviderOwners, pluginV2 } from 'src/ts/plugins/plugins.svelte'
 import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
+import { notePluginModels } from './pluginModelsSeen.svelte'
 import { removeModules } from 'src/ts/process/moduleRemoval'
 import { assignItemsToFolder, createCollectionFolder, normalizeCollectionOrganizerState, type CollectionOrganizerState } from 'src/ts/collectionOrganizer'
 import { v4 } from 'uuid'
@@ -160,6 +161,7 @@ export async function deletePlugins(pluginNames: readonly string[]): Promise<num
         const providerName = customV3ProviderMetaStore[index].id.replace(/^pluginmodel:::/, '')
         if (providers.has(providerName)) customV3ProviderMetaStore.splice(index, 1)
     }
+    notePluginModels()
     if (providers.has(DBState.db.currentPluginProvider)) DBState.db.currentPluginProvider = ''
     DBState.db.plugins = (DBState.db.plugins ?? []).filter((plugin) => !wanted.has(plugin.name))
     if (DBState.db.collectionOrganizers) {

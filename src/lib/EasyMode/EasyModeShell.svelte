@@ -3,9 +3,9 @@
     import 'src/ts/easyMode/helperPlacesNow'
     // Easy mode: home → work page → chat, in the order of character-chat sites.
     // Everything underneath is the regular RisuAI/RisuBard data and chat engine.
-    import { onMount } from 'svelte'
+    import { flushSync, onMount } from 'svelte'
     import { get } from 'svelte/store'
-    import { DBState, selectedCharID } from 'src/ts/stores.svelte'
+    import { DBState, risuBardGalleryOpen, selectedCharID } from 'src/ts/stores.svelte'
     import { alertSelect, notifyError } from 'src/ts/alert'
     import { changeChar, createNewCharacter } from 'src/ts/characters'
     import { importCharacter } from 'src/ts/characterCards'
@@ -31,6 +31,8 @@
 
     function apply(page: EasyPage, chaId: string) {
         sheet = null
+        // 방주(g42): the gallery takes the chat's place; it does not wait there for the next chat.
+        risuBardGalleryOpen.set(false)
         if (page !== 'home' && findCharacterIndex(chaId) < 0) {
             page = 'home'
             chaId = ''
@@ -42,12 +44,17 @@
                 notifyError(cause)
                 page = 'detail'
             }
-        } else if (get(selectedCharID) !== -1) {
-            // Leaving the chat closes it, like the classic mobile back button.
-            selectedCharID.set(-1)
         }
         easyView.page = page
         easyView.chaId = chaId
+        if (page !== 'chat' && get(selectedCharID) !== -1) {
+            // Leaving the chat closes it, like the classic mobile back button.
+            // 방주(g42): the chat's screen goes first, and only then the bot is let go. The other way round, the messages still on
+            // the screen were asked to draw themselves for a bot that was no longer there (RisuBard 1.1.8 redraws them at once when
+            // the modules in use change, as they do for a bot with modules of its own): that threw, and the screen stayed stuck.
+            flushSync()
+            selectedCharID.set(-1)
+        }
     }
 
     // 방주(g36): 뒤로 가기와 홈.
@@ -267,8 +274,8 @@
         />
     {/if}
 </div>
-<!-- 방주: 화면 가장자리의 손잡이와 옆 창(대화 · 모듈 · 플러그인). 세 화면 모두에 있다. 창이 옆에 설 때는 위의 틀이 그만큼 좁아진다. -->
-<EasyAddonsDock />
+<!-- 방주: 화면 가장자리의 손잡이와 옆 창(대화 · 작품 · 모듈 · 플러그인). 세 화면 모두에 있다. 창이 옆에 설 때는 위의 틀이 그만큼 좁아진다. -->
+<EasyAddonsDock editing={sheet === 'editor'} />
 
 {#if sheet === 'settings'}
     <EasySheet title="간편 모드 설정" onClose={closeSheet}>

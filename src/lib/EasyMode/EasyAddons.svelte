@@ -60,16 +60,14 @@
 
     let { tab = 'modules', turn = 0, chaId = '', inChat = false, onClose, onFilled }: Props = $props()
 
-    const STEP = 60
-    // (g41) The rows are made a few at a time, a handful for the first picture and the rest in the pictures after it:
-    // sixty rows at once held the screen still while the panel was opening.
+    // The rows are made a few at a time: a handful for the first picture, then (g42) only as far as a little below what is on the
+    // screen, and more while the list is scrolled. Before, sixty rows were made whenever the panel opened, seen or not.
     const FIRST_ROWS = 10
     const MORE_ROWS = 6
     let rowsMade = $state(FIRST_ROWS)
     let query = $state('')
     let onlyOn = $state(false)
     let opened = $state('')
-    let limit = $state(STEP)
     /** '' = every folder, '-' = in no folder, otherwise a folder's id. */
     let folder = $state('')
     /** Plugins only: where the plugin is used. */
@@ -727,7 +725,6 @@
         turnSeen = turn
         untrack(() => {
             opened = ''
-            limit = STEP
             rowsMade = FIRST_ROWS
             folder = ''
             // (the opener that asks for the kept list presses the tab too)
@@ -735,9 +732,16 @@
             unpick()
         })
     })
+    /** The end of the rows made so far is on the screen, or a little below it. */
+    let nearEnd = $state(true)
+    function watchEnd(node: HTMLElement) {
+        const watcher = new IntersectionObserver((seen) => { nearEnd = seen.at(-1)?.isIntersecting ?? true }, { root: node.closest('[data-easy-addons-list]'), rootMargin: '400px 0px' })
+        watcher.observe(node)
+        return () => { watcher.disconnect(); nearEnd = true }
+    }
     $effect(() => {
         const rows = tab === 'modules' ? listModules.length : listPlugins.length
-        if (rowsMade >= limit || rowsMade >= rows) { untrack(() => onFilled?.()); return }
+        if (rowsMade >= rows || !nearEnd) { untrack(() => onFilled?.()); return }
         const frame = requestAnimationFrame(() => { rowsMade += MORE_ROWS })
         return () => cancelAnimationFrame(frame)
     })
@@ -764,7 +768,7 @@
     <label class="flex h-10 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-3 focus-within:border-borderc">
         <SearchIcon size={16} class="shrink-0 text-textcolor2" />
         <input class="min-w-0 flex-1 bg-transparent text-sm text-textcolor outline-hidden placeholder:text-textcolor2" type="search" autocomplete="off"
-            placeholder={tab === 'modules' ? '모듈 이름 · 설명 검색' : '플러그인 이름 검색'} bind:value={query} oninput={() => { limit = STEP }} data-easy-addons-search />
+            placeholder={tab === 'modules' ? '모듈 이름 · 설명 검색' : '플러그인 이름 검색'} bind:value={query} data-easy-addons-search />
     </label>
     <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-textcolor2">
         <label class="inline-flex cursor-pointer items-center gap-1.5">
@@ -864,7 +868,7 @@
             <p class="p-3 text-xs text-textcolor2" data-easy-kept-broken>읽을 수 없는 파일 {keptModulesBroken}개가 보관함 폴더에 있습니다. 그대로 두었습니다.</p>
         {/if}
     {:else if tab === 'modules'}
-        {#each listModules.slice(0, Math.min(limit, rowsMade)) as row (row.module.id)}
+        {#each listModules.slice(0, rowsMade) as row (row.module.id)}
             {@const name = row.module.name || '(이름 없음)'}
             {@const inside = folderOf(row.module.id)}
             <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-addon-key={row.module.id} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)}>
@@ -988,9 +992,7 @@
                 {moduleRows.length ? '찾는 모듈이 없습니다.' : '모듈이 없습니다. 아래의 "자세한 관리 열기"에서 넣을 수 있습니다.'}
             </p>
         {/each}
-        {#if shownModules.length > limit}
-            <button type="button" class="easy-addon-more-button" data-easy-addons-more onclick={() => { limit += STEP }}>더 보기 ({shownModules.length - limit}개 남음)</button>
-        {/if}
+        {#if listModules.length > rowsMade}<div class="h-px" data-easy-addons-end {@attach watchEnd}></div>{/if}
     {:else if showKept}
         <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-kept-note>
             보관함의 플러그인은 앱에 없어서 돌지 않습니다. 불러오면 코드, 설정값, 켜짐 여부가 그대로 돌아옵니다.
@@ -1021,7 +1023,7 @@
             {/if}
         {/if}
     {:else}
-        {#each listPlugins.slice(0, Math.min(limit, rowsMade)) as row (row.plugin.name)}
+        {#each listPlugins.slice(0, rowsMade) as row (row.plugin.name)}
             {@const key = row.plugin.name}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
             {@const inside = folderOf(key)}
@@ -1096,9 +1098,7 @@
                 {pluginRows.length ? '찾는 플러그인이 없습니다.' : '플러그인이 없습니다. 아래의 "자세한 관리 열기"에서 넣을 수 있습니다.'}
             </p>
         {/each}
-        {#if shownPlugins.length > limit}
-            <button type="button" class="easy-addon-more-button" data-easy-addons-more onclick={() => { limit += STEP }}>더 보기 ({shownPlugins.length - limit}개 남음)</button>
-        {/if}
+        {#if listPlugins.length > rowsMade}<div class="h-px" data-easy-addons-end {@attach watchEnd}></div>{/if}
     {/if}
 </div>
 
@@ -1270,13 +1270,6 @@
     .easy-addon-action:disabled {
         opacity: 0.5;
         cursor: not-allowed;
-    }
-    .easy-addon-more-button {
-        display: block;
-        width: 100%;
-        padding: 0.8rem;
-        font-size: 0.8125rem;
-        color: var(--color-primary);
     }
     .easy-addon-manage {
         display: flex;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
     parseEasyPrefs, urlModeOverride, defaultEasyPrefs, registerArchiveEntry, ARCHIVE_PATH,
-    chooseSideTab, closeSide, easyAddons, easyPrefs, easyView, openChatBeside, openEasyAddons, openSide, sideShown, sideTabNow,
+    addonsDockWidth, CHAT_MIN, SIDE_MIN, SIDE_MOST, chooseSideTab, closeSide, easyAddons, easyPrefs, easyView, openChatBeside, openEasyAddons, openSide, sideShown, sideTabNow,
 } from './state.svelte'
 import { additionalHamburgerMenu, additionalSettingsMenu } from '../stores.svelte'
 import { LIST_PAGE, nextLimit } from './visible'
@@ -108,6 +108,35 @@ describe('the side panel (대화 · 모듈 · 플러그인)', () => {
     test('reads the kept choice, and anything odd as shut on the modules', () => {
         expect(parseEasyPrefs(JSON.stringify({ sideOpen: true, sideTab: 'chat' }))).toEqual({ ...defaultEasyPrefs, sideOpen: true, sideTab: 'chat' })
         expect(parseEasyPrefs(JSON.stringify({ sideOpen: 'yes', sideTab: 'home' }))).toEqual(defaultEasyPrefs)
+        expect(parseEasyPrefs(JSON.stringify({ sideTab: 'work', sideWidth: 512.4 }))).toEqual({ ...defaultEasyPrefs, sideTab: 'work', sideWidth: 512 })
+        for (const sideWidth of ['600', 12, -5, 99999, null]) expect(parseEasyPrefs(JSON.stringify({ sideWidth }))).toEqual(defaultEasyPrefs)
+    })
+
+    test('stands beside the screen as wide as it was dragged, and always leaves the chat its room', () => {
+        expect(addonsDockWidth(700, 500)).toBe(0)
+        expect(addonsDockWidth(1280)).toBe(432)
+        expect(addonsDockWidth(1280, 600)).toBe(600)
+        expect(addonsDockWidth(1280, 5000)).toBe(1280 - CHAT_MIN)
+        expect(addonsDockWidth(4000, 5000)).toBe(SIDE_MOST)
+        expect(addonsDockWidth(1280, 10)).toBe(SIDE_MIN)
+        expect(addonsDockWidth(720, 600)).toBe(720 - CHAT_MIN)
+    })
+
+    test('작품 waits for the next chat just as 대화 does', () => {
+        wide(1280)
+        easyView.page = 'chat'
+        openSide()
+        chooseSideTab('work')
+        expect(state()).toBe('work / kept work')
+        easyView.page = 'home'
+        expect(state()).toBe('shut / kept work')
+        openSide()
+        expect(state()).toBe('modules / kept work')
+        closeSide()
+        easyView.page = 'chat'
+        expect(state()).toBe('work / kept work')
+        closeSide()
+        easyView.page = 'home'
     })
 
     test('left open on 대화 it waits for the next chat, and a list opened elsewhere does not undo that', () => {
