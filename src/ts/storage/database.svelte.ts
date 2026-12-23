@@ -1,3 +1,5 @@
+import { fastSnapshot } from '../gui/fastSnapshot.svelte';
+import { invalidateCharacterSnapshotCache, invalidateModuleSnapshotCache } from '../plugins/apiV3/pluginSnapshotCache.svelte';
 import { get } from 'svelte/store';
 import type { ChatScriptstateCheckpoint, StoredSwipeScriptstateCheckpoint } from '../chatScriptstateCheckpoint';
 import type { TagAutocompleteSettings } from '../tagAutocomplete/settings';
@@ -935,6 +937,7 @@ export function setDatabase(data:Database){
     data.nodeOnlyHideRecentChats ??= false
     data.nodeOnlyAutoCleanAssets ??= false
     data.keepSessionAlive ??= 'off'
+    data.useLegacyJsCbsParser ??= false
     data.localNetworkMode ??= false
     if (typeof data.localNetworkMode !== 'boolean') data.localNetworkMode = false
     data.localNetworkTimeoutSec ??= 600
@@ -1163,6 +1166,8 @@ export function setDatabase(data:Database){
 }
 
 export function setDatabaseLite(data:Database){
+    invalidateModuleSnapshotCache()
+    invalidateCharacterSnapshotCache()
     DBState.db = data
 }
 
@@ -1172,7 +1177,7 @@ interface getDatabaseOptions{
 
 export function getDatabase(options:getDatabaseOptions = {}):Database{
     if(options.snapshot){
-        return $state.snapshot(DBState.db) as Database
+        return fastSnapshot(DBState.db) as Database
     }
     return DBState.db as Database
 }
@@ -1185,6 +1190,7 @@ export function setCurrentCharacter(char:character){
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
+    invalidateCharacterSnapshotCache(DBState.db.characters[get(selectedCharID)])
     DBState.db.characters[get(selectedCharID)] = char
 }
 
@@ -1194,13 +1200,14 @@ export function getCharacterByIndex(index:number,options:getDatabaseOptions = {}
     }
     const char = DBState.db.characters[index]
     // snapshot only the requested character instead of the whole database
-    return options.snapshot ? $state.snapshot(char) as character : char
+    return options.snapshot ? fastSnapshot(char) as character : char
 }
 
 export function setCharacterByIndex(index:number,char:character){
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
+    invalidateCharacterSnapshotCache(DBState.db.characters[index])
     DBState.db.characters[index] = char
 }
 
@@ -1861,6 +1868,7 @@ export interface Database{
     useChatSticker:boolean,
     useAdditionalAssetsPreview:boolean,
     usePlainFetch:boolean
+    useLegacyJsCbsParser?:boolean
     localNetworkMode:boolean
     localNetworkTimeoutSec:number
     memoryAlgorithmType:string // To enable new memory module/algorithms

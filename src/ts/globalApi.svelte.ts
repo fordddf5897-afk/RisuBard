@@ -24,6 +24,7 @@ import { language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
 import { deepTouch } from "./gui/deepTouch.svelte";
+import { invalidateCharacterSnapshotCache, invalidateModuleSnapshotCache, setExternalModuleSnapshotWatcherActive } from "./plugins/apiV3/pluginSnapshotCache.svelte";
 import { updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
@@ -399,11 +400,13 @@ export function requestImmediateSave(options?: {
  * other chat needs this; a failed save keeps it queued like any other change.
  */
 export function trackChatForSave(chaId: string, chatId: string) {
+    invalidateCharacterSnapshotCache()
     trackChatForSaveImpl(chaId, chatId)
 }
 
 /** Saves a bot changed while it is not the selected one (only that bot is watched for edits). */
 export function trackCharacterForSave(chaId: string) {
+    invalidateCharacterSnapshotCache()
     trackCharacterForSaveImpl(chaId)
 }
 
@@ -788,7 +791,12 @@ export async function saveDb() {
         isActive: () => saveRuntime.isActive() && !gotChannel,
         getInFlight: () => saveInFlight,
         setInFlight: operation => { saveInFlight = operation },
-        sync: () => applyRemoteSnapshot(snapshot, etag),
+        sync: async () => {
+            const res = await applyRemoteSnapshot(snapshot, etag)
+            invalidateModuleSnapshotCache()
+            invalidateCharacterSnapshotCache()
+            return res
+        },
     })()
     // The in-place merge needs the patch-sync baseline; without it the scan reloads the page.
     if (supportsPatchSync) applyLiveSnapshotImpl = applySnapshotInPlace
@@ -885,6 +893,7 @@ export async function saveDb() {
         let didInitPluginsEffect = false
         let didInitPluginStorageEffect = false
         let didInitGeneralEffect = false
+        let trackedActiveCharId = ''
         let trackedActiveChatKey = ''
         const generating = fromStore(generationStates)
         const trackGenerationSaves = createGenerationSaveTracker()
@@ -956,16 +965,56 @@ export async function saveDb() {
             saveTimeoutExecute()
         })
         $effect(() => {
-            try { deepTouch(DBState.db.modules) } catch (e) {
-                console.warn('[Save] deepTouch(modules) failed:', e)
-                return
+            setExternalModuleSnapshotWatcherActive(true)
+            return () => {
+                setExternalModuleSnapshotWatcherActive(false)
+            }
+        })
+        $effect(() => {
+            const modules = DBState.db.modules
+            const len = Array.isArray(modules) ? modules.length : 0
+            for (let i = 0; i < len; i++) {
+                modules[i]
             }
             if (!didInitModulesEffect) {
                 didInitModulesEffect = true
-                return
+            } else {
+                invalidateModuleSnapshotCache()
+                changeTracker.modules = true
+                saveTimeoutExecute()
             }
-            changeTracker.modules = true
-            saveTimeoutExecute()
+            if (!Array.isArray(modules)) return
+            for (let i = 0; i < len; i++) {
+                const mod = modules[i]
+                if (!mod || typeof mod !== 'object') continue
+                let modInit = false
+                $effect(() => {
+                    try {
+                        const keys = Object.keys(mod)
+                        for (let k = 0; k < keys.length; k++) {
+                            const key = keys[k]
+                            if (key === 'assets') {
+                                const assets = mod.assets
+                                if (Array.isArray(assets)) {
+                                    assets.length
+                                }
+                            } else {
+                                deepTouch((mod as any)[key])
+                            }
+                        }
+                    } catch (e) {
+                        console.warn('[Save] deepTouch(module) failed:', e)
+                        return
+                    }
+                    if (!modInit) {
+                        modInit = true
+                        return
+                    }
+                    invalidateModuleSnapshotCache(mod)
+                    changeTracker.modules = true
+                    saveTimeoutExecute()
+                })
+            }
         })
         $effect(() => {
             deepTouch(DBState.db.plugins)
@@ -985,9 +1034,56 @@ export async function saveDb() {
             changeTracker.pluginCustomStorage = true
             saveTimeoutExecute()
         })
+        const HEAVY_CHARACTER_KEYS = new Set([
+            'globalLore',
+            'additionalAssets',
+            'emotionImages',
+            'customscript',
+            'triggerscript',
+            'alternateGreetings',
+        ])
+        const CHAT_MESSAGE_WATCH_CHUNK = 32
+
+        function markCharacterDirty(chaId: string) {
+            const activeChar = DBState?.db?.characters?.[selIdState]
+            if (activeChar?.chaId === chaId) {
+                invalidateCharacterSnapshotCache(activeChar)
+            } else {
+                invalidateCharacterSnapshotCache()
+            }
+            if (changeTracker.character[0] !== chaId) {
+                changeTracker.character.unshift(chaId)
+            }
+            saveTimeoutExecute()
+        }
+
+        function markActiveChatDirty(chaId: string, chatId: string) {
+            if (isHydrating(chaId, chatId)) {
+                return
+            }
+            const activeChar = DBState?.db?.characters?.[selIdState]
+            if (activeChar?.chaId === chaId) {
+                invalidateCharacterSnapshotCache(activeChar)
+            } else {
+                invalidateCharacterSnapshotCache()
+            }
+            if (
+                changeTracker.chat[0]?.[0] !== chaId ||
+                changeTracker.chat[0]?.[1] !== chatId
+            ) {
+                changeTracker.chat.unshift([chaId, chatId])
+            }
+            saveTimeoutExecute()
+        }
+
+        let didInitCharacterListEffect = false
         $effect(() => {
-            const currentCharacterIds = (DBState?.db?.characters ?? []).map((character) => character?.chaId).filter(Boolean)
-            deepTouch(currentCharacterIds)
+            const chars = DBState?.db?.characters ?? []
+            const currentCharacterIds: string[] = []
+            for (let i = 0; i < chars.length; i++) {
+                const chaId = chars[i]?.chaId
+                if (chaId) currentCharacterIds.push(chaId)
+            }
 
             const currentCharacterIdSet = new Set<string>(currentCharacterIds)
             for (const previousCharacterId of knownCharacterIds) {
@@ -996,45 +1092,99 @@ export async function saveDb() {
                 }
             }
             knownCharacterIds = currentCharacterIdSet
-
-            if (DBState?.db?.characters?.[selIdState]) {
-                for (const key in DBState.db.characters[selIdState]) {
-                    // Exclude chats — chat changes are tracked via chat-specific server save, not database.bin
-                    if (key !== 'chats') {
-                        deepTouch(DBState.db.characters[selIdState][key])
-                    }
-                }
-                // Track stub metadata and chat ordering for database.bin persistence.
-                deepTouch(DBState.db.characters[selIdState].chats.map(c => ({
-                    id: c.id,
-                    name: c.name,
-                    lastDate: c.lastDate,
-                    folderId: c.folderId,
-                })))
-                if (changeTracker.character[0] !== DBState.db.characters[selIdState]?.chaId) {
-                    changeTracker.character.unshift(DBState.db.characters[selIdState]?.chaId)
-                }
-            }
-            if (!didInitGeneralEffect) {
-                didInitGeneralEffect = true
-                changeTracker.character = []
-                changeTracker.chat = []
+            if (!didInitCharacterListEffect) {
+                didInitCharacterListEffect = true
                 return
             }
             saveTimeoutExecute()
         })
+
+        $effect(() => {
+            const activeChar = DBState?.db?.characters?.[selIdState]
+            const chaId = activeChar?.chaId
+            if (!activeChar || !chaId) {
+                trackedActiveCharId = ''
+                if (!didInitGeneralEffect) {
+                    didInitGeneralEffect = true
+                    changeTracker.character = []
+                    changeTracker.chat = []
+                }
+                return
+            }
+
+            if (!didInitGeneralEffect) {
+                didInitGeneralEffect = true
+                trackedActiveCharId = chaId
+                changeTracker.character = []
+                changeTracker.chat = []
+            } else if (trackedActiveCharId !== chaId) {
+                // Selecting a different character establishes a new baseline; only later edits are dirty.
+                trackedActiveCharId = chaId
+            } else {
+                markCharacterDirty(chaId)
+            }
+
+            // Lightweight character fields (excludes chats and heavy arrays).
+            let smallInit = false
+            $effect(() => {
+                const keys = Object.keys(activeChar)
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i]
+                    if (key !== 'chats' && !HEAVY_CHARACTER_KEYS.has(key)) {
+                        deepTouch(activeChar[key])
+                    }
+                }
+                if (!smallInit) {
+                    smallInit = true
+                    return
+                }
+                markCharacterDirty(chaId)
+            })
+
+            // Track stub metadata and chat ordering for database.bin persistence.
+            let stubsInit = false
+            $effect(() => {
+                const chats = activeChar.chats
+                if (Array.isArray(chats)) {
+                    for (let i = 0; i < chats.length; i++) {
+                        const c = chats[i]
+                        if (!c) continue
+                        c.id
+                        c.name
+                        c.lastDate
+                        c.folderId
+                    }
+                }
+                if (!stubsInit) {
+                    stubsInit = true
+                    return
+                }
+                markCharacterDirty(chaId)
+            })
+
+            // Isolate heavy character arrays so scalar updates (lastInteraction, chatPage)
+            // never re-walk lorebooks, thousands of assets, or scripts.
+            for (const heavyKey of HEAVY_CHARACTER_KEYS) {
+                let heavyInit = false
+                $effect(() => {
+                    deepTouch(activeChar[heavyKey])
+                    if (!heavyInit) {
+                        heavyInit = true
+                        return
+                    }
+                    markCharacterDirty(chaId)
+                })
+            }
+        })
+
         $effect(() => {
             const activeChar = DBState?.db?.characters?.[selIdState]
             const activeChat = activeChar?.chats?.[activeChar?.chatPage]
-            if (activeChat) {
-                deepTouch(activeChat)
-            }
-
             const activeChaId = activeChar?.chaId ?? ''
             const activeChatId = activeChat?.id ?? ''
             const activeKey = activeChaId && activeChatId ? `${activeChaId}|${activeChatId}` : ''
 
-            if (!activeKey) {
+            if (!activeChat || !activeKey) {
                 trackedActiveChatKey = ''
                 return
             }
@@ -1042,20 +1192,86 @@ export async function saveDb() {
             // Selecting a different chat establishes a new baseline; only later edits are dirty.
             if (trackedActiveChatKey !== activeKey) {
                 trackedActiveChatKey = activeKey
-                return
+            } else {
+                markActiveChatDirty(activeChaId, activeChatId)
             }
 
-            if (isHydrating(activeChaId, activeChatId)) {
-                return
-            }
+            // Chat metadata (everything except `message`).
+            let metaInit = false
+            $effect(() => {
+                const keys = Object.keys(activeChat)
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i]
+                    if (key !== 'message') {
+                        deepTouch(activeChat[key])
+                    }
+                }
+                if (!metaInit) {
+                    metaInit = true
+                    return
+                }
+                markActiveChatDirty(activeChaId, activeChatId)
+            })
 
-            if (
-                changeTracker.chat[0]?.[0] !== activeChaId ||
-                changeTracker.chat[0]?.[1] !== activeChatId
-            ) {
-                changeTracker.chat.unshift([activeChaId, activeChatId])
-            }
-            saveTimeoutExecute()
+            // Chat messages: split into fixed chunks + tail so metadata/scriptstate edits
+            // touch 0 messages and tail edits/streaming never re-walk older chunks.
+            let msgRefInit = false
+            $effect(() => {
+                const messages = activeChat.message
+                if (!msgRefInit) {
+                    msgRefInit = true
+                } else {
+                    markActiveChatDirty(activeChaId, activeChatId)
+                }
+                if (!Array.isArray(messages)) return
+
+                const fullChunkCount = $derived(Math.floor(messages.length / CHAT_MESSAGE_WATCH_CHUNK))
+
+                let lenInit = false
+                $effect(() => {
+                    messages.length
+                    if (!lenInit) {
+                        lenInit = true
+                        return
+                    }
+                    markActiveChatDirty(activeChaId, activeChatId)
+                })
+
+                $effect(() => {
+                    const chunks = fullChunkCount
+                    for (let chunk = 0; chunk < chunks; chunk++) {
+                        const start = chunk * CHAT_MESSAGE_WATCH_CHUNK
+                        const end = start + CHAT_MESSAGE_WATCH_CHUNK
+                        let chunkInit = false
+                        $effect(() => {
+                            for (let i = start; i < end; i++) {
+                                deepTouch(messages[i])
+                            }
+                            if (!chunkInit) {
+                                chunkInit = true
+                                return
+                            }
+                            markActiveChatDirty(activeChaId, activeChatId)
+                        })
+                    }
+                })
+
+                $effect(() => {
+                    const tailStart = fullChunkCount * CHAT_MESSAGE_WATCH_CHUNK
+                    const len = messages.length
+                    let tailInit = false
+                    $effect(() => {
+                        for (let i = tailStart; i < len; i++) {
+                            deepTouch(messages[i])
+                        }
+                        if (!tailInit) {
+                            tailInit = true
+                            return
+                        }
+                        markActiveChatDirty(activeChaId, activeChatId)
+                    })
+                })
+            })
         })
         $effect(() => {
             const targets = trackGenerationSaves(DBState.db.characters, generating.current.keys())

@@ -1688,6 +1688,7 @@ export const languageEnglish = {
         tabs: {
             displayLayout: "Layout",
             chatConvenience: "Convenience",
+            chatSave: "Save",
             wikiResponse: "Response & recall",
             wikiAnalysis: "Analysis & budget",
             wikiWriting: "ArcPlotter & writing",
@@ -2024,6 +2025,7 @@ export const languageEnglish = {
     genTimes: "Generation Choices",
     cot: "Chain of Thoughts",
     forcePlainFetch: "Force Plain Fetch",
+    useLegacyJsCbsParser: "Use Legacy JS CBS Parser",
     autoFillRequestURL: "Autofill Request URL",
     newOAIHandle: "New OpenAI Handling",
     inlayImage: "Inlay Image Feature",

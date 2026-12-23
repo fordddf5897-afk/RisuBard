@@ -13,6 +13,7 @@ import { get } from "svelte/store";
 import { accountImportBlocking } from "./ts/stores.svelte";
 import { applyEarlyLanguage } from "./lang";
 import { installUiSounds } from "./ts/uiSound";
+import { initRapidCbsOnStartup } from "./ts/parser/rapidCbs";
 
 window.addEventListener('vite:preloadError', (event) => {
     console.error("Chunk load error detected:", event);
@@ -35,6 +36,7 @@ async function handoffStartupLogo() {
 }
 
 export const ready = (async () => {
+    initRapidCbsOnStartup()
     await tick()
     await handoffStartupLogo()
     await loadData()

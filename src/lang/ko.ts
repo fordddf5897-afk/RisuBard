@@ -1765,6 +1765,7 @@ export const languageKorean = {
     tabs: {
       displayLayout: "화면 구성",
       chatConvenience: "편의",
+      chatSave: "저장",
       wikiResponse: "응답 및 검색",
       wikiAnalysis: "분석 및 예산",
       wikiWriting: "아크플로터 및 집필",
@@ -2108,6 +2109,7 @@ export const languageKorean = {
   genTimes: "생성 횟수",
   cot: "생각의 사슬",
   forcePlainFetch: "직접 요청 보내기",
+  useLegacyJsCbsParser: "기존 JS CBS 파서 사용",
   autoFillRequestURL: "요청 URL 자동 채우기",
   newOAIHandle: "새로운 OpenAI 방식 적용",
   inlayImage: "인레이 이미지",

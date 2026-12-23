@@ -65,6 +65,86 @@ let luaFactoryPromise: Promise<void> | null = null;
 let pendingEngineCreations = new Map<string, Promise<ScriptingEngineState>>();
 const MAX_SCRIPTING_ENGINES = 8
 
+const DYNAMIC_LUA_GLOBAL_RE = /\b(?:_G|_ENV|rawget|rawset|load|loadstring)\b/
+const INSPECTED_LUA_HANDLERS = ['display', 'onButtonClick', 'onFormSubmit', 'onInput', 'onOutput', 'onStart'] as const
+const INSPECTED_LUA_EDIT_MODES = ['editDisplay', 'editInput', 'editOutput', 'editRequest'] as const
+const MAX_OBSERVED_LUA_CAPABILITIES = 64
+
+interface ObservedLuaCapabilities {
+    handlers: Set<string>
+    listenEditModes: Set<string>
+}
+
+const observedLuaCapabilities = new Map<string, ObservedLuaCapabilities>()
+
+function recordObservedLuaCapabilities(code: string, luaEngine: LuaEngine) {
+    const hasListenEdit = luaEngine.global.get('hasListenEdit')
+    // Only record when running inside a real Lua runtime that loaded luaCodeWrapper.
+    if (typeof hasListenEdit !== 'function') {
+        return
+    }
+    const handlers = new Set<string>()
+    for (const name of INSPECTED_LUA_HANDLERS) {
+        if (typeof luaEngine.global.get(name) === 'function') {
+            handlers.add(name)
+        }
+    }
+    const listenEditModes = new Set<string>()
+    for (const editMode of INSPECTED_LUA_EDIT_MODES) {
+        try {
+            if (hasListenEdit(editMode)) {
+                listenEditModes.add(editMode)
+            }
+        } catch {
+            listenEditModes.add(editMode)
+        }
+    }
+    observedLuaCapabilities.delete(code)
+    observedLuaCapabilities.set(code, { handlers, listenEditModes })
+    if (observedLuaCapabilities.size > MAX_OBSERVED_LUA_CAPABILITIES) {
+        const oldestKey = observedLuaCapabilities.keys().next().value
+        if (oldestKey !== undefined) {
+            observedLuaCapabilities.delete(oldestKey)
+        }
+    }
+}
+
+export function buildTriggerEngineKey(
+    mode: string,
+    trigger: { moduleId?: string },
+    slotIndex: number,
+): string {
+    return trigger.moduleId
+        ? `${mode}:module:${trigger.moduleId}:${slotIndex}`
+        : `${mode}:char:${slotIndex}`
+}
+
+export function mightUseLuaListenEdit(code: string): boolean {
+    return /\blistenEdit\b/.test(code) || DYNAMIC_LUA_GLOBAL_RE.test(code)
+}
+
+export function luaScriptMayHaveListenEdit(code: string, mode: string): boolean {
+    const observed = observedLuaCapabilities.get(code)
+    if (observed) {
+        return observed.listenEditModes.has(mode)
+    }
+    return mightUseLuaListenEdit(code)
+}
+
+export function mightDefineLuaGlobalFunction(code: string, name: string): boolean {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const defRe = new RegExp(`\\bfunction\\s+${escaped}\\b|\\b${escaped}\\s*=`)
+    return defRe.test(code) || DYNAMIC_LUA_GLOBAL_RE.test(code)
+}
+
+export function luaScriptMayHaveHandler(code: string, name: string): boolean {
+    const observed = observedLuaCapabilities.get(code)
+    if (observed && (INSPECTED_LUA_HANDLERS as readonly string[]).includes(name)) {
+        return observed.handlers.has(name)
+    }
+    return mightDefineLuaGlobalFunction(code, name)
+}
+
 export async function runScripted(code:string, arg:{
     char?:character|simpleCharacterArgument,
     chat?:Chat
@@ -74,6 +154,7 @@ export async function runScripted(code:string, arg:{
     lowLevelAccess?: boolean,
     meta?: object,
     mode?: string,
+    engineKey?: string,
     type?: 'lua'|'py',
     moduleId?: string
 }){
@@ -85,6 +166,7 @@ export async function runScripted(code:string, arg:{
     const getVar = arg.getVar ?? ((key: string) => getChatVar(key, char?.type === 'character' ? char : undefined, chat))
     const meta = arg.meta ?? {}
     const mode = arg.mode ?? 'manual'
+    const engineKey = arg.engineKey ?? mode
 
     let lowLevelAccess = arg.lowLevelAccess ?? false
     const permissionFingerprint = lowLevelAccess ? 'low-level' : 'standard'
@@ -92,7 +174,7 @@ export async function runScripted(code:string, arg:{
     if(type === 'lua'){
         await ensureLuaFactory()
     }
-    let ScriptingEngineState = await getOrCreateEngineState(mode, type);
+    let ScriptingEngineState = await getOrCreateEngineState(engineKey, type);
     
     try {
         return await ScriptingEngineState.mutex.runExclusive(async () => {
@@ -1109,6 +1191,9 @@ export async function runScripted(code:string, arg:{
             console.log('Running Lua code:', code)
             if(ScriptingEngineState.type === 'lua'){
                 await ScriptingEngineState.engine?.doString(luaCodeWrapper(code))
+                if(ScriptingEngineState.engine){
+                    recordObservedLuaCapabilities(code, ScriptingEngineState.engine)
+                }
             }
             if(ScriptingEngineState.type === 'py'){
                 await ScriptingEngineState.pyodide?.init(code)
@@ -1171,10 +1256,16 @@ export async function runScripted(code:string, arg:{
                     case 'editDisplay':
                     case 'editInput':
                     case 'editOutput':{
-                        const func = luaEngine.global.get('callListenMain')
-                        if(func){
-                            res = await func(mode, accessKey, JSON.stringify(data), JSON.stringify(meta))
-                            res = JSON.parse(res)
+                        const hasListenEdit = luaEngine.global.get('hasListenEdit')
+                        if(typeof hasListenEdit === 'function' && !hasListenEdit(mode)){
+                            res = data
+                        }
+                        else{
+                            const func = luaEngine.global.get('callListenMain')
+                            if(func){
+                                res = await func(mode, accessKey, JSON.stringify(data), JSON.stringify(meta))
+                                res = JSON.parse(res)
+                            }
                         }
                         break
                     }
@@ -1392,6 +1483,7 @@ export async function resetScriptingEngineCache():Promise<void>{
         .flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
     const states = new Set([...ScriptingEngines.values(), ...pendingStates])
     ScriptingEngines.clear()
+    observedLuaCapabilities.clear()
     await Promise.all([...states].map(retireEngineState))
 }
 
@@ -1522,6 +1614,26 @@ function async(callback)
     end
 end
 
+function hasListenEdit(type)
+    if type == 'editRequest' then
+        return #editRequestFuncs > 0
+    end
+
+    if type == 'editDisplay' then
+        return #editDisplayFuncs > 0
+    end
+
+    if type == 'editInput' then
+        return #editInputFuncs > 0
+    end
+
+    if type == 'editOutput' then
+        return #editOutputFuncs > 0
+    end
+
+    return false
+end
+
 callListenMain = async(function(type, id, value, meta)
     local realValue = json.decode(value)
     local realMeta = json.decode(meta)
@@ -1581,15 +1693,29 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
             return v
         }).concat(getModuleTriggers(scope ? { character: scope.character, chat: scope.chat } : undefined))
     
+        let charSlot = 0
+        const moduleSlots = new Map<string, number>()
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
-                const runResult = await runScripted(trigger.effect[0].code, {
+                const slotIndex = trigger.moduleId
+                    ? (moduleSlots.get(trigger.moduleId) ?? 0)
+                    : charSlot++
+                if(trigger.moduleId){
+                    moduleSlots.set(trigger.moduleId, slotIndex + 1)
+                }
+                const code = trigger.effect[0].code
+                if(!luaScriptMayHaveListenEdit(code, mode)){
+                    continue
+                }
+                const runResult = await runScripted(code, {
                     char: char,
                     chat: scope?.chat,
                     lowLevelAccess: false,
                     mode: mode,
+                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex),
                     data,
                     meta,
+                    moduleId: trigger.moduleId,
                 })
                 data = runResult.res ?? data
             }
@@ -1615,14 +1741,27 @@ export async function runLuaInteractionTrigger(type: 'button'|'form', char:chara
             lowLevelAccess: char.type !== 'simple' ? char.lowLevelAccess ?? false : false
         })).concat(getModuleTriggers())
 
+        let charSlot = 0
+        const moduleSlots = new Map<string, number>()
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
-                runResult = await runScripted(trigger.effect[0].code, {
+                const slotIndex = trigger.moduleId
+                    ? (moduleSlots.get(trigger.moduleId) ?? 0)
+                    : charSlot++
+                if(trigger.moduleId){
+                    moduleSlots.set(trigger.moduleId, slotIndex + 1)
+                }
+                const code = trigger.effect[0].code
+                if(!luaScriptMayHaveHandler(code, mode)){
+                    continue
+                }
+                runResult = await runScripted(code, {
                     char: char,
                     chat,
                     lowLevelAccess: trigger.lowLevelAccess,
                     meta,
                     mode,
+                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex),
                     data: data,
                     moduleId: trigger.moduleId,
                 })

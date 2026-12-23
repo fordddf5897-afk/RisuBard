@@ -1,3 +1,5 @@
+import { NO_TRANSFERABLES_SYMBOL } from "src/ts/gui/fastSnapshot.svelte";
+
 type MsgType =
     | 'CALL_ROOT'
     | 'CALL_INSTANCE'
@@ -438,6 +440,31 @@ await (async function() {
         }
     }
 
+    // Sandbox CSP enforces connect-src 'none', so direct fetch/XHR inside the
+    // iframe always fails while emitting noisy browser CSP/CORS console errors
+    // (e.g. plugins probing a local service before falling back to nativeFetch).
+    // Fail cleanly without hitting the browser network stack while keeping CSP intact.
+    const blockedDirectFetch = () => Promise.reject(
+        new TypeError('Direct fetch is disabled in V3 plugin sandbox; use risuai.nativeFetch() instead.')
+    );
+    try {
+        Object.defineProperty(window, 'fetch', {
+            value: blockedDirectFetch,
+            writable: true,
+            configurable: true,
+        });
+    } catch (_) {
+        window.fetch = blockedDirectFetch;
+    }
+    if (typeof window.XMLHttpRequest === 'function') {
+        window.XMLHttpRequest.prototype.send = function() {
+            queueMicrotask(() => {
+                try { this.dispatchEvent(new ProgressEvent('error')); } catch (_) {}
+                try { this.dispatchEvent(new ProgressEvent('loadend')); } catch (_) {}
+            });
+        };
+    }
+
     Object.freeze(window.postMessage);
 })();
 `;
@@ -504,6 +531,7 @@ export class SandboxHost {
 
     private collectTransferables(obj: any, transferables: Transferable[] = []): Transferable[] {
         if (!obj || typeof obj !== 'object') return transferables;
+        if ((obj as any)[NO_TRANSFERABLES_SYMBOL]) return transferables;
 
         if (obj instanceof ArrayBuffer ||
             obj instanceof MessagePort ||
@@ -517,10 +545,21 @@ export class SandboxHost {
             transferables.push(obj.buffer);
         }
         else if (Array.isArray(obj)) {
-            obj.forEach(item => this.collectTransferables(item, transferables));
+            for (let i = 0; i < obj.length; i++) {
+                const item = obj[i];
+                if (item && typeof item === 'object') {
+                    this.collectTransferables(item, transferables);
+                }
+            }
         }
         else if (obj.constructor === Object) {
-            Object.values(obj).forEach(value => this.collectTransferables(value, transferables));
+            const keys = Object.keys(obj);
+            for (let i = 0; i < keys.length; i++) {
+                const value = obj[keys[i]];
+                if (value && typeof value === 'object') {
+                    this.collectTransferables(value, transferables);
+                }
+            }
         }
 
         return transferables;

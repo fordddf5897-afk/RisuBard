@@ -136,7 +136,9 @@ async function processScriptFullInternal(char:character|simpleCharacterArgument,
                 })
     
                 data = d?.displayData ?? data
-                console.log('Trigger time', performance.now() - perf)
+                if (d) {
+                    console.log('Trigger time', performance.now() - perf)
+                }
             }
             catch(e){
                 console.error(e)
@@ -320,7 +322,10 @@ async function processScriptFullInternal(char:character|simpleCharacterArgument,
                 }
             }
             else{
-                data = risuChatParser(data.replace(reg, outScript), parserOptions())
+                const replaced = data.replace(reg, outScript)
+                if(replaced !== data){
+                    data = risuChatParser(replaced, parserOptions())
+                }
             }
         }
     }
