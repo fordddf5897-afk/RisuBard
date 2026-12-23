@@ -3,7 +3,7 @@
 //   주소 자체는 보내지 않는다: 브라우저의 주소가 어느 갈래인지(테일스케일·집 안 …)만 이 기기에서 가려 그 낱말만 보낸다.
 //   보내는 일은 startupSend.ts, 받는 쪽은 server/node/bangju/startup-routes.cjs, 보여 주는 일은 EasyStartupLog.svelte가 한다.
 import { formatSeconds } from './startupFormat'
-import { runLine, type RunLine, type StartupRun } from './startupLog'
+import { runLine, startExtras, type RunLine, type StartupRun } from './startupLog'
 
 /** The newest run that has been sent (its `at`), kept on this device beside the record itself. */
 export const STARTUP_SENT_KEY = 'bangju.startup.sent'
@@ -78,7 +78,7 @@ export function cleanShared(raw: unknown): SharedRun[] {
         const device = one.device as StartupDevice
         const route = one.route as StartupRoute
         if (!whole(one.at) || !whole(one.totalMs) || !Object.hasOwn(DEVICE_NAMES, String(device)) || !Object.hasOwn(ROUTE_NAMES, String(route))) continue
-        runs.push({ at: whole(one.at), totalMs: whole(one.totalMs), bytes: whole(one.bytes), receiveMs: whole(one.receiveMs), asleepMs: whole(one.asleepMs), device, route })
+        runs.push({ at: whole(one.at), totalMs: whole(one.totalMs), bytes: whole(one.bytes), receiveMs: whole(one.receiveMs), asleepMs: whole(one.asleepMs), ...startExtras(one), device, route })
     }
     return runs.sort((a, b) => b.at - a.at)
 }
@@ -117,10 +117,11 @@ export function sharedGroups(runs: readonly SharedRun[]): SharedGroup[] {
     const groups = new Map<string, SharedRun[]>()
     for (const run of runs) groups.set(groupKey(run), [...(groups.get(groupKey(run)) ?? []), run])
     return [...groups.entries()].map(([key, own]) => {
-        const times = own.map((run) => run.totalMs)
+        const times = own.filter((run) => !run.unfinished).map((run) => run.totalMs)
         const speeds = own.map(speedOf).filter((speed) => speed > 0)
-        const parts = [`보통 ${formatSeconds(middle(times))}`]
-        if (own.length > 1) parts.push(`가장 길었을 때 ${formatSeconds(Math.max(...times))}`)
+        const parts = times.length ? [`보통 ${formatSeconds(middle(times))}`] : []
+        if (times.length < own.length) parts.push(`끝까지 못 연 것 ${own.length - times.length}번`)
+        if (times.length > 1) parts.push(`가장 길었을 때 ${formatSeconds(Math.max(...times))}`)
         if (speeds.length) parts.push(`받는 속도 보통 ${speedText(middle(speeds))}`)
         return { key, device: own[0].device, route: own[0].route, name: `${DEVICE_NAMES[own[0].device]} · ${ROUTE_NAMES[own[0].route]}`, count: own.length, line: parts.join(' · ') }
     })

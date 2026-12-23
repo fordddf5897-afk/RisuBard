@@ -7,7 +7,7 @@
     import { onMount } from 'svelte'
     import { alertConfirm } from 'src/ts/alert'
     import { STARTUP_LOG_KEY, parseRuns, runLine, runsSummary, type StartupRun } from 'src/ts/easyMode/startupLog'
-    import { groupKey, sharedGroups, sharedLine, type SharedRun } from 'src/ts/easyMode/startupShare'
+    import { DEVICE_NAMES, ROUTE_NAMES, deviceOf, groupKey, routeOf, sharedGroups, sharedLine, type SharedRun } from 'src/ts/easyMode/startupShare'
     import { clearSharedRuns, readSharedRuns, sendStartupRuns } from 'src/ts/easyMode/startupSend'
 
     const SHOWN = 5
@@ -22,6 +22,8 @@
     let only = $state('')
     let all = $state(false)
 
+    // (g43) what this very device will be written down as: on a phone it tells at once whether the address in use counts as Tailscale
+    const me = `${DEVICE_NAMES[deviceOf(navigator.userAgent, navigator.maxTouchPoints)]} · ${ROUTE_NAMES[routeOf(location.hostname)]}`
     const groups = $derived(sharedGroups(shared))
     const chosen = $derived(groups.some((group) => group.key === only) ? only : '')
     const sharedShown = $derived(chosen ? shared.filter((run) => groupKey(run) === chosen) : shared)
@@ -65,6 +67,8 @@
                 aria-pressed={where === value} data-easy-startup-where={value} onclick={() => show(value)}>{label}</button>
         {/each}
     </div>
+
+    <p class="mt-3 text-sm text-textcolor2">지금 이 기기: <span class="font-semibold text-textcolor" data-easy-startup-me>{me}</span></p>
 
     {#if where === 'all'}
         {#if reading === 'failed'}

@@ -2,12 +2,14 @@
 
 // 방주: "앱을 여는 데 걸린 시간"을 기기마다 받아 NAS에 모아 둔다(2026-12-22 사용자 요청: 휴대폰의 기록을 PC에서 보려고).
 //
-//   POST /api/bangju/startup/add    { device, route, runs: [{ at, totalMs, bytes, receiveMs, asleepMs }] } → { added }
+//   POST /api/bangju/startup/add    { device, route, runs: [{ at, totalMs, bytes, receiveMs, asleepMs, waitedMs?, began?, unfinished? }] } → { added }
 //   GET  /api/bangju/startup        → { days, runs: [{ at, totalMs, bytes, receiveMs, asleepMs, device, route }] } (새것부터)
 //   POST /api/bangju/startup/clear  → { cleared }
 //   (전부 로그인 필요)
 //
-// 적는 것: 숫자 다섯 개, 기기의 종류(휴대폰·태블릿·컴퓨터와 운영체제), 어느 길로 열었나(테일스케일·집 안·바깥 …).
+// (g43) unfinished: 앱이 다 켜지기 전에 온 소식("아직 여는 중"). 같은 때(began)에 시작한 것이 나중에 다 켜지면 그 줄이 바뀐다.
+//   끝까지 못 켜졌으면 그대로 남아서, 휴대폰에서 못 연 것도 PC에서 보인다.
+// 적는 것: 숫자 몇 개(시각, 걸린 시간, 받은 양 …), 기기의 종류(휴대폰·태블릿·컴퓨터와 운영체제), 어느 길로 열었나(테일스케일·집 안·바깥 …).
 // 적지 않는 것: 접속한 주소, 기기의 번호나 이름, 작품·대화의 이름이나 내용. 정해 둔 낱말이 아닌 것은 받지 않는다.
 // 남기는 기간: 14일(사용자가 정함). 읽거나 적을 때, 서버가 켜질 때, 그리고 열두 시간마다 지난 것을 지운다.
 // 두는 곳: 자료 폴더의 bangju/startup-log.json 하나. 앱의 자료에는 손대지 않고, 잃어도 되는 기록이라 앱의 백업에도 넣지 않는다.
@@ -29,6 +31,9 @@ function cleanRun(value, device, route, now) {
     if (!value || typeof value !== 'object') return null;
     const run = { at: whole(value.at), totalMs: whole(value.totalMs), bytes: whole(value.bytes), receiveMs: whole(value.receiveMs), asleepMs: whole(value.asleepMs), device, route };
     if (!run.at || !run.totalMs) return null;
+    if (whole(value.waitedMs)) run.waitedMs = whole(value.waitedMs);
+    if (whole(value.began)) run.began = whole(value.began);
+    if (value.unfinished === true) run.unfinished = true;
     if (run.at < now - KEEP_DAYS * DAY || run.at > now + DAY) return null;
     return run;
 }
@@ -71,6 +76,14 @@ function createStartupLog({ file, logger = console }) {
         for (const value of runs) {
             const run = cleanRun(value, device, route, now);
             if (!run || seen.has(sameRun(run))) continue;
+            // the same start told before: "still opening" gives way to a later word, and "ready" is the last word
+            const twin = run.began ? kept.findIndex(old => old.began === run.began && old.device === run.device) : -1;
+            if (twin >= 0) {
+                if (!kept[twin].unfinished || (run.unfinished && run.totalMs <= kept[twin].totalMs)) continue;
+                kept[twin] = run;
+                added += 1;
+                continue;
+            }
             seen.add(sameRun(run));
             kept.push(run);
             added += 1;

@@ -30,6 +30,13 @@ const run = (at, more = {}) => ({ at, totalMs: 12000, bytes: 5000000, receiveMs:
     ok('after fourteen days nothing is left', log.list(now + 15 * DAY).length === 0 && JSON.parse(fs.readFileSync(own, 'utf8')).runs.length === 0);
     log.add({ device: 'pc-windows', route: 'home', runs: [{ ...run(now), host: '192.168.0.7', name: 'Bot 0001', totalMs: 12000.4, bytes: 'many' }] }, now);
     ok('only the five numbers and the two words are written: anything else sent along is left out', JSON.stringify(JSON.parse(fs.readFileSync(own, 'utf8')).runs) === JSON.stringify([{ at: now, totalMs: 12000, bytes: 0, receiveMs: 3000, asleepMs: 0, device: 'pc-windows', route: 'home' }]), fs.readFileSync(own, 'utf8'));
+    // (g43) a start told while it was still going on, and what comes after it
+    const steps = createStartupLog({ file: path.join(folder, 'bangju/steps.json'), logger: quiet });
+    const phone = more => steps.add({ device: 'phone-android', route: 'tailscale', runs: [run(now, { began: now - 9000, ...more })] }, now).added;
+    const lines = () => steps.list(now).map(one => `${one.totalMs}${one.unfinished ? '…' : ''}`).join();
+    const story = [phone({ totalMs: 5000, unfinished: true }), lines(), phone({ totalMs: 9000, unfinished: true, at: now + 1 }), lines(), phone({ totalMs: 7000, unfinished: true, at: now + 2 }), lines(), phone({ totalMs: 21000, waitedMs: 3000, at: now + 3 }), lines(), phone({ totalMs: 30000, unfinished: true, at: now + 4 }), lines()];
+    ok('a start that is still going on is one line: a later word takes the place of an earlier one, and "ready" is the last word', story.join('|') === '1|5000…|1|9000…|0|9000…|1|21000|0|21000' && steps.list(now)[0].waitedMs === 3000, story.join('|'));
+    ok('another start of the same phone is a line of its own', steps.add({ device: 'phone-android', route: 'tailscale', runs: [run(now + 5, { began: now, unfinished: 'yes' })] }, now).added === 1 && steps.list(now).length === 2 && !('unfinished' in steps.list(now)[0]));
     fs.writeFileSync(own, '{broken');
     ok('a damaged file is a new start, not an error', log.list(now).length === 0 && log.add({ device: 'pc', route: 'this', runs: [run(now)] }, now).added === 1);
     const refused = [{ device: 'toaster', route: 'home', runs: [run(now)] }, { device: 'pc', route: '192.168.0.7', runs: [run(now)] }, { device: 'pc', route: 'home', runs: [] }, { device: 'pc', route: 'home', runs: Array(61).fill(run(now)) }, {}]

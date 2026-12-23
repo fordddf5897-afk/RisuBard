@@ -31,7 +31,7 @@ const KEY = 'bangju.startup.log';
     const first = await kept();
     const one = first[0] || {};
     ok('opening the app adds one line to this device\'s record: when, how long it took, and how much save data came (numbers only)',
-        first.length === 1 && Object.keys(one).sort().join() === 'asleepMs,at,bytes,receiveMs,totalMs' && Object.values(one).every(value => Number.isInteger(value) && value >= 0)
+        first.length === 1 && Object.keys(one).filter(name => name !== 'waitedMs').sort().join() === 'asleepMs,at,began,bytes,receiveMs,totalMs' && Object.values(one).every(value => Number.isInteger(value) && value >= 0)
         && one.at >= startedAt && one.at <= Date.now() && one.totalMs > 0 && one.totalMs <= Date.now() - startedAt + 2000 && one.bytes > 1000 && one.receiveMs > 0, JSON.stringify(first));
     const wholeText = JSON.stringify(first);
     ok('no name of a bot or a chat is in it', !/Bot \d|Chat \d/.test(wholeText) && !before.db.characters.some(c => wholeText.includes(c.name) || wholeText.includes(c.chaId)), wholeText.slice(0, 200));
@@ -91,7 +91,7 @@ const KEY = 'bangju.startup.log';
     const file = path.join(root, 'bangju/startup-log.json');
     const gathered = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).runs; } catch { return []; } };
     ok('the starts of this browser were gathered on the server: numbers, the kind of device and the way in, nothing else', gathered().length >= 4
-        && gathered().every(run => Object.keys(run).sort().join() === 'asleepMs,at,bytes,device,receiveMs,route,totalMs' && run.route === 'this' && run.device.startsWith('pc')), JSON.stringify(gathered().slice(0, 2)));
+        && gathered().every(run => Object.keys(run).filter(name => name !== 'waitedMs').sort().join() === 'asleepMs,at,began,bytes,device,receiveMs,route,totalMs' && run.route === 'this' && run.device.startsWith('pc')), JSON.stringify(gathered().slice(0, 2)));
     fs.rmSync(file, { force: true });
 
     // a phone that opens the app through Tailscale; the first time the server does not take the record

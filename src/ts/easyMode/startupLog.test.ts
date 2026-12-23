@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { STARTUP_LOG_MAX, addRun, cleanRuns, parseRuns, runLine, runWhen, runsSummary, type StartupRun } from './startupLog'
+import { STARTUP_LOG_MAX, addRun, cleanRuns, leftOpen, parseRuns, runLine, runWhen, runsSummary, type StartupRun } from './startupLog'
 
 const run = (at: number, totalMs: number, more: Partial<StartupRun> = {}): StartupRun => ({ at, totalMs, bytes: 0, receiveMs: 0, asleepMs: 0, ...more })
 const DAY = new Date(2026, 11, 18, 21, 5, 30).getTime()
@@ -61,5 +61,37 @@ describe('startup log: what is shown', () => {
         expect(runsSummary([run(DAY, 40_000), run(DAY - 1, 8000, { bytes: 61_800_000 }), run(DAY - 2, 12_000, { bytes: 1 })]))
             .toBe('최근 3번 · 보통 12초 · 가장 길었을 때 40초 · 가장 최근에 받은 양 58.9MB')
         expect(runsSummary([run(DAY, 8000), run(DAY - 1, 10_000)])).toBe('최근 2번 · 보통 9.0초 · 가장 길었을 때 10초')
+    })
+})
+
+describe('a start that never got ready (g43)', () => {
+    const now = 1_790_000_000_000
+    const open = (more: Record<string, unknown> = {}) => JSON.stringify({ at: now - 60_000, totalMs: 41_000, bytes: 24_117_248, receiveMs: 38_000, asleepMs: 0, began: now - 101_000, unfinished: true, ...more })
+
+    it('is found by the next start, unless it was left at once or may be another tab opening right now', () => {
+        expect(leftOpen(open(), now)).toMatchObject({ totalMs: 41_000, unfinished: true, began: now - 101_000 })
+        expect(leftOpen(open({ totalMs: 3000 }), now)).toBeNull()
+        expect(leftOpen(open({ at: now - 900 }), now)).toBeNull()
+        expect(leftOpen(open({ at: now - 900 }), now, true)).not.toBeNull()
+        for (const text of [null, '', 'x', '{}', '[]']) expect(leftOpen(text, now)).toBeNull()
+    })
+
+    it('says so, how long it was waited for, and how much had come', () => {
+        const line = runLine(leftOpen(open(), now)!)
+        expect(line.took).toBe('못 엶')
+        expect(line.got).toBe('41초까지 기다렸고 저장 자료는 23.0MB까지 받음')
+        expect(runLine(leftOpen(open({ bytes: 0 }), now)!).got).toBe('41초까지 기다렸고 저장 자료는 받기 전')
+    })
+
+    it('is counted apart: the usual time is of the starts that were finished', () => {
+        const done = { at: now, totalMs: 12_000, bytes: 1024 * 1024, receiveMs: 1000, asleepMs: 0 }
+        expect(runsSummary([done, leftOpen(open(), now)!])).toBe('최근 2번 · 보통 12초 · 끝까지 못 연 것 1번 · 가장 최근에 받은 양 1.0MB')
+        expect(runsSummary([leftOpen(open(), now)!])).toBe('최근 1번 · 끝까지 못 연 것 1번')
+    })
+
+    it('tells the time the password waited apart from the time it took', () => {
+        const run = { at: now, totalMs: 6500, bytes: 0, receiveMs: 0, asleepMs: 0, waitedMs: 1_445_000 }
+        expect(runLine(run).note).toBe('비밀번호 같은 물음에 답하기까지 24분 5초는 뺌')
+        expect(runLine({ ...run, waitedMs: 300 }).note).toBe('')
     })
 })

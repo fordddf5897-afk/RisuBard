@@ -9,7 +9,7 @@
 
 // 크기와 시간을 글로 적는 두 함수는 startupFormat.ts에 있다(여는 시간 기록 startupLog.ts도 같이 쓴다). 여기서는 그대로 내보낸다.
 import { formatBytes, formatSeconds } from './startupFormat'
-import { STARTUP_LOG_KEY, addRun, parseRuns } from './startupLog'
+import { STARTUP_LOG_KEY, STARTUP_OPEN_KEY, UNFINISHED_MIN_MS, addRun, leftOpen, parseRuns, type StartupRun } from './startupLog'
 export { formatBytes, formatSeconds }
 
 const DATABASE_KEY = 'database/database.bin'
@@ -116,6 +116,16 @@ interface WatchDeps {
     onLoaded: (done: () => void) => void
     /** Called after this start has been written into the device's record (startupLog.ts). */
     onRecorded?: () => void
+    /** (g43) The start is taking long, or the page is being left before it is done: what is known so far. Only after the server let us in. */
+    onOpening?: (run: StartupRun) => void
+}
+
+/** (g43) A start still going on this long after the save data began to come is told to the server. */
+export const OPENING_TOLD_MS = 5000
+
+/** Is the app asking something (the password, a question at the start)? The time it waits for the answer is not the app's. */
+export function isAsking(root: ParentNode): boolean {
+    return Boolean(root.querySelector('[role="dialog"] input, [role="dialog"] button, [role="alertdialog"] button'))
 }
 
 let watching = false
@@ -134,6 +144,8 @@ export function startStartupWatch(deps: WatchDeps): () => void {
     let samples: { at: number; bytes: number }[] = []
     let receiveStart = 0
     let stopped = false
+    // the server has answered with the save data: it knows who we are, and will take a word about this start
+    let letIn = false
 
     async function follow(response: Response) {
         if (stopped || !response.ok || !response.body) return
@@ -141,6 +153,7 @@ export function startStartupWatch(deps: WatchDeps): () => void {
         const reader = response.clone().body?.getReader()
         if (!reader) return
         progress.started = true
+        if (!letIn) { letIn = true; setTimeout(tellOpening, OPENING_TOLD_MS) }
         progress.done = false
         progress.received = 0
         receiveStart = performance.now()
@@ -199,37 +212,75 @@ export function startStartupWatch(deps: WatchDeps): () => void {
             const [first, second] = box.children
             const line = progressLine(progress)
             if (first.textContent !== line) first.textContent = line
-            const whole = elapsedLine(performance.now(), bootMs, asleepMs)
+            const whole = elapsedLine(performance.now() - waitedMs, bootMs, asleepMs)
             if (second.textContent !== whole) second.textContent = whole
         } catch { /* nothing shown this time */ }
     }
     // Time the tab could not work (behind another tab, or the device asleep) is measured by the gaps between looks.
     let asleepMs = 0
+    // (g43) Time a question stood on the screen (the password, mostly) is not the app's time either.
+    let waitedMs = 0
     let lookedAt = performance.now()
+    let looks = 0
     const look = () => {
         const at = performance.now()
-        try { asleepMs += asleepIn(at - lookedAt, document.hidden) } catch { /* counted as awake */ }
+        try {
+            const asleep = asleepIn(at - lookedAt, document.hidden)
+            asleepMs += asleep
+            if (isAsking(document)) waitedMs += Math.max(0, at - lookedAt - asleep)
+        } catch { /* counted as awake */ }
         lookedAt = at
+        // kept about once a second: a phone may close the page without a word
+        if (++looks % 4 === 0) keepOpen()
         draw()
     }
     const timer = setInterval(look, TICK_MS)
+
+    // (g43) 끝까지 못 연 것도 남긴다: 켜지는 동안 "여기까지 왔다"를 이 기기에 적어 두고, 다 켜지면 지운다. 다음에 열 때 남아 있으면
+    // 지난번은 끝까지 못 연 것이다. 서버가 들여보내 준 뒤라면(저장 자료를 받기 시작) 오래 걸릴 때와 화면을 떠날 때 서버에도 알린다.
+    const began = Math.round(Date.now() - performance.now())
+    const soFar = (): StartupRun => ({
+        at: Date.now(), totalMs: Math.max(1, Math.round(performance.now() - asleepMs - waitedMs)), asleepMs: Math.round(asleepMs),
+        bytes: progress.received, receiveMs: progress.started ? Math.round(progress.done ? progress.receiveMs : performance.now() - receiveStart) : 0,
+        ...(waitedMs >= 1 ? { waitedMs: Math.round(waitedMs) } : {}), began, unfinished: true,
+    })
+    function keepOpen() {
+        try { localStorage.setItem(STARTUP_OPEN_KEY, JSON.stringify(soFar())) } catch { /* not kept */ }
+    }
+    function tellOpening() {
+        if (stopped || !letIn) return
+        const run = soFar()
+        if (run.totalMs >= UNFINISHED_MIN_MS) { try { deps.onOpening?.(run) } catch { /* told the next time */ } }
+    }
+    const leaving = () => { if (document.hidden) { keepOpen(); tellOpening() } }
+    document.addEventListener('visibilitychange', leaving)
+    try {
+        const kept = localStorage.getItem(STARTUP_OPEN_KEY)
+        const reloaded = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
+        const last = leftOpen(kept, Date.now(), reloaded)
+        if (last) localStorage.setItem(STARTUP_LOG_KEY, JSON.stringify(addRun(parseRuns(localStorage.getItem(STARTUP_LOG_KEY)), last)))
+        if (kept) localStorage.removeItem(STARTUP_OPEN_KEY)
+    } catch { /* no storage */ }
 
     // ready: 앱이 다 켜져서 멈추는 것이면 true. 그때만 이번에 걸린 시간을 이 기기의 기록에 한 줄 더한다(startupLog.ts).
     const stop = (ready = false) => {
         if (stopped) return
         stopped = true
         clearInterval(timer)
+        document.removeEventListener('visibilitychange', leaving)
+        try { if (ready) localStorage.removeItem(STARTUP_OPEN_KEY) } catch { /* no storage */ }
         if (window.fetch === wrapped) window.fetch = original
         try { box?.remove() } catch { /* already gone */ }
         try {
             sessionStorage.setItem(LAST_RUN_KEY, JSON.stringify({
-                bytes: progress.received, done: progress.done, receiveMs: Math.round(progress.receiveMs), bootMs: Math.round(bootMs), totalMs: Math.round(performance.now() - asleepMs), asleepMs: Math.round(asleepMs),
+                bytes: progress.received, done: progress.done, receiveMs: Math.round(progress.receiveMs), bootMs: Math.round(bootMs), totalMs: Math.round(performance.now() - asleepMs - waitedMs), asleepMs: Math.round(asleepMs),
             }))
         } catch { /* not kept */ }
         if (ready) {
             try {
-                const run = {
-                    at: Date.now(), totalMs: Math.round(performance.now() - asleepMs), asleepMs: Math.round(asleepMs),
+                const run: StartupRun = {
+                    at: Date.now(), totalMs: Math.max(1, Math.round(performance.now() - asleepMs - waitedMs)), asleepMs: Math.round(asleepMs),
+                    ...(waitedMs >= 1 ? { waitedMs: Math.round(waitedMs) } : {}), began,
                     // 다 받은 것을 본 때만 양을 적는다(못 봤으면 0: 어림하지 않는다).
                     bytes: progress.done ? progress.received : 0, receiveMs: progress.done ? Math.round(progress.receiveMs) : 0,
                 }

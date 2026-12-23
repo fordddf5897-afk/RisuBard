@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asleepIn, elapsedLine, formatBytes, formatSeconds, isDatabaseRead, progressLine, recentSpeed, type StartupProgress } from './startupWatch'
+import { asleepIn, elapsedLine, formatBytes, formatSeconds, isAsking, isDatabaseRead, progressLine, recentSpeed, type StartupProgress } from './startupWatch'
 
 const MB = 1024 * 1024
 const base: StartupProgress = { received: 0, lastTotal: 0, done: false, started: false, speed: 0, receiveMs: 0 }
@@ -86,5 +86,15 @@ describe('which request is the app reading its save data', () => {
         expect(asleepIn(1000, true)).toBe(1000)
         expect(asleepIn(-5, true)).toBe(0)
         expect(asleepIn(Number.NaN, false)).toBe(0)
+    })
+})
+
+describe('is the app waiting for an answer (g43)', () => {
+    const page = (html: string) => { const root = document.createElement('div'); root.innerHTML = html; return root }
+    it('a question with something to type or press is; a notice that only tells how far it is, is not', () => {
+        expect(isAsking(page('<div role="dialog"><input type="password"></div>'))).toBe(true)
+        expect(isAsking(page('<div role="alertdialog"><button>확인</button></div>'))).toBe(true)
+        expect(isAsking(page('<div role="dialog"><p>저장 자료 받는 중</p></div>'))).toBe(false)
+        expect(isAsking(page('<button>다시 시도</button>'))).toBe(false)
     })
 })

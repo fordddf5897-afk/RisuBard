@@ -66,3 +66,13 @@ test('a line says where it came from', () => {
     expect(line.took).toBe('12초')
     expect(line.got).toBe('저장 자료 60.0MB를 6.0초에 받음')
 })
+
+test('a start that never got ready is kept as such, and counted apart from the usual time (g43)', () => {
+    const stuck = { ...run(NOW, { totalMs: 41_000, bytes: 0, receiveMs: 0 }), began: NOW - 41_000, unfinished: true, device: 'phone-android', route: 'tailscale' }
+    const done = { ...run(NOW - 9000, { totalMs: 10_000 }), waitedMs: 5000, device: 'phone-android', route: 'tailscale' }
+    const kept = cleanShared([{ ...stuck, waitedMs: -4 }, { ...done, unfinished: 'yes' }])
+    expect(kept).toEqual([stuck, done])
+    expect(sharedGroups(kept).map((group) => group.line)).toEqual(['보통 10초 · 끝까지 못 연 것 1번 · 받는 속도 보통 1초에 10MB'])
+    expect(sharedGroups([kept[0]]).map((group) => group.line)).toEqual(['끝까지 못 연 것 1번'])
+    expect(sharedLine(kept[0]).took).toBe('못 엶')
+})
