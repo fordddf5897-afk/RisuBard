@@ -93,7 +93,10 @@ const plugin = late => ({
     ok('home with the gallery open: the next chat opens as a chat, with 작품 beside it', home && Boolean(await newChat()) && !(await page.$('[data-gallery-scroll]')) && await until(async () => await tabNow() === 'work', 8000), errorsNow());
 
     // ---- 크기 조절
+    // (the panel slides in for a moment: the edge is looked for once it stands still, as a hand would)
+    const still = async () => { let last = null; await until(async () => { const at = await box('[data-easy-side-edge]'); const same = Boolean(at && last && at.left === last.left && at.left < 1280); last = at; if (!same) await sleep(120); return same; }, 8000); };
     const drag = async by => {
+        await still();
         const edge = await page.$eval('[data-easy-side-edge]', item => { const at = item.getBoundingClientRect(); return { x: at.left + at.width / 2, y: at.top + at.height * 0.3 }; });
         await page.mouse.move(edge.x, edge.y); await page.mouse.down();
         for (let step = 1; step <= 8; step++) { await page.mouse.move(edge.x + by * step / 8, edge.y); await sleep(20); }
