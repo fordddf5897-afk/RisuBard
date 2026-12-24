@@ -340,7 +340,7 @@
                     <section class="site-card" data-site-notes>
                         <span class="text-sm font-semibold">옮기지 못했거나 확인할 것 {converted.notes.length}개</span>
                         <ul class="list-disc pl-5 text-sm">
-                            {#each converted.notes as note (note)}<li>{note}</li>{/each}
+                            {#each converted.notes as note}<li>{note}</li>{/each}
                         </ul>
                     </section>
                 {/if}
@@ -351,7 +351,7 @@
                 {#if converted.presetNotes.length}
                     <section class="site-card">
                         <span class="text-sm font-semibold">프리셋 노트 {converted.presetNotes.length}개 (켜져 있는 동안만 모델에 들어감 · 매 응답 규칙 바로 뒤에, 적은 그대로)</span>
-                        {#each converted.presetNotes as note (note.id)}
+                        {#each converted.presetNotes as note}
                             <div class="text-sm">
                                 <span class="font-semibold">{note.name}</span>
                                 <span class="text-textcolor2"> · {note.on ? '새 채팅에서 처음부터 켜 둠' : '새 채팅에서는 꺼 둠'}</span>
@@ -379,7 +379,7 @@
                     <section class="site-card">
                         <span class="text-sm font-semibold">화면 표시 규칙 {converted.scripts.length}개 (모델에 들어가지 않음 · 화면에 그릴 때만 바꿔 보여 줌)</span>
                         <ul class="list-disc pl-5 text-sm" data-site-result="scripts">
-                            {#each converted.scripts as script (script.comment)}<li>{script.comment.slice(DISPLAY_RULE_MARK.length)}</li>{/each}
+                            {#each converted.scripts as script}<li>{script.comment.slice(DISPLAY_RULE_MARK.length)}</li>{/each}
                         </ul>
                     </section>
                 {/if}

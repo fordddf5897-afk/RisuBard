@@ -80,7 +80,7 @@
             <p class="mt-3 text-sm text-textcolor2" data-easy-startup-empty>아직 모인 기록이 없어요. 어느 기기에서든 앱을 열면 한 줄씩 모여요.</p>
         {:else}
             <ul class="mt-3 flex flex-col gap-1.5" aria-label="기기와 길">
-                {#each groups as group (group.key)}
+                {#each groups as group}
                     <li>
                         <button type="button" class="w-full rounded-lg border px-3 py-2 text-left text-sm" class:border-primary={chosen === group.key} class:border-darkborderc={chosen !== group.key}
                             aria-pressed={chosen === group.key} data-easy-startup-group={group.key} onclick={() => { only = chosen === group.key ? '' : group.key; all = false }}>
@@ -100,7 +100,7 @@
 
     {#if lines.length && (where === 'here' || reading !== 'failed')}
         <ul class="mt-2 flex flex-col divide-y divide-darkborderc text-sm tabular-nums" aria-label="기록">
-            {#each lines as line (line.key)}
+            {#each lines as line}
                 <li class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5" data-easy-startup-run>
                     <span class="w-28 shrink-0 text-textcolor2">{line.when}</span>
                     <span class="w-16 shrink-0 font-semibold">{line.took}</span>

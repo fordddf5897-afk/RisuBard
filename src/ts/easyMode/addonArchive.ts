@@ -24,9 +24,8 @@
 // 플러그인의 "이전 버전": 업데이트가 끝난 뒤에, 업데이트하기 전의 기록 하나를 플러그인마다 한 자리에 둔다(다음 업데이트 때 덮는다).
 import { DBState, ReloadGUIPointer } from 'src/ts/stores.svelte'
 import { forageStorage, requestImmediateSave } from 'src/ts/globalApi.svelte'
-import { loadPlugins } from 'src/ts/plugins/plugins.svelte'
 import { collectNestedAssetReferences } from 'src/ts/storage/assetRefs'
-import { deleteModules, deletePlugins, folderState, moveToFolder } from './addonsApply'
+import { deleteModules, deletePlugins, folderState, moveToFolder, restartPlugins } from './addonsApply'
 import { inChunks, isKeptShell, keptModuleState, sameRecord, shellOf, storedAgainst, storedOf, withStored, withoutStored, type KeptModuleState } from './addons'
 
 /** A plugin kept in the archive (what the list shows; the code itself stays on the server until it is restored). */
@@ -232,7 +231,7 @@ export async function restorePlugin(key: string, choice?: 'kept' | 'current'): P
         } catch (error) {
             return { ok: false, name, message: `"${shown}"을(를) 앱에 넣었지만 서버에 저장된 것을 확인하지 못했습니다. 보관함의 것은 남겨 두었습니다: ${error instanceof Error ? error.message : String(error)}` }
         }
-        await loadPlugins()
+        restartPlugins(0)
         const dropped = await ask('/api/bangju/addons/drop', { kind: 'plugins', key })
         const state = record.enabled === true ? '켜진 채로' : '꺼진 채로'
         let storedNote = ''
@@ -495,7 +494,7 @@ export async function putPluginBack(record: Plain): Promise<{ ok: boolean; messa
     } catch (error) {
         return { ok: false, message: `"${shown}"을(를) 되돌렸지만 서버에 저장된 것을 확인하지 못했습니다: ${reason(error)}` }
     }
-    await loadPlugins()
+    restartPlugins(0)
     return { ok: true, message: `"${shown}"을(를) ${typeof record.versionOfPlugin === 'string' && record.versionOfPlugin ? `v${record.versionOfPlugin}` : '이전 버전'}(으)로 되돌렸습니다.` }
 }
 

@@ -94,4 +94,17 @@ describe('where the pictures are kept (g46)', () => {
         ])
         expect(sideSections(sources, 'coat').map((section) => section.items.map((item) => item.asset.name))).toEqual([['Ichigo_winter coat']])
     })
+    it('odd names never give two groups the same title, lose nothing, and never leave a picture without a name', () => {
+        const many = (names: string[]) => sideSections(sideSources({ additionalAssets: names.map((name, at) => [name, `assets/${at}.png`, 'png']) }, []), '')
+        expect(many(['__웃음', '__화남', '__울음', '아주아주 긴 이름의 그림 하나']).map((section) => section.head)).toEqual([''])
+        const parts = ['_', '__', ' ', '-', 'a', 'A', 'Kurosaki', '웃음', '.png', ':', '아주아주긴이름이름', '1', '']
+        let seed = 7
+        const next = (most: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % most }
+        for (let round = 0; round < 4000; round++) {
+            const names = Array.from({ length: 1 + next(9) }, () => Array.from({ length: 1 + next(5) }, () => parts[next(parts.length)]).join(''))
+            const sections = many(names)
+            const titles = sections.map((section) => section.head)
+            if (new Set(titles).size !== titles.length || sections.reduce((sum, section) => sum + section.items.length, 0) !== names.length || sections.some((section) => section.items.some((item) => !item.label))) throw new Error(JSON.stringify(names))
+        }
+    })
 })

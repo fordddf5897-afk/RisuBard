@@ -15,7 +15,7 @@
     { "file": "src/lib/SideBars/LoreBook/BardLoreAnalysisPanel.svelte", "group": "model", "where": "로어 분석", "what": "부탁할 모델을 고르는 칸을 넣었습니다." },
     { "file": "src/ts/lorebook/bardLoreAnalysisRunner.svelte.ts", "group": "model", "where": "로어 분석", "what": "위에서 고른 모델로 보냅니다. 보내는 글은 그대로입니다." },
     { "file": "src/ts/process/request/request.ts", "group": "model", "where": "모델에 보내는 길", "what": "고른 플러그인 모델이 없으면 OpenAI로 보내지 않고 '모델을 찾을 수 없습니다'라고 알립니다." },
-    { "file": "src/ts/plugins/apiV3/v3.svelte.ts", "group": "model", "where": "플러그인의 권한과 모델", "what": "정해 둔 권한(허용 · 막기)을 먼저 보고, 묻는 창에 '계속 허용'을 넣고, 막은 플러그인의 모델은 부르지 않습니다. 플러그인을 다시 띄울 때 하나 걸러 하나가 꺼지지 않던 것을 고쳤습니다. 새 모델이 들어온 것을 화면에 알려 이름을 다시 읽게 합니다." },
+    { "file": "src/ts/plugins/apiV3/v3.svelte.ts", "group": "model", "where": "플러그인의 권한과 모델", "what": "정해 둔 권한(허용 · 막기)을 먼저 보고, 묻는 창에 '계속 허용'을 넣고, 막은 플러그인의 모델은 부르지 않습니다. 플러그인을 다시 띄울 때 하나 걸러 하나가 꺼지지 않던 것과, 꺼진 플러그인의 대답을 앱이 계속 기다리던 것을 고쳤습니다. 새 모델이 들어온 것을 화면에 알려 이름을 다시 읽게 합니다." },
     { "file": "server/node/server.cjs", "group": "server", "where": "NAS의 서버", "what": "방주의 길(보관함, 업데이트 확인, 무엇이 큰가, 작은 표지, 여는 시간 기록 등)을 달고, 안 쓰는 그림을 치울 때 보관함의 그림은 남기게 했습니다. 원본과 복사본을 같은 브라우저에서 열어도 서로 로그인이 풀리지 않게, 로그인 쿠키의 이름에 포트를 넣습니다." }
   ]
 }

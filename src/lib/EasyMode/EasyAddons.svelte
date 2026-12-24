@@ -830,7 +830,7 @@
         <select class="easy-addon-select" bind:value={folder} aria-label="폴더" title="RisuBard의 관리 화면에서 쓰는 폴더와 같습니다" data-easy-addons-folder>
             <option value="">폴더: 전체 ({folderCounts.all})</option>
             <option value="-">미분류 ({folderCounts.uncategorized})</option>
-            {#each folders.folders as item (item.id)}
+            {#each folders.folders as item}
                 <option value={item.id}>{item.name} ({folderCounts.byFolderId[item.id] ?? 0})</option>
             {/each}
         </select>

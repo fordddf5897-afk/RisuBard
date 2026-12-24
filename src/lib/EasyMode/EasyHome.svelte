@@ -277,7 +277,7 @@
                 </button>
                 {#if folders.length}
                     <button type="button" class="easy-chip" class:is-active={activeFolder === null} data-easy-folder="*" onclick={() => selectFolder(null)}>모든 폴더</button>
-                    {#each folders as item (item.id)}
+                    {#each folders as item}
                         <button type="button" class="easy-chip" class:is-active={activeFolder === item.id} data-easy-folder={item.id} onclick={() => selectFolder(activeFolder === item.id ? null : item.id)}>
                             <FolderIcon size={14} class="-mt-0.5 mr-1 inline" />{item.name} <span class="opacity-70">{item.count}</span>
                         </button>

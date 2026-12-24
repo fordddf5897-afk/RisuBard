@@ -374,6 +374,21 @@ RisuBard는 권한 여덟 가지를 종류마다, 플러그인의 코드가 바�
 - RisuBard의 `권한 응답 초기화`를 누르면 여기서 정한 것도 지웁니다.
 - **여러 플러그인을 한꺼번에**(g48, `EasyPluginPermissions.svelte`): 플러그인 탭에서 이름 앞의 네모로 고르고 아래의 `권한`. 권한마다 한 줄이고, 그 줄은 고른 것 가운데 **코드가 그 권한을 쓰는 플러그인에만** 듣습니다. 줄마다 누가 쓰는지 이름이 나오고, `아래를 모두 허용`은 무엇을 누구에게 주는지 전부 적어 한 번 묻습니다. 업데이트 뒤에 다시 묻는 것 등은 하나씩 정한 것과 같습니다.
 - 플러그인을 다시 띄울 때 RisuBard는 돌고 있는 플러그인을 하나 걸러 하나만 껐습니다(끄면서 줄어드는 목록을 그대로 돌아서). 그래서 켜진 것이 여럿이면 **끈 플러그인이 계속 돌았고**, 막은 권한도 거둬지지 않았습니다. g48에서 `v3.svelte.ts`의 그 한 줄을 고쳤습니다(목록의 사본을 돈다).
+
+### 플러그인을 켜고 끌 때 (g49)
+
+앱은 플러그인을 하나 켜거나 꺼도 **모두 내렸다가 다시 올립니다**(`loadPlugins`). RisuBard에는 그때 이런 일이 있었습니다(원본 `cac36f2`에서 재현):
+
+- 내려가지 않고 남은 플러그인은 모델 목록에서 이름만 빠져서, 다음 말부터 `Unknown Plugin detected`가 났습니다. 앱을 다시 열어야 했습니다.
+- 답을 만들던 플러그인이 내려가면 앱은 오지 않을 대답을 기다렸습니다(최대 10분).
+- 주고받는 글을 바꾸는 플러그인(`addRisuReplacer`)은 내려간 것도 목록에 남아서, 그 뒤로는 말이 나가지 않았습니다.
+
+고친 것:
+
+- `pluginLife.ts`: 올라간 플러그인마다 "살아 있는 동안"을 하나 두고, 내려가면 기다리던 일을 바로 끝냅니다(모델은 까닭을 말하며 실패, 글을 바꾸는 것은 글을 그대로 돌려줌). 내려갈 때 `addRisuReplacer`와 `registerMCP`로 넣은 것도 거둡니다. `v3.svelte.ts`가 부릅니다.
+- `restartPlugins`(`addonsApply.ts`): 방주에서 플러그인을 다시 띄우는 곳은 여기 하나입니다. 답을 만드는 중이거나 플러그인의 모델이 뒤에서 일하는 중이면(바드위키 분석 등) 끝나고 1.2초 조용해진 뒤에 띄우고, 기다린다고 알립니다. 뒤에서 하는 일이 끝나지 않으면 3분까지만 기다립니다. 연달아 누르면 한 번에 모으고, 두 번이 겹치지 않게 합니다.
+- RisuBard의 플러그인 설정 화면에서 켜고 끄면 기다리지 않고 바로 내립니다. 그때 만들던 답은 까닭과 함께 끝납니다.
+- 시험: `pluginLife.test.ts`, `page-plugin-switch.cjs`.
 - 파일: `pluginPermissions.ts`(계산), `pluginPermissionsKept.svelte.ts`(적기 · 판단 · 묻기), `EasyPluginEdit.svelte`(화면). RisuBard 쪽은 `v3.svelte.ts` 한 파일의 몇 줄입니다. 시험: `pluginPermissions.test.ts`, `page-easy-permissions.cjs`.
 
 ## 대화에서 나갈 때의 순서 (방주, g42)
@@ -728,6 +743,7 @@ src/ts/easyMode/           로직
   archiveMove.ts           간편 홈에서 쓰는 봇을 보관함으로 옮기기
   addons.ts                옆 창의 셈(모듈이 어느 길로 켜졌는지, 검색, 만들기 전에 묻는 글) — 화면 없이 시험
   pluginPermissions.ts, pluginPermissionsKept.svelte.ts  플러그인 권한(계산 · 적고 묻기)
+  pluginLife.ts            플러그인이 내려갈 때 기다리던 일을 끝낸다
   rowKeys.ts               목록의 줄마다 하나뿐인 열쇠(같은 열쇠가 둘이면 화면이 each_key_duplicate로 멈춘다)
   sideAssets.ts            옆 창의 이미지 탭: 종류 나누기, 이름으로 찾기, 긴 이름 묶기(계산만)
   lightMode.ts, lightMode.css  저사양 모드(이 기기에만)

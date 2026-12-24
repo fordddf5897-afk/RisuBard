@@ -14,7 +14,7 @@ describe('one key for each line of a list', () => {
     })
     it('lists whose keys come from saved data or a plugin use it', () => {
         // (these were found to be able to hold the same key twice; a plain key there stops the whole screen)
-        const plain = [/\{#each [^\n]* \((row\.module\.id|row\.plugin\.name|row\.item\.id|menu\.id|persona\.id|work\.chaId|entry\.skin\.id|option\.value)\)\}/]
+        const plain = [/\{#each [^\n]* \((row\.module\.id|row\.plugin\.name|row\.item\.id|menu\.id|persona\.id|work\.chaId|row\.chaId|item\.id|line\.key|line\.text|note|script\.comment|entry\.skin\.id|option\.value)\)\}/]
         for (const file of readdirSync('src/lib/EasyMode').filter((name) => name.endsWith('.svelte'))) {
             const source = readFileSync(`src/lib/EasyMode/${file}`, 'utf8')
             for (const pattern of plain) expect(`${file}: ${pattern.exec(source)?.[0] ?? ''}`).toBe(`${file}: `)

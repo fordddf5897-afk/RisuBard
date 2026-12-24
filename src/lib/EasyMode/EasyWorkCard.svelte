@@ -60,7 +60,7 @@
         {/if}
         {#if work.tags.length}
             <div class="mt-1 flex flex-wrap gap-1 overflow-hidden" style:max-height="1.4rem">
-                {#each work.tags.slice(0, 3) as tag (tag)}
+                {#each work.tags.slice(0, 3) as tag}
                     <span class="truncate rounded-full bg-darkbutton px-1.5 text-[11px] leading-5 text-textcolor2">#{tag}</span>
                 {/each}
             </div>

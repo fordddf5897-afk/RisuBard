@@ -12,6 +12,8 @@ import { customProviderStore, importPlugin, loadPlugins, pluginProviderOwners, p
 import { importModule } from 'src/ts/process/modules'
 import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
 import { notePluginModels } from './pluginModelsSeen.svelte'
+import { pluginsBusy } from './pluginLife'
+import { notifyInfo } from 'src/ts/alert'
 import { removeModules } from 'src/ts/process/moduleRemoval'
 import { assignItemsToFolder, createCollectionFolder, normalizeCollectionOrganizerState, type CollectionOrganizerState } from 'src/ts/collectionOrganizer'
 import { get } from 'svelte/store'
@@ -57,29 +59,52 @@ export function clearGoneTies(chaId: string): number {
     return gone.size
 }
 
-/** The plugin's power button: the app unloads or loads it at once. */
+/** The plugin's power button. */
 export function togglePlugin(index: number): boolean {
     const plugin = DBState.db.plugins?.[index]
     if (!plugin) return false
     plugin.enabled = !plugin.enabled
     DBState.db.plugins[index] = plugin
-    void loadPlugins()
+    restartPlugins(50)
     void requestImmediateSave()
     return true
 }
 
 /**
- * Starts the plugins that are on again (the app's own way: it unloads and loads them all), once no answer is being made:
- * a plugin that gives the model must not be taken away in the middle of one. Several calls in a row make one start.
+ * Starts the plugins that are on again (the app's own way: it unloads and loads them all).
+ *   - Not while an answer is being made, or the app asks a plugin's model for something behind the chat (the wiki after an answer):
+ *     a plugin that gives the model must not be taken away in the middle. After a moment of quiet it goes on. Something that never ends
+ *     behind the chat holds it up for three minutes at most.
+ *   - Several calls in a row make one start, and never two at the same time: the later one could finish first and leave a plugin
+ *     running that was just turned off.
  */
+const QUIET_MS = 1200
+const LONGEST_WAIT_MS = 180_000
 let restartTimer = 0
-export function restartPlugins(): void {
+let restarting = false
+let restartAgain = false
+export function restartPlugins(delay = 700): void {
+    if (restarting) { restartAgain = true; return }
     window.clearTimeout(restartTimer)
-    const start = () => {
-        if (get(doingChat)) { restartTimer = window.setTimeout(start, 1000); return }
-        void loadPlugins()
+    const since = Date.now()
+    let busyAt = 0
+    let told = false
+    const start = async () => {
+        const answering = get(doingChat)
+        if (answering || (pluginsBusy() && Date.now() - since < LONGEST_WAIT_MS)) {
+            busyAt = Date.now()
+            if (!told) { told = true; notifyInfo('모델이 일하는 중입니다. 끝나면 플러그인을 켜고 끈 것을 반영합니다.') }
+        }
+        if (busyAt && Date.now() - busyAt < QUIET_MS) { restartTimer = window.setTimeout(start, 400); return }
+        restarting = true
+        try { await loadPlugins() }
+        catch (error) { console.error('[Bangju] plugins could not be started again', error) }
+        finally {
+            restarting = false
+            if (restartAgain) { restartAgain = false; restartPlugins(0) }
+        }
     }
-    restartTimer = window.setTimeout(start, 700)
+    restartTimer = window.setTimeout(start, delay)
 }
 
 /** A new module made out of this bot (the bot stays as it is). The new module is off. */
@@ -137,7 +162,7 @@ export function setPlugins(pluginNames: readonly string[], on: boolean): number 
         count++
     }
     if (count) {
-        void loadPlugins()
+        restartPlugins(50)
         void requestImmediateSave()
     }
     return count
@@ -188,7 +213,7 @@ export async function deletePlugins(pluginNames: readonly string[]): Promise<num
         }
     }
     await requestImmediateSave()
-    await loadPlugins()
+    restartPlugins(0)
     return before - DBState.db.plugins.length
 }
 

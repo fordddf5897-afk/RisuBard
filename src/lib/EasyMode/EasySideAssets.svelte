@@ -10,6 +10,7 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { preview } from 'src/ts/easyMode/previews'
     import { findSideAssets, firstOfGroups, isClosedCard, SIDE_SOURCE_NAMES, sideAssetCounts, sideSections, sideSources, type SideAssetKind, type SideSourceKind } from 'src/ts/easyMode/sideAssets'
+    import { rowKeys } from 'src/ts/easyMode/rowKeys'
     import { openEasyModuleEdit } from 'src/ts/easyMode/state.svelte'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
 
@@ -35,6 +36,7 @@
     let limit = $state(LIST_PAGE)
     const sections = $derived(kind === 'picture' ? sideSections(chosen, typed) : [])
     const drawn = $derived(firstOfGroups(sections, limit))
+    const drawnKeys = $derived(rowKeys(drawn, (section) => `${section.source.id}/${section.head}`))
     /** Sounds, videos and the rest: one under the other, with where each is kept. */
     const rows = $derived(kind === 'picture' ? [] : chosen.flatMap((source) => findSideAssets(source.assets, kind, typed).map((asset) => ({ asset, source }))))
     /** The pictures in the order they stand on the screen, group by group: that is how they are turned over when one is large. */
@@ -105,7 +107,7 @@
         {:else if foundCount === 0}
             <p class="p-3 text-sm text-textcolor2">그런 이름의 이미지가 없어요.</p>
         {:else if kind === 'picture'}
-            {#each drawn as section (`${section.source.id}/${section.head}`)}
+            {#each drawn as section, at (drawnKeys[at])}
                 {#if section.opens}
                     <div class="easy-asset-source" data-easy-asset-source={section.source.id}>
                         {#if section.source.kind === 'module'}<span class="easy-asset-tag">모듈</span>{/if}

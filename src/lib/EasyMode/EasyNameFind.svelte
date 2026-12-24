@@ -140,7 +140,7 @@
         {/if}
         {#if rows.length > 0}
             <ul class="flex max-h-80 flex-col gap-1.5 overflow-y-auto" data-easy-name-find-list>
-                {#each rows as row (row.chaId)}
+                {#each rows as row}
                     {#if row.kind === 'many'}
                         <li class="text-xs leading-relaxed text-textcolor2" data-easy-name-find-many={row.chaId}>{row.name} — 같은 이름의 작품이 Realm에 여러 사람 것으로 있어 건너뜁니다 (by {row.authors.slice(0, 6).join(', by ')}{row.authors.length > 6 ? ' …' : ''})</li>
                     {:else}

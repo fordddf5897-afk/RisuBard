@@ -117,7 +117,7 @@ export function toEasyWork(character: EasyCharacterLike, index: number): EasyWor
         chaId: character.chaId,
         name: character.name?.trim() || '이름 없는 작품',
         subtitle: meta.subtitle?.trim() || firstLine(character.creatorNotes),
-        tags: (character.tags ?? []).map((tag) => tag.trim()).filter(Boolean),
+        tags: [...new Set((character.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
         image: character.image ?? '',
         creator: character.creator ?? '',
         makers: makersOf(character),

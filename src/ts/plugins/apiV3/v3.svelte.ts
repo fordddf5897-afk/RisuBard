@@ -2,6 +2,7 @@ import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstal
 import { upsertProviderModel, withProviderName } from "../providerRegistry";
 import { notePluginModels } from "../../easyMode/pluginModelsSeen.svelte"; // bangju
 import { askPermission, forgetChoices, modelRefusedWords, permitted } from "../../easyMode/pluginPermissionsKept.svelte"; // bangju
+import { aliveEdit, endLife, modelStoppedWords, newLife, whileAlive } from "../../easyMode/pluginLife"; // bangju
 import { SandboxHost } from "./factory";
 import { getDatabase, normalizeChat } from "src/ts/storage/database.svelte";
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
@@ -583,6 +584,7 @@ const unloadV3Plugin = async (pluginName: string) => {
             sleep(1000) //timeout after 1 second
         ])
     }
+    endLife(pluginName) // bangju
     try {
         instance?.host?.terminate();        
     } catch (error) {
@@ -649,6 +651,7 @@ const authorizationHeaders = [
 const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
 
     const oldApis = getV2PluginAPIs(plugin.name);
+    const life = newLife(plugin.name) // bangju: 이 플러그인이 내려가면 기다리던 일을 끝낸다
     const getPluginScriptHash = createPluginScriptHashGetter(plugin.script, hasher)
     const getPermission = async (permissionDesc: PluginPermission, reconfirm: boolean|'periodically' = false) => {
         const scriptHash = await getPluginScriptHash()
@@ -749,7 +752,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                //mode is overridden to v3, due to vulnerabilities using mode.
                //Alternative to mode will be added in future
                arg.mode = 'v3'
-               return await func(arg, abortSignal);
+               return await whileAlive(life, () => func(arg, abortSignal), () => ({ success: false, content: modelStoppedWords(plugin.displayName || plugin.name) })); // bangju
             }),
             pluginV2.providerOptions.set(name, bindPluginRequestStatusStorage(
                 options,
@@ -786,17 +789,18 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             registerTTSPostprocessor(func);
             addPluginUnloadCallback(plugin.name, () => unregisterTTSPostprocessor(func));
         },
-        addRisuScriptHandler: oldApis.addRisuScriptHandler,
-        removeRisuScriptHandler: oldApis.removeRisuScriptHandler,
+        addRisuScriptHandler: (name: any, func: any) => oldApis.addRisuScriptHandler(name, aliveEdit(life, func)), // bangju
+        removeRisuScriptHandler: (name: any, func: any) => oldApis.removeRisuScriptHandler(name, aliveEdit(life, func)), // bangju
         addRisuReplacer: async (name:string,func:Function) => {
             //permission check for replacer
             const conf = await getPermission('replacer', 'periodically');
             if(!conf){
                 return;
             }
-            oldApis.addRisuReplacer(name, func as any);
+            oldApis.addRisuReplacer(name, aliveEdit(life, func as any)); // bangju
+            addPluginUnloadCallback(plugin.name, () => oldApis.removeRisuReplacer(name, aliveEdit(life, func as any))); // bangju: 내려간 플러그인의 것이 남아 있으면 그 뒤로 아무 말도 나가지 않는다
         },
-        removeRisuReplacer: oldApis.removeRisuReplacer,
+        removeRisuReplacer: (name: string, func: Function) => oldApis.removeRisuReplacer(name, aliveEdit(life, func as any)), // bangju
         addRisuChatListener: async (mode: 'output', func: Function) => {
             const conf = await getPermission('replacer', 'periodically');
             if(!conf){
@@ -1356,7 +1360,10 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             addPluginUnloadCallback(plugin.name, () => removePluginChatPanels(plugin.name));
             return {id};
         },
-        registerMCP: registerMCPModule,
+        registerMCP: async (...args: Parameters<typeof registerMCPModule>) => { // bangju: 내려가면 등록도 거둔다(앱이 붙들고 있던 것까지)
+            await registerMCPModule(...args);
+            addPluginUnloadCallback(plugin.name, async () => { await unregisterMCPModule(args[0].identifier); delete (await import("src/ts/process/mcp/mcp")).MCPs[args[0].identifier] });
+        },
         unregisterMCP: unregisterMCPModule,
         unregisterUIPart: (id: string) => {
             const removeFromMenuStore = (menuStore: MenuDef[]) => {

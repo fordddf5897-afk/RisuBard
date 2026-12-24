@@ -208,7 +208,7 @@
             <div class="mt-1 flex flex-col gap-2 rounded-md border border-darkborderc p-3" data-easy-makers-pairs>
                 <p class="text-xs leading-relaxed text-textcolor2">한쪽 아이디만 적힌 작품 {waitingForPair.length}개의 빈 칸을 짝으로 채울 수 있습니다. 짝은 두 아이디가 다 적힌 작품에서 알아낸 것이고, 하나로 정해지지 않는 아이디는 채우지 않습니다. 값이 있는 칸은 건드리지 않습니다.</p>
                 <ul class="list-disc pl-5 text-xs leading-relaxed text-textcolor">
-                    {#each pairLines.slice(0, 30) as line (line.text)}
+                    {#each pairLines.slice(0, 30) as line}
                         <li>{line.text} — 채울 작품 {line.count}개</li>
                     {/each}
                     {#if pairLines.length > 30}<li>… 그 밖의 짝 {pairLines.length - 30}개</li>{/if}

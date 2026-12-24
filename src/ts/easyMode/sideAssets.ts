@@ -155,7 +155,7 @@ function sharedLength(names: readonly string[]): number {
  * Short names are left as they are: one group without a head.
  */
 export function groupSideAssets(assets: readonly SideAsset[]): SideAssetGroup[] {
-    const plain = (list: readonly SideAsset[]): SideAssetGroup => ({ head: '', items: list.map((asset) => ({ asset, label: shortAssetName(asset.name.replace(FILE_END, '')) })) })
+    const plain = (list: readonly SideAsset[]): SideAssetGroup => ({ head: '', items: list.map((asset) => ({ asset, label: shortAssetName(asset.name.replace(FILE_END, '') || asset.name) })) })
     const named = assets.map((asset) => ({ asset, name: asset.name.replace(FILE_END, '') }))
     if (!named.some((item) => wide(item.name) > ONE_LINE)) return assets.length ? [plain(assets)] : []
     const byWord = new Map<string, typeof named>()
@@ -167,9 +167,11 @@ export function groupSideAssets(assets: readonly SideAsset[]): SideAssetGroup[] 
     const grouped = new Set<SideAsset>()
     for (const [word, items] of byWord) {
         const at = word && items.length >= GROUP_LEAST ? sharedLength(items.map((item) => item.name)) : 0
-        if (!at) continue
+        const head = items[0].name.slice(0, at).replace(/[\s_\-.·:|/,+~]+$/, '')
+        // (nothing but gaps is no title: "__웃음", "__화남" …)
+        if (!head) continue
         for (const item of items) grouped.add(item.asset)
-        groups.push({ head: items[0].name.slice(0, at).replace(/[\s_\-.·:|/,+~]+$/, ''), items: items.map((item) => ({ asset: item.asset, label: shortAssetName(item.name.slice(at)) })) })
+        groups.push({ head, items: items.map((item) => ({ asset: item.asset, label: shortAssetName(item.name.slice(at)) })) })
     }
     const rest = assets.filter((asset) => !grouped.has(asset))
     return rest.length ? [...groups, plain(rest)] : groups

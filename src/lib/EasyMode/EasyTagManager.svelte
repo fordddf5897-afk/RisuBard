@@ -228,7 +228,7 @@
                         폴더
                         <select class="h-9 rounded-lg border border-darkborderc bg-darkbg px-2 text-sm text-textcolor" bind:value={folderFilter} onchange={resetList} data-easy-tag-folder>
                             <option value="*">모든 폴더</option>
-                            {#each folders as item (item.id)}<option value={item.id}>{item.name} ({item.count})</option>{/each}
+                            {#each folders as item}<option value={item.id}>{item.name} ({item.count})</option>{/each}
                             <option value={NO_FOLDER}>폴더 없음</option>
                         </select>
                     </label>
