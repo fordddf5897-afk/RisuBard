@@ -26,10 +26,11 @@ if (isNodeServer) {
 
 const PREFS_KEY = 'risu-easy-mode:prefs:v1'
 
-/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글) and 'work' (갤러리 · 배경음악 · 작품 설정, g42) are there in a chat only. */
-export type SideTab = 'chat' | 'work' | 'modules' | 'plugins'
+/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글), 'work' (갤러리 · 배경음악 · 작품 설정, g42) and 'images' (추가 에셋, g45) are there in a chat only. */
+export type ChatTab = 'chat' | 'work' | 'images'
+export type SideTab = ChatTab | 'modules' | 'plugins'
 export type AddonTab = 'modules' | 'plugins'
-export const isChatTab = (tab: SideTab): tab is 'chat' | 'work' => tab === 'chat' || tab === 'work'
+export const isChatTab = (tab: SideTab): tab is ChatTab => tab === 'chat' || tab === 'work' || tab === 'images'
 
 /** 방주(g42): the narrowest and the widest the side panel can be dragged, and what the screen beside it always keeps. */
 export const SIDE_MIN = 300
@@ -124,7 +125,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
             handleY: clampHandleY(value.handleY),
             sideOpen: value.sideOpen === true,
-            sideTab: value.sideTab === 'chat' || value.sideTab === 'work' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
+            sideTab: value.sideTab === 'chat' || value.sideTab === 'work' || value.sideTab === 'images' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
             sideWidth: typeof value.sideWidth === 'number' && value.sideWidth >= SIDE_MIN && value.sideWidth <= SIDE_MOST ? Math.round(value.sideWidth) : 0,
             light: value.light === true,
             helperModel: cleanHelperId(value.helperModel),
@@ -222,8 +223,6 @@ export const easyAddons = $state({
     outside: false,
     /** "작품": the part of the work's settings that is open (CharConfig's sub-menu number). */
     work: 0,
-    /** "작품" (g44): the additional assets are shown in the place of the settings. */
-    assets: false,
     /** Counts the presses on the tabs: a press on the tab that is already open brings its list back to the start. */
     turn: 0,
     /** Asked for by the opener: show the kept (archived) list of the tab. The panel takes it and sets it back. */

@@ -20,6 +20,7 @@
     import EasySidePanel from './EasySidePanel.svelte'
     import EasyAddons from './EasyAddons.svelte'
     import EasySideWork from './EasySideWork.svelte'
+    import EasySideAssets from './EasySideAssets.svelte'
     import EasyModuleEdit from './EasyModuleEdit.svelte'
 
     interface Props {
@@ -181,15 +182,16 @@
         <PuzzleIcon size={15} />
     </button>
 {:else}
-    <EasySidePanel label={inChat ? '대화 · 작품 · 모듈 · 플러그인' : '모듈 · 플러그인'} wide {docked} {resize} stays={isChatTab(tab)} onClose={closeSide}>
-        <div class="flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={filled ? tab : undefined} data-easy-side-head>
+    <EasySidePanel label={inChat ? '대화 · 작품 · 이미지 · 모듈 · 플러그인' : '모듈 · 플러그인'} wide {docked} {resize} stays={isChatTab(tab)} onClose={closeSide}>
+        <div class="easy-side-head flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={filled ? tab : undefined} data-easy-side-head>
             <div class="easy-side-tabs" role="tablist" aria-label="옆 창">
                 {#if inChat}
                     <button type="button" role="tab" aria-selected={tab === 'chat'} class:is-active={tab === 'chat'} data-easy-addons-tab="chat" onclick={() => choose('chat')}>대화</button>
                     <button type="button" role="tab" aria-selected={tab === 'work'} class:is-active={tab === 'work'} data-easy-addons-tab="work" onclick={() => choose('work')}>작품</button>
+                    <button type="button" role="tab" aria-selected={tab === 'images'} class:is-active={tab === 'images'} data-easy-addons-tab="images" onclick={() => choose('images')}>이미지</button>
                 {/if}
-                <button type="button" role="tab" aria-selected={tab === 'modules'} class:is-active={tab === 'modules'} data-easy-addons-tab="modules" onclick={() => choose('modules')}>모듈 {moduleCount}</button>
-                <button type="button" role="tab" aria-selected={tab === 'plugins'} class:is-active={tab === 'plugins'} data-easy-addons-tab="plugins" onclick={() => choose('plugins')}>플러그인 {pluginCount}</button>
+                <button type="button" role="tab" aria-selected={tab === 'modules'} class:is-active={tab === 'modules'} data-easy-addons-tab="modules" onclick={() => choose('modules')}>모듈 <span class="easy-tab-count">{moduleCount}</span></button>
+                <button type="button" role="tab" aria-selected={tab === 'plugins'} class:is-active={tab === 'plugins'} data-easy-addons-tab="plugins" onclick={() => choose('plugins')}>플러그인 <span class="easy-tab-count">{pluginCount}</span></button>
             </div>
             <button type="button" class="ml-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-selected" aria-label="닫기" data-easy-addons-close onclick={closeSide}>
                 <XIcon size={18} />
@@ -207,6 +209,14 @@
                     <div class="flex min-h-0 flex-1 flex-col" style:padding-bottom="env(safe-area-inset-bottom)" data-easy-side-work {@attach () => { untrack(() => { filled = true }) }}>
                         {#key chara.chaId}
                             <EasySideWork elsewhere={editing} onOpened={() => { if (!docked) closeSide() }} />
+                        {/key}
+                    </div>
+                {/if}
+            {:else if tab === 'images'}
+                {#if chara}
+                    <div class="flex min-h-0 flex-1 flex-col" style:padding-bottom="env(safe-area-inset-bottom)" data-easy-side-images {@attach () => { untrack(() => { filled = true }) }}>
+                        {#key chara.chaId}
+                            <EasySideAssets assets={chara.additionalAssets} onEdit={() => { easyAddons.work = 1; choose('work') }} />
                         {/key}
                     </div>
                 {/if}
@@ -237,10 +247,22 @@
     }
     .easy-side-tabs button {
         flex-shrink: 0;
-        padding: 0.35rem 0.7rem;
+        padding: 0.35rem 0.55rem;
         border-radius: 999px;
         color: var(--color-textcolor2);
         white-space: nowrap;
+    }
+    /* 탭이 다섯이다. 창이 좁으면 개수를 빼서 다 보이게 한다. */
+    .easy-side-head {
+        container-type: inline-size;
+    }
+    @container (max-width: 23.5rem) {
+        .easy-side-tabs button {
+            padding: 0.35rem 0.45rem;
+        }
+        .easy-tab-count {
+            display: none;
+        }
     }
     .easy-side-tabs button.is-active {
         background: var(--color-selected);

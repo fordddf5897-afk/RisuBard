@@ -13,7 +13,7 @@
     // 여기서 읽고 쓰는 값은 전부 RisuBard의 것이다. 방주가 따로 적는 것은 이 브라우저에만 두는 두 가지뿐이다:
     //   플러그인의 버전을 처음 본 날(앱은 날짜를 적어 두지 않는다), 플러그인이 지난번에 버튼을 어디에 넣었는지(꺼져 있을 때 보여 주려고).
     import { untrack } from 'svelte'
-    import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from '@lucide/svelte'
+    import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
     import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
@@ -30,7 +30,7 @@
         type KeptModuleState,
     } from 'src/ts/easyMode/addons'
     import {
-        deleteModules, deletePlugins, folderState, makeBotFromModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
+        addFromFile, deleteModules, deletePlugins, folderState, makeBotFromModule, makeEmptyModule, makeFolder, moduleUse, moveToFolder, setModulesEverywhere, setModulesForBot, setPlugins,
         toggleModuleEverywhere, toggleModuleForBot, togglePlugin,
     } from 'src/ts/easyMode/addonsApply'
     import {
@@ -215,20 +215,25 @@
         }
     }))
     const shownPlugins = $derived(pluginRows.filter((row) => (!onlyOn || row.plugin.enabled) && inFolder(row.plugin.name) && matchesUse(row.use, use) && matchesQuery([row.plugin.displayName, row.plugin.name], query)))
+    // (g45) what was just added with the + button stands at the top until the panel is opened anew
+    let added = $state<string[]>([])
+    function addedFirst<T>(rows: T[], keyOf: (row: T) => string): T[] {
+        return added.length ? [...added.flatMap((key) => rows.filter((row) => keyOf(row) === key)), ...rows.filter((row) => !added.includes(keyOf(row)))] : rows
+    }
     const listModules = $derived.by(() => {
         const rows = shownModules
         const chosen = order
         const turned = backwards
         // (not all measured yet: the app's own order until they are)
-        if (chosen === 'size' && rows.some((row) => sizeKnown(`m:${row.module.id}`) === undefined)) return rows
-        return untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeKnown(`m:${row.module.id}`) ?? 0, turned))
+        if (chosen === 'size' && rows.some((row) => sizeKnown(`m:${row.module.id}`) === undefined)) return addedFirst(rows, (row) => row.module.id)
+        return addedFirst(untrack(() => orderRows(rows, chosen, (row) => row.module.name ?? '', (row) => sizeKnown(`m:${row.module.id}`) ?? 0, turned)), (row) => row.module.id)
     })
     const listPlugins = $derived.by(() => {
         const rows = shownPlugins
         const chosen = order
         const turned = backwards
-        if (chosen === 'size' && rows.some((row) => sizeKnown(`p:${row.plugin.name}`) === undefined)) return rows
-        return untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeKnown(`p:${row.plugin.name}`) ?? 0, turned))
+        if (chosen === 'size' && rows.some((row) => sizeKnown(`p:${row.plugin.name}`) === undefined)) return addedFirst(rows, (row) => row.plugin.name)
+        return addedFirst(untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeKnown(`p:${row.plugin.name}`) ?? 0, turned)), (row) => row.plugin.name)
     })
     const sizeKeys = $derived(order !== 'size' ? '' : (tab === 'modules' ? moduleRows.map((row) => row.module.id) : pluginRows.map((row) => row.plugin.name)).join('\n'))
     $effect(() => {
@@ -373,6 +378,46 @@
             unpick()
         } else notifyError('폴더에 넣지 못했습니다.')
     }
+    // ---- 새로 넣기 (g45): RisuBard의 가져오기를 그대로 부른다. 폴더를 골라 두었으면 그 폴더에 들어간다. ----
+    let listBox = $state<HTMLElement | null>(null)
+    const addingTo = () => (folder && folder !== '-' ? folder : null)
+    const nameOf = (key: string) => (tab === 'modules' ? DBState.db.modules?.find((item) => item.id === key)?.name : (DBState.db.plugins ?? []).filter((item) => item.name === key).map((item) => item.displayName || item.name)[0]) || '(이름 없음)'
+    /** The new ones are seen at once: at the top, with nothing that would keep them out of the list. */
+    function showAdded(keys: string[]) {
+        added = [...keys, ...added.filter((key) => !keys.includes(key))]
+        query = ''
+        onlyOn = false
+        use = ''
+        showKept = false
+        unpick()
+        listBox?.scrollTo({ top: 0 })
+    }
+    async function addNew() {
+        const kind = tab
+        const into = addingTo()
+        const where = into ? ` "${folders.folders.find((item) => item.id === into)?.name ?? ''}" 폴더에 있습니다.` : ''
+        if (kind === 'modules') {
+            const answer = String(await alertSelect(['파일에서 가져오기 (.risum · .charx · .json)', '새로 만들기', '취소'], '모듈 추가'))
+            if (answer === '1') {
+                const name = String(await alertInput('새 모듈의 이름') ?? '').trim()
+                if (!name) return
+                const id = makeEmptyModule(name, into)
+                showAdded([id])
+                openEasyModuleEdit(id)
+                return
+            }
+            if (answer !== '0') return
+        }
+        const { fresh, renewed } = await addFromFile(kind, into)
+        // (called off, or the app has already said why the file could not be read)
+        if (!fresh.length && !renewed.length) return
+        if (tab !== kind) return
+        showAdded([...fresh, ...renewed])
+        const names = [...fresh, ...renewed].map((key) => `"${nameOf(key)}"`).join(', ')
+        if (!fresh.length) notifySuccess(`플러그인 ${names}을(를) 새 코드로 바꿨습니다.`)
+        else notifySuccess(kind === 'modules' ? `모듈 ${names}을(를) 넣었습니다. 아직 꺼져 있으니 맨 위의 줄에서 켜 주세요.${where}` : `플러그인 ${names}을(를) 넣고 켰습니다.${where}`)
+    }
+
     let deleting = $state(false)
     async function bulkDelete() {
         if (deleting || !pickedNow.length) return
@@ -765,11 +810,15 @@
 <svelte:window onpointerup={paintEnd} onpointercancel={paintEnd} onpointermove={paintMove} onclick={clickAway} />
 
 <div class="shrink-0 border-b border-darkborderc p-3" data-easy-addons-head>
-    <label class="flex h-10 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-3 focus-within:border-borderc">
+    <div class="flex items-center gap-2">
+    <label class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-darkborderc bg-darkbg px-3 focus-within:border-borderc">
         <SearchIcon size={16} class="shrink-0 text-textcolor2" />
         <input class="min-w-0 flex-1 bg-transparent text-sm text-textcolor outline-hidden placeholder:text-textcolor2" type="search" autocomplete="off"
             placeholder={tab === 'modules' ? '모듈 이름 · 설명 검색' : '플러그인 이름 검색'} bind:value={query} data-easy-addons-search />
     </label>
+    <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-accenttext hover:opacity-90" data-easy-addons-add
+        aria-label={tab === 'modules' ? '모듈 추가' : '플러그인 추가'} title={tab === 'modules' ? '모듈 추가: 파일에서 가져오거나 새로 만듭니다' : '플러그인 추가: 파일(.js)에서 가져옵니다'} onclick={() => { void addNew() }}><PlusIcon size={18} /></button>
+    </div>
     <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-textcolor2">
         <label class="inline-flex cursor-pointer items-center gap-1.5">
             <input type="checkbox" bind:checked={onlyOn} data-easy-addons-only-on />켜진 것만
@@ -839,7 +888,7 @@
     {/if}
 </div>
 
-<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-addons-list>
+<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-easy-addons-list bind:this={listBox}>
     {#if tab === 'modules' && !showKept && order === 'size' && pictureTrouble && pictureTrouble !== 'asking'}
         <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-addons-picture-trouble>그림 크기를 읽지 못했습니다: {pictureTrouble}. 글 크기와 순서는 그대로 맞습니다.</p>
     {/if}
@@ -878,7 +927,7 @@
                 </button>
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-start" aria-expanded={opened === row.module.id} data-easy-module-open onclick={() => { opened = opened === row.module.id ? '' : row.module.id }}>
                     <span class="min-w-0 flex-1">
-                        <span class="block truncate text-sm font-semibold">{name}</span>
+                        <span class="block truncate text-sm font-semibold">{#if added.includes(row.module.id)}<span class="easy-addon-new">새로 넣음</span>{/if}{name}</span>
                         <span class="block truncate text-xs" class:text-primary={row.ways.length > 0} class:text-textcolor2={row.ways.length === 0} data-easy-module-ways>
                             {row.ways.length ? `켜짐 · ${waysText(row.ways)}` : '꺼짐'}
                         </span>
@@ -989,7 +1038,7 @@
             {/if}
         {:else}
             <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>
-                {moduleRows.length ? '찾는 모듈이 없습니다.' : '모듈이 없습니다. 아래의 "자세한 관리 열기"에서 넣을 수 있습니다.'}
+                {moduleRows.length ? '찾는 모듈이 없습니다.' : '모듈이 없습니다. 위의 + 버튼으로 넣을 수 있습니다.'}
             </p>
         {/each}
         {#if listModules.length > rowsMade}<div class="h-px" data-easy-addons-end {@attach watchEnd}></div>{/if}
@@ -1037,7 +1086,7 @@
                 </button>
                 <button type="button" class="flex min-w-0 flex-1 items-center gap-1 text-start" aria-expanded={opened === `plugin:${key}`} data-easy-plugin-open onclick={() => { opened = opened === `plugin:${key}` ? '' : `plugin:${key}` }}>
                     <span class="min-w-0 flex-1">
-                        <span class="block truncate text-sm font-semibold">{name}</span>
+                        <span class="block truncate text-sm font-semibold">{#if added.includes(key)}<span class="easy-addon-new">새로 넣음</span>{/if}{name}</span>
                         <span class="block truncate text-xs" class:text-primary={row.plugin.enabled} class:text-textcolor2={!row.plugin.enabled} data-easy-plugin-state
                             title={since ? '날짜는 이 브라우저가 이 버전을 처음 본 날입니다(앱은 날짜를 적어 두지 않습니다)' : '이 버전이 언제 들어왔는지는 모릅니다(앱은 날짜를 적어 두지 않습니다). 버전이 바뀌면 그날부터 적습니다'}>
                             {row.plugin.enabled ? '켜짐' : '꺼짐'}{api ? ` · ${api}` : ''}{row.plugin.versionOfPlugin ? ` · v${row.plugin.versionOfPlugin}` : ''}{since ? ` (${shortDate(since)})` : ''}{order === 'size' ? ` · ${sizeWords(`p:${key}`)}` : ''}
@@ -1095,7 +1144,7 @@
             {/if}
         {:else}
             <p class="p-6 text-center text-sm text-textcolor2" data-easy-addons-empty>
-                {pluginRows.length ? '찾는 플러그인이 없습니다.' : '플러그인이 없습니다. 아래의 "자세한 관리 열기"에서 넣을 수 있습니다.'}
+                {pluginRows.length ? '찾는 플러그인이 없습니다.' : '플러그인이 없습니다. 위의 + 버튼으로 넣을 수 있습니다.'}
             </p>
         {/each}
         {#if listPlugins.length > rowsMade}<div class="h-px" data-easy-addons-end {@attach watchEnd}></div>{/if}
@@ -1149,7 +1198,7 @@
         <ExternalLinkIcon size={16} class="shrink-0" />
         <span class="min-w-0 flex-1">
             자세한 관리 열기
-            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '새로 넣기 · 내용 고치기 · 내보내기' : '새로 넣기 · 설정값 바꾸기 · 허용'}</span>
+            <span class="block text-xs text-textcolor2">{tab === 'modules' ? '폴더 고치기 · MCP 넣기 · 내보내기' : '폴더 고치기 · 설정값 바꾸기 · 허용'}</span>
         </span>
     </button>
 </div>
@@ -1202,6 +1251,15 @@
     }
     .easy-addon-flip:disabled {
         opacity: 0.4;
+    }
+    .easy-addon-new {
+        margin-right: 0.35rem;
+        padding: 0.05rem 0.4rem;
+        border-radius: 999px;
+        background: var(--color-primary);
+        color: var(--color-accenttext);
+        font-size: 0.6875rem;
+        font-weight: 600;
     }
     .easy-addon {
         display: flex;

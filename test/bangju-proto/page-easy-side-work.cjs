@@ -39,7 +39,7 @@ const plugin = late => ({
     await openTab('work');
     const quick = await page.$$eval('[data-easy-quick]', list => list.map(item => item.textContent.trim()).join());
     const parts = await page.$$eval('[data-easy-side-work] [role="tab"]', list => list.map(item => item.textContent.trim()));
-    ok('the tab 작품 has the gallery, the music, the board, the assets and all of the work\'s settings', quick === '갤러리,배경음악,독자 게시판,추가 에셋' && parts.length === 6 && !parts.includes('TTS') && parts.includes('로어북 · Grimoire'), `${quick} / ${parts.join()}`);
+    ok('the tab 작품 has the gallery, the music, the board and all of the work\'s settings', quick === '갤러리,배경음악,독자 게시판' && parts.length === 6 && !parts.includes('TTS') && parts.includes('로어북 · Grimoire'), `${quick} / ${parts.join()}`);
     const heights = [];
     for (const name of parts) {
         await page.evaluate(want => [...document.querySelectorAll('[data-easy-side-work] [role="tab"]')].find(item => item.textContent.trim() === want).click(), name);

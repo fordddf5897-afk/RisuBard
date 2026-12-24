@@ -74,7 +74,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await newChat();
     await press('[data-easy-addons-handle]');
     await until(() => page.$('[data-easy-addons]'), 8000);
-    ok('in a chat the panel has the tabs 대화 and 작품 as well', await tabs() === 'chat,work,modules,plugins', await tabs());
+    ok('in a chat the panel has the tabs 대화, 작품 and 이미지 as well', await tabs() === 'chat,work,images,modules,plugins', await tabs());
     await press('[data-easy-addons-close]');
     await pressChats();
     await until(() => page.$('[data-easy-side-chat] [data-chat-list-header]'), 10000);

@@ -8,7 +8,8 @@ import { getDatabase, type character } from 'src/ts/storage/database.svelte'
 import { checkCharOrder, requestImmediateSave, trackCharacterForSave } from 'src/ts/globalApi.svelte'
 import { convertCharacterToModule, convertModuleToCharacter } from 'src/ts/interchangeability'
 import { pinCharacterVaultQuickAccess } from 'src/ts/characterVault'
-import { customProviderStore, loadPlugins, pluginProviderOwners, pluginV2 } from 'src/ts/plugins/plugins.svelte'
+import { customProviderStore, importPlugin, loadPlugins, pluginProviderOwners, pluginV2 } from 'src/ts/plugins/plugins.svelte'
+import { importModule } from 'src/ts/process/modules'
 import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
 import { notePluginModels } from './pluginModelsSeen.svelte'
 import { removeModules } from 'src/ts/process/moduleRemoval'
@@ -207,4 +208,38 @@ export function makeFolder(kind: AddonKind, name: string): string {
     const next = createCollectionFolder(folderState(kind), name, id, Date.now())
     if (!next.folders.some((folder) => folder.id === id)) return ''
     return keepFolders(kind, next) ? id : ''
+}
+
+// ---- 새로 넣기(g45): 옆 창의 + 버튼. RisuBard의 가져오기를 그대로 부른다(파일 고르기, 권한이나 덮어쓰기를 묻는 창도 앱의 것이다). ----
+
+export interface Added {
+    /** What was not there before, by the id the lists know it by (a module's id, a plugin's name). */
+    fresh: string[]
+    /** Plugins that were there and have other code now (the app asked, and the answer was to update). */
+    renewed: string[]
+}
+
+/** Asks for a file and puts what is in it into the app, and into the folder. Nothing in either list: it was called off, or the app said why not. */
+export async function addFromFile(kind: AddonKind, folderId: string | null): Promise<Added> {
+    const before = new Set(itemIds(kind))
+    const code = new Map((DBState.db.plugins ?? []).map((plugin) => [plugin.name, plugin.script]))
+    if (kind === 'modules') await importModule()
+    else await importPlugin()
+    const fresh = itemIds(kind).filter((id) => !before.has(id))
+    const renewed = kind === 'plugins' ? (DBState.db.plugins ?? []).filter((plugin) => before.has(plugin.name) && code.get(plugin.name) !== plugin.script).map((plugin) => plugin.name) : []
+    if (fresh.length) {
+        if (folderId) moveToFolder(kind, fresh, folderId)
+        changed()
+    }
+    return { fresh, renewed }
+}
+
+/** A new, empty module (off, like the app's own "new module"); its id. */
+export function makeEmptyModule(name: string, folderId: string | null): string {
+    const id = v4()
+    DBState.db.modules ??= []
+    DBState.db.modules.push({ name, description: '', id })
+    if (folderId) moveToFolder('modules', [id], folderId)
+    changed()
+    return id
 }
