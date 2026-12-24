@@ -1,6 +1,8 @@
 // 방주(g50): 상태창 — 열려 있는 대화를 지켜보며 지금의 상태창을 옆 창과 폰의 한 줄에 건네고, 접기로 한 작품이면 대화 안의 것을 접는다.
 //   찾는 규칙은 statusFind.ts, 작품마다 정한 것은 statusChoices.svelte.ts.
 //   읽기만 한다. 대화의 글, 저장 자료, 모델에 보내는 글은 바꾸지 않는다. 접는 것도 화면의 표시(statusFold.css)뿐이다.
+//   답 안에 없으면 대화 곁에 늘 떠 있는 것도 본다(g51): 작품이나 모듈이 대화 배경에 깐 것, 플러그인이 입력칸 위에 띄운 칸(setChatPanel).
+//   플러그인이 화면에 직접 그린 것은 자리가 제각각이라 찾지 않는다.
 //   마지막 답들은 이미 화면에 그려져 있는 것을 읽는다(다시 계산하지 않는다). 화면에 없는 앞 턴은 볼 때만 RisuBard의 글 그리는 부품(ChatBody)으로 그려서 읽는다.
 import './statusFold.css'
 import { mount, unmount, untrack } from 'svelte'
@@ -12,11 +14,11 @@ import { risuChatParser } from 'src/ts/parser/parser.svelte'
 import { doingChat } from 'src/ts/process/generationState'
 import type { character, Message } from 'src/ts/storage/database.svelte'
 import { createSimpleCharacter, DBState, selectedCharID } from 'src/ts/stores.svelte'
-import { findStatus, linesOf, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
+import { backBlocks, findBeside, findStatus, linesOf, panelBlock, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
 import { loadStatusChoices, statusChoiceOf, statusChoices } from './statusChoices.svelte'
 
 export interface StatusShown {
-    /** The message it stands in (-1: the first message). */
+    /** The message it stands in (-1: the first message; -2: in none, it stands beside the chat: sign.place says where). */
     idx: number
     /** RisuBard's number of that turn; 0: the first message. */
     turn: number
@@ -69,6 +71,21 @@ function drawn(at: Here): Drawn[] {
     return list.sort((a, b) => b.idx - a.idx)
 }
 
+// (no name of its own: BackgroundDom.svelte's one box, straight under the box of the chat; statusFind.test.ts holds this against RisuBard's file)
+export const BACKGROUND = '[data-chat-dock-workspace] > div > div.absolute.top-0.left-0.w-full.h-full'
+export const PLUGIN_BOX = '[data-plugin-chat-panel]'
+/** What stands beside the chat now, and can be seen. */
+function beside(): StatusBlock[] {
+    const blocks = [...host?.querySelectorAll(BACKGROUND) ?? []].flatMap(backBlocks)
+    for (const box of host?.querySelectorAll<HTMLElement>(PLUGIN_BOX) ?? []) {
+        const block = panelBlock(box, box.dataset.pluginChatPanel ?? '')
+        if (block) blocks.push(block)
+    }
+    return blocks.filter((block) => block.nodes.some((node) => getComputedStyle(node).display !== 'none'))
+}
+const besideHtml = (block: StatusBlock): string => (block.sign.place === 'panel' ? block.nodes[0].innerHTML : block.nodes.map((node) => node.outerHTML).join(''))
+const besideShown = (block: StatusBlock): StatusShown => ({ idx: -2, turn: 0, html: besideHtml(block), words: statusWords(linesOf(block.nodes, false)) || statusWords(block.lines), sign: block.sign, last: true })
+
 const OURS = ['data-bangju-fold', 'role', 'tabindex', 'aria-label']
 /** The block as it stands in the chat, with the work's own styles that came in the same answer. */
 function htmlOf(block: StatusBlock, root: Element): string {
@@ -101,14 +118,22 @@ function look(): void {
     for (const idx of known.keys()) if (idx >= at.messages.length) known.delete(idx)
     const now = easyStatus.now
     if (choice.off) put(null)
-    else {
+    else if (choice.pick?.place) {
+        const block = findBeside(beside(), choice.pick)
+        put(block ? besideShown(block) : null)
+    } else {
         const others = [...known].filter(([idx]) => !answers.some((one) => one.idx === idx)).map(([, signs]) => signs)
         const found = findStatus(answers, choice.pick, now?.sign, others)
         const last = at.messages.findLastIndex(isAnswer)
         // the one shown stands on another page of this chat, later than anything that is drawn here: it stays
-        const kept = now && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!choice.pick || sameSign(now.sign, choice.pick)) ? now : null
+        const kept = now && !now.sign.place && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!choice.pick || sameSign(now.sign, choice.pick)) ? now : null
         if (found && !(kept && kept.idx > answers[found.at].idx)) put(shownOf(at, answers[found.at].idx, found.block, answers[found.at].root))
-        else put(kept ? { ...kept, last: kept.idx === last } : null)
+        else if (kept) put({ ...kept, last: kept.idx === last })
+        else {
+            // none in the answers: one that stands beside the chat
+            const block = choice.pick ? null : findBeside(beside(), undefined, now?.sign)
+            put(block ? besideShown(block) : null)
+        }
     }
     foldAll()
 }
@@ -144,7 +169,8 @@ function foldOne(at: Here, one: Drawn, sign: StatusSign | undefined): void {
 }
 const foldSign = (at: Here): StatusSign | undefined => {
     const choice = statusChoiceOf(at.chara.chaId)
-    return choice.fold && !choice.off ? choice.pick ?? easyStatus.now?.sign : undefined
+    const sign = choice.pick ?? easyStatus.now?.sign
+    return choice.fold && !choice.off && !sign?.place ? sign : undefined
 }
 let folded = false
 function foldAll(): void {
@@ -234,6 +260,11 @@ export function watchStatus(node: HTMLElement): () => void {
 
 /** The nth button of the status window, pressed where it really stands: in the chat. False: that answer is not drawn now. */
 export function pressInChat(shown: StatusShown, order: number): boolean {
+    if (shown.sign.place) {
+        const button = findBeside(beside(), shown.sign)?.nodes.flatMap((node) => [...node.querySelectorAll<HTMLElement>('[risu-btn], [risu-trigger]')])[order]
+        button?.click()
+        return Boolean(button)
+    }
     const at = here()
     const one = at ? drawn(at).find((item) => item.idx === shown.idx) : undefined
     const block = one ? statusBlocks(one.root, thoughts()).findLast((item) => sameSign(item.sign, shown.sign)) : undefined
@@ -243,7 +274,7 @@ export function pressInChat(shown: StatusShown, order: number): boolean {
 }
 
 export interface StatusCandidate { sign: StatusSign; html: string; words: string }
-/** Everything in the latest answers that could be meant, for choosing by hand. */
+/** Everything in the latest answers and beside the chat that could be meant, for choosing by hand. */
 export function statusCandidates(): StatusCandidate[] {
     const at = here()
     if (!at) return []
@@ -254,6 +285,7 @@ export function statusCandidates(): StatusCandidate[] {
             list.push({ sign: block.sign, html: htmlOf(block, one.root), words: statusWords(block.lines) })
         }
     }
+    for (const block of beside()) if (list.length < 12 && !list.some((item) => sameSign(item.sign, block.sign))) list.push({ sign: block.sign, html: besideHtml(block), words: statusWords(block.lines) })
     return list
 }
 

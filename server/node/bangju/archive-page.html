@@ -4794,6 +4794,11 @@
   $('folderViewToggle').addEventListener('click', () => { folderView = !folderView; try { localStorage.setItem('bangju.folderView', folderView ? '1' : '0'); } catch {} render(); });
   $('pickedTopToggle').addEventListener('click', () => { pickedTop = !pickedTop; try { localStorage.setItem('bangju.pickedTop', pickedTop ? '1' : '0'); } catch {} redraw(); });
   $('search').addEventListener('input', render);
+  // 간편 모드의 "상태창 찾기"에서 온 봇: 보관함 탭에서 그 이름으로 좁힌 채로 연다. (이름은 주소의 # 뒤에만 있어서 서버로 가지 않는다)
+  try {
+    const asked = new URLSearchParams(location.hash.slice(1)).get('find');
+    if (asked) { switchTab('archived'); $('search').value = asked; history.replaceState(history.state, '', location.pathname + location.search); }
+  } catch {}
   $('sort').addEventListener('change', () => { keepSort(); render(); });
   // 마지막으로 쓴 정렬과 방향으로 연다(없으면 목록의 첫째: 이름).
   try {

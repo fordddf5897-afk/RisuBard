@@ -50,6 +50,7 @@ start && seeded && check "t33 채팅에 값이 든 변수의 이름 알려 주�
 start && seeded && check "t34 대화를 저장한 직후에 보관해도 실패로 나오지 않기(서버 보관 사본이 없는 동안 크기를 묻지 않음)" node t34.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t35 작품의 대화마다 마지막 메시지를 한 번에 알려 주기(이름뿐인 대화에서도 저장 자료 전체를 읽지 않음, 읽기만 함)" node t35.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t37 앱을 여는 데 걸린 시간 모으기(14일, 숫자와 낱말만, 로그인, 백업에는 안 들어감)" node t37.cjs "$BASE" "$ROOT"; finish
+start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t38 상태창 찾기의 서버 쪽(쓰는 봇과 보관된 봇, 필요한 것만, 읽기만 함)" node t38.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -118,6 +119,7 @@ if [ -n "$CHROME" ]; then
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "옆 창의 + 버튼으로 모듈·플러그인 넣기: 파일에서, 새로 만들기, 폴더, 그만두기, 잘못된 파일, 같은 플러그인을 다시(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-add.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "옆 창 안에서 모듈 수정: 목록의 자리 그대로, 다섯 탭, 저장, 그림 뷰어·로어북 편집기와 Esc, 큰 창으로, 폰(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-panel-edit.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "상태창: 상태 탭, 앞 턴 넘겨 보기, 대화에서는 접기, 고르기, 없는 대화, 폰의 한 줄(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-status.cjs "$BASE" "$ROOT"; finish
+        start BANGJU_ARCHIVE_SETTLE=now && seeded && check "상태창 찾기: 쓰는 작품·보관함·모듈·플러그인 가려내기, 읽기만 하는지, 대화 배경과 플러그인의 칸에 있는 상태창(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-status-hunt.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "플러그인을 켜고 끌 때: 만들던 답이 끊기지 않는지, 끈 뒤에도 모델이 되는지, 연달아 끄기(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-plugin-switch.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "플러그인의 설정 · 권한: 계속 허용, 아니오, 막으면 정말 못 쓰는지, 묻기로 되돌리기, 업데이트 뒤, 설정값, 폰(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-permissions.cjs "$BASE" "$ROOT"; finish
         start BANGJU_ARCHIVE_SETTLE=now && seeded && check "저사양 모드: 흐림과 부드러운 움직임이 남지 않는지, 이 기기에만, 끄면 전과 같이(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-light.cjs "$BASE" "$ROOT"; finish

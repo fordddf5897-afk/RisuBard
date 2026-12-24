@@ -10,6 +10,7 @@
         NAMES_SHOWN, defaultNames, isCounted, namesLine, orderFound, scanModule, scanWork, summaryText, totalsOf, unreadLine, workLine,
         type ModuleVars, type VarCharacterLike, type VarModuleLike, type WorkVars,
     } from 'src/ts/easyMode/statusVars'
+    import { copyText } from 'src/ts/easyMode/copyText'
     import { askChatVars } from 'src/ts/easyMode/statusVarsAsk'
 
     const SLICE_MS = 12
@@ -81,30 +82,11 @@
     }
     onDestroy(() => { stopAsked = true })
 
-    // Copying works without https too (a NAS is often opened over plain http, where the browser's clipboard API is not there).
-    function copyTheOldWay(text: string): boolean {
-        const box = document.createElement('textarea')
-        box.value = text
-        box.setAttribute('readonly', '')
-        box.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
-        document.body.appendChild(box)
-        box.select()
-        let done = false
-        try { done = document.execCommand('copy') } catch { done = false }
-        box.remove()
-        return done
-    }
     async function copy() {
         if (!found) return
         const text = summaryText(found, modules, appDefaults, unread)
         copiedText = text
-        let done = false
-        try {
-            await navigator.clipboard.writeText(text)
-            done = true
-        } catch {
-            done = copyTheOldWay(text)
-        }
+        const done = await copyText(text)
         copyNote = done
             ? '복사했습니다. 아래가 복사한 글입니다. 숫자와 이름(작품·모듈·변수)만 들어 있고, 변수의 값은 들어 있지 않습니다.'
             : '이 브라우저에서는 자동으로 복사하지 못했습니다. 아래 글을 직접 골라 복사해 주세요. 숫자와 이름만 들어 있고, 변수의 값은 들어 있지 않습니다.'

@@ -26,6 +26,7 @@ const looks = require('./looks.cjs');
 const { createNames } = require('./names.cjs');
 const { createAddonArchive, AddonArchiveError } = require('./addon-archive.cjs');
 const { measureCard } = require('./measure.cjs');
+const { registerBangjuStatusRoutes } = require('./status-read.cjs');
 const appFolders = require('./app-folders.cjs');
 
 // 봇을 넣거나 지울 때 앱이 한 번에 서버로 보낼 수 있는 한도(server.cjs의 express.json 한도).
@@ -1094,6 +1095,12 @@ function registerBangjuArchiveRoutes(app, {
     // 봇의 이름은 그대로 두고, 화면에 같이 보여 줄 번역 이름을 봇 파일 밖(자료 폴더의 risubard/bangju-archive/names.json)에 따로 적는다.
     // 쓰는 봇과 보관된 봇에 똑같이 쓴다(봇 아이디로 적는다). 봇 파일과 앱의 자료는 읽지도 쓰지도 않는다.
     const names = createNames({ file: path.join(dataRoot, STORE_DIRECTORY, 'names.json'), copy: path.join(dataRoot, 'bangju', 'names.json'), logger });
+    // --- 상태창 찾기(status-read.cjs): 쓰는 봇과 보관된 봇에서 상태창을 그릴 만한 것을 모아 준다. 읽기만 한다.
+    registerBangjuStatusRoutes(app, { auth, archive, activeEntries, logger, activeFolders: () => {
+        // (only a bot of the list: the name of a folder is never taken from the request. The list is read once for all of them)
+        const listed = new Set((repository.loadSidebarIndex().characters || []).map(entry => entry?.id));
+        return id => (listed.has(id) ? path.join(dataRoot, repository.characterDirectoryPath(id)) : '');
+    } });
     // --- 플러그인 보관함(addon-archive.cjs): 앱에서 뺀 플러그인의 기록을 맡아 둔다. 앱에서 빼고 다시 넣는 일은 앱이 한다.
     const addons = createAddonArchive({ directory: path.join(dataRoot, STORE_DIRECTORY, 'addons'), olderDirectory: path.join(dataRoot, 'bangju', 'addons'), logger });
     const addonAnswer = (res, work) => {

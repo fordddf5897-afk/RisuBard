@@ -42,7 +42,7 @@
             <h3 class="min-w-0 flex-1 text-sm font-bold">상태창 고르기</h3>
             <button type="button" class="easy-status-act" data-easy-status-cancel onclick={() => { candidates = null }}>그만두기</button>
         </div>
-        <p class="mt-1 text-xs leading-relaxed text-textcolor2">마지막 답들에서 찾은 덩어리입니다. 상태창인 것을 골라 주세요. 이 작품에서는 다음부터 그것을 찾습니다.</p>
+        <p class="mt-1 text-xs leading-relaxed text-textcolor2">마지막 답들과 대화 배경, 플러그인의 칸에서 찾은 덩어리입니다. 상태창인 것을 골라 주세요. 이 작품에서는 다음부터 그것을 찾습니다.</p>
         <div class="mt-2 flex flex-wrap gap-2">
             <button type="button" class="easy-status-act" class:is-on={!choice.pick && !choice.off} data-easy-status-auto onclick={() => pick({ pick: undefined, off: undefined })}>저절로 찾기</button>
             <button type="button" class="easy-status-act" class:is-on={choice.off} data-easy-status-off onclick={() => pick({ pick: undefined, off: true })}>이 작품에서는 보지 않기</button>
@@ -53,15 +53,19 @@
                 <button type="button" class="easy-status-act mt-2" class:is-on={choice.pick && sameSign(choice.pick, candidate.sign)} data-easy-status-pick onclick={() => pick({ pick: candidate.sign, off: undefined })}>이것이 상태창</button>
             </div>
         {:else}
-            <p class="mt-4 text-sm text-textcolor2" data-easy-status-nothing>마지막 답들에 상태창으로 볼 만한 덩어리가 없습니다.</p>
+            <p class="mt-4 text-sm text-textcolor2" data-easy-status-nothing>상태창으로 볼 만한 덩어리가 없습니다.</p>
         {/each}
     {:else}
         {#if easyStatus.now}
             <EasyStatusView title="지금 상태" />
+            {#if easyStatus.now.sign.place}
+            <p class="mt-3 text-xs leading-relaxed text-textcolor2" data-easy-status-beside>{easyStatus.now.sign.place === 'panel' ? '플러그인이 입력칸 위에 늘 띄워 두는 것입니다.' : '작품이나 모듈이 대화 배경에 늘 깔아 두는 것입니다.'} 지금 것만 있고, 턴마다 남지는 않습니다.</p>
+            {:else}
             <div class="mt-4 flex items-center gap-3 rounded-lg border border-darkborderc px-3 py-2" data-easy-status-fold>
                 <span class="min-w-0 flex-1 text-sm">대화에서는 접기<span class="block text-xs text-textcolor2">이 작품의 대화 안에서는 한 줄로 접습니다. 글은 그대로입니다.</span></span>
                 <ShSwitch size="sm" checked={Boolean(choice.fold)} ariaLabel="대화에서는 접기" onCheckedChange={(on) => { void choose({ fold: on || undefined }) }} />
             </div>
+            {/if}
         {:else}
             <p class="text-sm leading-relaxed text-textcolor2" data-easy-status-none>{choice.off ? '이 작품에서는 상태창을 보지 않기로 했습니다.' : '이 대화에서는 상태창을 찾지 못했습니다. 있는데 못 찾은 것이면 아래에서 골라 주세요.'}</p>
         {/if}
