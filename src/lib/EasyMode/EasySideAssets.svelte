@@ -1,37 +1,56 @@
 <script lang="ts">
-    // 방주(g44, g45): 옆 창의 "이미지" 탭. 봇에 든 추가 에셋(그림·영상·소리)을 대화 옆에서 바로 본다(보기만 한다. 넣고 지우는 곳은 "작품" 탭의 "이미지 · 에셋").
+    // 방주(g44~g46): 옆 창의 "이미지" 탭. 이 작품에서 보이는 그림을 대화 옆에서 바로 본다(보기만 한다. 넣고 지우는 곳은 RisuBard의 화면).
+    //   어디에 든 것인지로 나눈다(g46): 캐릭터 이미지 · 감정 이미지 · 추가 에셋 · 지금 이 대화에 켜져 있는 모듈의 에셋.
     //   이름이 길고 앞부분이 같으면, 같은 부분은 묶음의 제목으로 한 번만 쓰고 그림 아래에는 다른 부분만 쓴다(sideAssets.ts의 groupSideAssets).
     //   늘어놓을 때는 서버가 줄여 둔 작은 그림을 받고(previews.ts), 누르면 원본을 크게 보여 준다. 화면에 들어온 만큼만 조금씩 그린다.
     import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, SearchIcon, XIcon } from '@lucide/svelte'
     import { getFileSrc } from 'src/ts/globalApi.svelte'
+    import { getModules } from 'src/ts/process/modules'
+    import type { character } from 'src/ts/storage/database.svelte'
+    import { DBState } from 'src/ts/stores.svelte'
     import { preview } from 'src/ts/easyMode/previews'
-    import { findSideAssets, firstOfGroups, groupSideAssets, sideAssetCounts, sideAssets, type SideAssetKind } from 'src/ts/easyMode/sideAssets'
+    import { findSideAssets, firstOfGroups, isClosedCard, SIDE_SOURCE_NAMES, sideAssetCounts, sideSections, sideSources, type SideAssetKind, type SideSourceKind } from 'src/ts/easyMode/sideAssets'
+    import { openEasyModuleEdit } from 'src/ts/easyMode/state.svelte'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
 
     interface Props {
-        /** The bot's `additionalAssets`. */
-        assets: unknown
+        bot: character
         onEdit: () => void
     }
-    let { assets, onEdit }: Props = $props()
+    let { bot, onEdit }: Props = $props()
 
-    const all = $derived(sideAssets(assets))
-    const counts = $derived(sideAssetCounts(all))
+    // the modules that are on in this chat, however they were turned on: the app's own answer
+    const modules = $derived(getModules({ character: bot, chat: bot.chats?.[bot.chatPage] }))
+    const sources = $derived(sideSources(bot, modules))
+    const places = $derived((Object.keys(SIDE_SOURCE_NAMES) as SideSourceKind[]).map((place) => ({ place, count: sources.filter((source) => source.kind === place).reduce((sum, source) => sum + source.assets.length, 0) })).filter((item) => item.count > 0))
+    /** '' = all of them. */
+    let pickedPlace = $state<SideSourceKind | ''>('')
+    const place = $derived(places.some((item) => item.place === pickedPlace) ? pickedPlace : '')
+    const chosen = $derived(place ? sources.filter((source) => source.kind === place) : sources)
+
+    const counts = $derived(sideAssetCounts(chosen.flatMap((source) => source.assets)))
     let picked = $state<SideAssetKind | ''>('')
     const kind = $derived(counts.some((item) => item.kind === picked) ? picked as SideAssetKind : counts[0]?.kind ?? 'picture')
     let typed = $state('')
-    const found = $derived(findSideAssets(all, kind, typed))
     let limit = $state(LIST_PAGE)
-    const groups = $derived(kind === 'picture' ? groupSideAssets(found) : [])
-    const drawn = $derived(firstOfGroups(groups, limit))
+    const sections = $derived(kind === 'picture' ? sideSections(chosen, typed) : [])
+    const drawn = $derived(firstOfGroups(sections, limit))
+    /** Sounds, videos and the rest: one under the other, with where each is kept. */
+    const rows = $derived(kind === 'picture' ? [] : chosen.flatMap((source) => findSideAssets(source.assets, kind, typed).map((asset) => ({ asset, source }))))
     /** The pictures in the order they stand on the screen, group by group: that is how they are turned over when one is large. */
-    const inOrder = $derived(groups.flatMap((group) => group.items.map((item) => item.asset)))
+    const inOrder = $derived(sections.flatMap((section) => section.items.map((item) => ({ asset: item.asset, source: section.source }))))
+    const foundCount = $derived(kind === 'picture' ? inOrder.length : rows.length)
     /** The place in `inOrder` of the picture that is open large; -1: none. */
     let large = $state(-1)
     const open = $derived(large >= 0 ? inOrder[large] ?? null : null)
 
-    function choose(next: SideAssetKind) { picked = next; limit = LIST_PAGE; large = -1 }
+    let listBox = $state<HTMLElement | null>(null)
+    function startOver() { limit = LIST_PAGE; large = -1; listBox?.scrollTo({ top: 0 }) }
+    function choosePlace(next: SideSourceKind | '') { pickedPlace = next; picked = ''; startOver() }
+    function choose(next: SideAssetKind) { picked = next; startOver() }
     function turn(step: -1 | 1) { if (inOrder[large + step]) large += step }
+    // (a module that only the persona carries is not in the list of modules, and cannot be opened there)
+    const canEdit = (id: string | undefined) => Boolean(id) && (DBState.db.modules ?? []).some((module) => module.id === id)
 
     // (at the very start of the key press: the side panel below must not take the same Esc)
     function onKeydown(event: KeyboardEvent) {
@@ -57,31 +76,51 @@
         <div class="flex items-center gap-1.5">
             <label class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-darkborderc px-2.5 py-1.5 text-sm">
                 <SearchIcon size={14} class="shrink-0 text-textcolor2" />
-                <input class="min-w-0 flex-1 bg-transparent outline-none" type="search" placeholder="이름으로 찾기" aria-label="추가 에셋을 이름으로 찾기" bind:value={typed} oninput={() => { limit = LIST_PAGE }} />
+                <input class="min-w-0 flex-1 bg-transparent outline-none" type="search" placeholder="이름으로 찾기" aria-label="이미지를 이름으로 찾기" bind:value={typed} oninput={startOver} />
             </label>
-            <button type="button" class="flex shrink-0 items-center gap-1 rounded-lg border border-darkborderc px-2.5 py-1.5 text-sm hover:border-borderc" data-easy-assets-edit onclick={onEdit}><PencilIcon size={14} />넣기 · 지우기</button>
+            <button type="button" class="flex shrink-0 items-center gap-1 rounded-lg border border-darkborderc px-2.5 py-1.5 text-sm hover:border-borderc" title="작품의 이미지와 에셋을 넣고 지우는 곳(작품 탭의 이미지 · 에셋)으로 갑니다" data-easy-assets-edit onclick={onEdit}><PencilIcon size={14} />넣기 · 지우기</button>
         </div>
-        {#if counts.length > 0}
+        {#if places.length > 1}
+            <div class="flex flex-wrap gap-1" role="group" aria-label="어디에 든 것인지">
+                <button type="button" class="easy-kind" class:is-on={!place} aria-pressed={!place} data-easy-assets-place="" onclick={() => choosePlace('')}>전체</button>
+                {#each places as item (item.place)}
+                    <button type="button" class="easy-kind" class:is-on={place === item.place} aria-pressed={place === item.place} data-easy-assets-place={item.place} onclick={() => choosePlace(item.place)}>{SIDE_SOURCE_NAMES[item.place]} {item.count}</button>
+                {/each}
+            </div>
+        {/if}
+        {#if counts.length > 1}
             <div class="flex flex-wrap gap-1" role="group" aria-label="종류">
                 {#each counts as item (item.kind)}
-                    <button type="button" class="easy-kind" class:is-on={kind === item.kind} aria-pressed={kind === item.kind} data-easy-assets-kind={item.kind} onclick={() => choose(item.kind)}>{item.name} {item.count}</button>
+                    <button type="button" class="easy-kind is-second" class:is-on={kind === item.kind} aria-pressed={kind === item.kind} data-easy-assets-kind={item.kind} onclick={() => choose(item.kind)}>{item.name} {item.count}</button>
                 {/each}
             </div>
         {/if}
     </div>
-    <div class="min-h-0 flex-1 overflow-y-auto p-2">
-        {#if all.length === 0}
-            <p class="p-3 text-sm text-textcolor2">이 작품에는 추가 에셋이 없어요.</p>
-        {:else if found.length === 0}
-            <p class="p-3 text-sm text-textcolor2">그런 이름의 에셋이 없어요.</p>
+    <div class="min-h-0 flex-1 overflow-y-auto p-2" data-easy-assets-list bind:this={listBox}>
+        {#if isClosedCard(bot)}
+            <p class="p-3 text-sm text-textcolor2" data-easy-assets-closed>만든 사람이 속을 볼 수 없게 해 둔 작품이에요. 작품의 이미지는 여기에도 나오지 않아요.</p>
+        {/if}
+        {#if sources.length === 0}
+            {#if !isClosedCard(bot)}<p class="p-3 text-sm text-textcolor2">볼 이미지가 없어요. 작품에 넣거나, 이미지가 든 모듈을 켜면 여기에 나와요.</p>{/if}
+        {:else if foundCount === 0}
+            <p class="p-3 text-sm text-textcolor2">그런 이름의 이미지가 없어요.</p>
         {:else if kind === 'picture'}
-            {#each drawn as group (group.head)}
-                {#if group.head || drawn.length > 1}
-                    <h4 class="easy-asset-head" data-easy-asset-head>{group.head || '그 밖'} <span class="text-textcolor2">{group.total}</span></h4>
+            {#each drawn as section (`${section.source.id}/${section.head}`)}
+                {#if section.opens}
+                    <div class="easy-asset-source" data-easy-asset-source={section.source.id}>
+                        {#if section.source.kind === 'module'}<span class="easy-asset-tag">모듈</span>{/if}
+                        <h3 class="min-w-0">{section.source.name} <span class="font-normal text-textcolor2">{section.sourceTotal}</span></h3>
+                        {#if canEdit(section.source.moduleId)}
+                            <button type="button" aria-label="{section.source.name} 모듈 수정" title="모듈 수정" data-easy-asset-module-edit onclick={() => openEasyModuleEdit(section.source.moduleId ?? '')}><PencilIcon size={13} /></button>
+                        {/if}
+                    </div>
+                {/if}
+                {#if section.head || !section.alone}
+                    <h4 class="easy-asset-head" data-easy-asset-head>{section.head || '그 밖'} <span class="font-normal text-textcolor2">{section.total}</span></h4>
                 {/if}
                 <div class="easy-asset-grid">
-                    {#each group.items as item, index (item.asset.at)}
-                        <button type="button" class="easy-asset" title={item.asset.name} aria-label={item.asset.name} data-easy-asset={item.asset.at} onclick={() => { large = group.from + index }}>
+                    {#each section.items as item, index (item.asset.key)}
+                        <button type="button" class="easy-asset" title={item.asset.name} aria-label={item.asset.name} data-easy-asset={item.asset.key} onclick={() => { large = section.from + index }}>
                             {#await getFileSrc(item.asset.path) then address}<img alt="" loading="lazy" use:preview={address} />{/await}
                             <span class="easy-asset-name">{item.label}</span>
                         </button>
@@ -90,9 +129,10 @@
             {/each}
         {:else}
             <ul class="flex flex-col gap-2">
-                {#each found.slice(0, limit) as asset (asset.at)}
-                    <li class="flex flex-col gap-1.5 rounded-lg border border-darkborderc p-2 text-sm" data-easy-asset={asset.at}>
+                {#each rows.slice(0, limit) as { asset, source } (asset.key)}
+                    <li class="flex flex-col gap-1.5 rounded-lg border border-darkborderc p-2 text-sm" data-easy-asset={asset.key}>
                         <span class="break-all">{asset.name}</span>
+                        {#if source.kind === 'module'}<span class="text-xs text-textcolor2">모듈: {source.name}</span>{/if}
                         {#if kind !== 'other'}
                             {#await getFileSrc(asset.path) then address}
                                 {#if kind === 'video'}
@@ -105,17 +145,17 @@
                 {/each}
             </ul>
         {/if}
-        {#if limit < found.length}
-            {#key limit}<div class="h-6" use:onVisible={() => { limit = nextLimit(limit, found.length) }}></div>{/key}
+        {#if limit < foundCount}
+            {#key limit}<div class="h-6" use:onVisible={() => { limit = nextLimit(limit, foundCount) }}></div>{/key}
         {/if}
     </div>
 </div>
 
 {#if open}
-    <div class="easy-asset-large" role="dialog" aria-modal="true" aria-label={open.name} tabindex="-1" data-easy-asset-large={open.at} use:overScreen>
+    <div class="easy-asset-large" role="dialog" aria-modal="true" aria-label={open.asset.name} tabindex="-1" data-easy-asset-large={open.asset.key} use:overScreen>
         <button type="button" class="absolute inset-0 cursor-default" aria-label="닫기" tabindex="-1" onclick={() => { large = -1 }}></button>
-        {#await getFileSrc(open.path) then address}<img alt={open.name} src={address} />{/await}
-        <p class="easy-asset-full" data-easy-asset-full>{open.name}</p>
+        {#await getFileSrc(open.asset.path) then address}<img alt={open.asset.name} src={address} />{/await}
+        <p class="easy-asset-full" data-easy-asset-full>{open.asset.name}<span class="block text-xs opacity-60">{open.source.kind === 'module' ? `모듈: ${open.source.name}` : open.source.name}</span></p>
         <div class="easy-asset-bar">
             <button type="button" aria-label="앞 그림" disabled={large === 0} data-easy-asset-turn="-1" onclick={() => turn(-1)}><ChevronLeftIcon size={20} /></button>
             <span class="min-w-0 flex-1 text-center text-sm opacity-60">{large + 1} / {inOrder.length}</span>
@@ -136,6 +176,52 @@
         background: var(--color-primary);
         color: var(--color-accenttext);
     }
+    /* 종류(그림 · 영상 · 소리)는 어디에 든 것인지 아래의 작은 갈래라서 덜 눈에 띄게 */
+    .easy-kind.is-second {
+        padding: 0.15rem 0.5rem;
+    }
+    .easy-kind.is-second.is-on {
+        background: var(--color-selected);
+        color: var(--color-textcolor);
+    }
+    /* 어디에 든 것인지: 줄을 그어 앞의 것과 나눈다 */
+    .easy-asset-source {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin: 1.25rem 0 0.5rem;
+        padding-top: 0.75rem;
+        border-top: 1px solid var(--color-darkborderc);
+        font-size: 0.9375rem;
+        font-weight: 700;
+        overflow-wrap: anywhere;
+    }
+    .easy-asset-source:first-child {
+        margin-top: 0;
+        padding-top: 0;
+        border-top: 0;
+    }
+    .easy-asset-source button {
+        display: grid;
+        width: 1.75rem;
+        height: 1.75rem;
+        flex-shrink: 0;
+        place-items: center;
+        border-radius: 999px;
+        color: var(--color-textcolor2);
+    }
+    .easy-asset-source button:hover {
+        background: var(--color-selected);
+        color: var(--color-textcolor);
+    }
+    .easy-asset-tag {
+        flex-shrink: 0;
+        padding: 0.05rem 0.45rem;
+        border-radius: 999px;
+        background: var(--color-selected);
+        font-size: 0.6875rem;
+        font-weight: 600;
+    }
     .easy-asset-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
@@ -155,7 +241,7 @@
         font-weight: 600;
         overflow-wrap: anywhere;
     }
-    .easy-asset-head:first-child {
+    .easy-asset-source + .easy-asset-head {
         margin-top: 0;
     }
     .easy-asset-name {

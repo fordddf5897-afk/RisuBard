@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findSideAssets, firstOfGroups, groupSideAssets, shortAssetName, sideAssetCounts, sideAssetKind, sideAssets } from './sideAssets'
+import { findSideAssets, firstOfGroups, groupSideAssets, shortAssetName, sideAssetCounts, sideAssetKind, sideAssets, sideSections, sideSources } from './sideAssets'
 
 describe('the additional assets in the side panel (g44)', () => {
     const raw = [['웃음 라비안', 'assets/a.png', 'png'], ['비 오는 거리', 'assets/b.webp', ''], ['주제곡', 'assets/c.mp3', 'mp3'], ['  ', 'assets/d', 'mp4'], ['글꼴', 'assets/e.woff2', 'woff2'], ['깨진 것'], null, ['빈 것', '', 'png']]
@@ -63,5 +63,35 @@ describe('long names of the pictures (g45)', () => {
         const groups = groupSideAssets(of('Ichigo-happy face', 'Ichigo-sad', 'Ichigo-angry', 'street at night', 'title'))
         expect(firstOfGroups(groups, 2).map((group) => [group.head, group.from, group.total, group.items.length])).toEqual([['Ichigo', 0, 3, 2]])
         expect(firstOfGroups(groups, 4).map((group) => [group.head, group.from, group.total, group.items.length])).toEqual([['Ichigo', 0, 3, 3], ['', 3, 2, 1]])
+    })
+})
+
+describe('where the pictures are kept (g46)', () => {
+    const bot = {
+        image: 'assets/main.png', ccAssets: [{ type: 'icon', uri: 'assets/main.png', name: 'main', ext: 'png' }, { type: 'icon', uri: 'assets/second.webp', name: '', ext: 'webp' }, null, { uri: 3 }],
+        emotionImages: [['웃음', 'assets/joy'], ['울음', 'assets/sad.png']], additionalAssets: [['거리', 'assets/street.png', 'png'], ['노래', 'assets/song.mp3', 'mp3']],
+    }
+    const told = (sources: ReturnType<typeof sideSources>) => sources.map((source) => `${source.id} ${source.name}: ${source.assets.map((asset) => asset.name).join(', ')}`)
+
+    it('the bot\'s own picture and icons, its emotions, its assets, then each module that is on', () => {
+        const sources = sideSources(bot, [{ id: 'm1', name: '옷장', assets: [['드레스', 'assets/dress.png', 'png']] }, null, { id: 'm2', name: '글만 있는 모듈' }, { id: 'm3', name: ' ', assets: [['모자', 'assets/hat.png', 'png']] }])
+        expect(told(sources)).toEqual(['face 캐릭터 이미지: 대표 이미지, 아이콘 2', 'emotion 감정 이미지: 웃음, 울음', 'extra 추가 에셋: 거리, 노래', 'module:m1 옷장: 드레스', 'module:m3 (이름 없음): 모자'])
+        expect(sources.flatMap((source) => source.assets).filter((asset) => asset.kind !== 'picture').map((asset) => asset.name)).toEqual(['노래'])
+        const keys = sources.flatMap((source) => source.assets.map((asset) => asset.key))
+        expect(new Set(keys).size).toBe(keys.length)
+    })
+
+    it('a card its maker closed shows nothing of its own, only the modules', () => {
+        expect(told(sideSources({ ...bot, license: 'private' }, [{ id: 'm1', name: '옷장', assets: [['드레스', 'assets/dress.png', 'png']] }]))).toEqual(['module:m1 옷장: 드레스'])
+        for (const nothing of [undefined, null, {}]) expect(sideSources(nothing, [])).toEqual([])
+    })
+
+    it('source by source, each with its name over its first group; a search leaves out what has no match', () => {
+        const sources = sideSources(bot, [{ id: 'm1', name: '옷장', assets: ['Ichigo_summer dress', 'Ichigo_winter coat', 'Ichigo_school', 'hat'].map((name) => [name, `assets/${name}.png`, 'png']) }])
+        const all = sideSections(sources, '')
+        expect(all.map((section) => `${section.opens ? section.source.name + ' ' + section.sourceTotal + ' / ' : ''}${section.head}: ${section.items.length}${section.alone ? '' : ' of more'}`)).toEqual([
+            '캐릭터 이미지 2 / : 2', '감정 이미지 2 / : 2', '추가 에셋 1 / : 1', '옷장 4 / Ichigo: 3 of more', ': 1 of more',
+        ])
+        expect(sideSections(sources, 'coat').map((section) => section.items.map((item) => item.asset.name))).toEqual([['Ichigo_winter coat']])
     })
 })

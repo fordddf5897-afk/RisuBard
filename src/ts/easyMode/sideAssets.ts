@@ -1,4 +1,5 @@
-// 방주(g44): 옆 창의 "이미지" 탭 — 봇에 든 추가 에셋을 종류별로 가르고, 이름으로 찾고, 긴 이름을 읽을 수 있게 나누는 계산만 하는 부분.
+// 방주(g44): 옆 창의 "이미지" 탭 — 어디에 든 것인지(캐릭터 이미지 · 감정 이미지 · 추가 에셋 · 켜진 모듈, g46)와 종류로 가르고,
+//   이름으로 찾고, 긴 이름을 읽을 수 있게 나누는 계산만 하는 부분.
 //   그리는 일은 src/lib/EasyMode/EasySideAssets.svelte. 값은 읽기만 한다(넣고 지우는 곳은 RisuBard의 "이미지 · 에셋").
 import { ASSET_VIEWER_IMAGE_EXTS } from 'src/ts/assetViewer.svelte'
 
@@ -13,8 +14,10 @@ export interface SideAsset {
     name: string
     path: string
     kind: SideAssetKind
-    /** Its place in the bot's own list (two may have the same name). */
+    /** Its place in its own list (two may have the same name). */
     at: number
+    /** One of a kind among all that the tab shows. */
+    key: string
 }
 
 /** The kind, from the extension kept with it, or (older data) from the end of its stored name. */
@@ -25,14 +28,69 @@ export function sideAssetKind(path: string, extension?: string): SideAssetKind {
     return SOUND.includes(ext) ? 'sound' : 'other'
 }
 
-/** The bot's additional assets, broken entries left out, in the bot's order. */
-export function sideAssets(raw: unknown): SideAsset[] {
+/** The assets of one list (a bot's or a module's), broken entries left out, in the list's order. */
+export function sideAssets(raw: unknown, from = 'extra'): SideAsset[] {
     if (!Array.isArray(raw)) return []
     return raw.flatMap((entry, at) => {
         if (!Array.isArray(entry) || typeof entry[1] !== 'string' || !entry[1]) return []
         const name = typeof entry[0] === 'string' && entry[0].trim() ? entry[0] : '이름 없음'
-        return [{ name, path: entry[1], kind: sideAssetKind(entry[1], typeof entry[2] === 'string' ? entry[2] : ''), at }]
+        return [{ name, path: entry[1], kind: sideAssetKind(entry[1], typeof entry[2] === 'string' ? entry[2] : ''), at, key: `${from}:${at}` }]
     })
+}
+
+// ---- 어디에 든 것인가 (g46) ----
+
+export type SideSourceKind = 'face' | 'emotion' | 'extra' | 'module'
+export interface SideSource {
+    kind: SideSourceKind
+    /** 'face', 'emotion', 'extra', or 'module:' and the module's id. */
+    id: string
+    /** What stands over its pictures. */
+    name: string
+    assets: SideAsset[]
+    /** Of a module: its id. */
+    moduleId?: string
+}
+/** The words on the buttons that choose among them. */
+export const SIDE_SOURCE_NAMES: Record<SideSourceKind, string> = { face: '캐릭터', emotion: '감정', extra: '추가 에셋', module: '모듈' }
+
+interface BotPictures {
+    image?: unknown
+    ccAssets?: unknown
+    emotionImages?: unknown
+    additionalAssets?: unknown
+    license?: unknown
+}
+interface ModulePictures {
+    id: string
+    name?: string
+    assets?: unknown
+}
+
+/** A card whose maker closed it: the app does not show what is inside, and neither does this tab. */
+export const isClosedCard = (bot: BotPictures | null | undefined): boolean => bot?.license === 'private'
+
+/**
+ * Everything there is to see for this bot, by where it is kept: the bot's own picture and its other icons, its emotion pictures,
+ * its additional assets, and the assets of each module that is on. What has nothing is left out.
+ */
+export function sideSources(bot: BotPictures | null | undefined, modules: readonly (ModulePictures | null | undefined)[]): SideSource[] {
+    const sources: SideSource[] = []
+    const put = (kind: SideSourceKind, id: string, name: string, assets: SideAsset[], moduleId?: string) => { if (assets.length) sources.push({ kind, id, name, assets, ...(moduleId ? { moduleId } : {}) }) }
+    if (bot && !isClosedCard(bot)) {
+        const faces: SideAsset[] = []
+        const face = (path: unknown, name: string) => {
+            if (typeof path !== 'string' || !path || faces.some((item) => item.path === path)) return
+            faces.push({ name, path, kind: 'picture', at: faces.length, key: `face:${faces.length}` })
+        }
+        face(bot.image, '대표 이미지')
+        for (const icon of Array.isArray(bot.ccAssets) ? bot.ccAssets as { uri?: unknown; name?: unknown }[] : []) face(icon?.uri, typeof icon?.name === 'string' && icon.name.trim() ? icon.name : `아이콘 ${faces.length + 1}`)
+        put('face', 'face', '캐릭터 이미지', faces)
+        put('emotion', 'emotion', '감정 이미지', sideAssets(bot.emotionImages, 'emotion').map((asset) => ({ ...asset, kind: 'picture' as const })))
+        put('extra', 'extra', '추가 에셋', sideAssets(bot.additionalAssets))
+    }
+    for (const module of modules) if (module?.id) put('module', `module:${module.id}`, module.name?.trim() || '(이름 없음)', sideAssets(module.assets, `module:${module.id}`), module.id)
+    return sources
 }
 
 /** How many there are of each kind; kinds without any are left out. */
@@ -117,8 +175,28 @@ export function groupSideAssets(assets: readonly SideAsset[]): SideAssetGroup[] 
     return rest.length ? [...groups, plain(rest)] : groups
 }
 
+/** A group under the source it is of. */
+export interface SideSection extends SideAssetGroup {
+    source: SideSource
+    /** The first group of its source: the source's name stands over it. */
+    opens: boolean
+    /** The only group of its source: it needs no name of its own when it has none. */
+    alone: boolean
+    /** How many of the source are shown in all. */
+    sourceTotal: number
+}
+
+/** The pictures of the sources that match what was typed, source by source and in them group by group. */
+export function sideSections(sources: readonly SideSource[], typed: string): SideSection[] {
+    return sources.flatMap((source) => {
+        const found = findSideAssets(source.assets, 'picture', typed)
+        const groups = groupSideAssets(found)
+        return groups.map((group, at) => ({ ...group, source, opens: at === 0, alone: groups.length === 1, sourceTotal: found.length }))
+    })
+}
+
 /** The first so many of the groups' items (the list is drawn a part at a time); empty groups are left out. */
-export function firstOfGroups(groups: readonly SideAssetGroup[], limit: number): (SideAssetGroup & { from: number; total: number })[] {
+export function firstOfGroups<T extends SideAssetGroup>(groups: readonly T[], limit: number): (T & { from: number; total: number })[] {
     let from = 0
     return groups.flatMap((group) => {
         const at = from

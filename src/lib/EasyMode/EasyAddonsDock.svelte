@@ -216,7 +216,7 @@
                 {#if chara}
                     <div class="flex min-h-0 flex-1 flex-col" style:padding-bottom="env(safe-area-inset-bottom)" data-easy-side-images {@attach () => { untrack(() => { filled = true }) }}>
                         {#key chara.chaId}
-                            <EasySideAssets assets={chara.additionalAssets} onEdit={() => { easyAddons.work = 1; choose('work') }} />
+                            <EasySideAssets bot={chara} onEdit={() => { easyAddons.work = 1; choose('work') }} />
                         {/key}
                     </div>
                 {/if}
