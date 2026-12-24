@@ -90,7 +90,9 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     for (const url of ['/bangju/archive', '/bangju/size', '/bangju/update']) {
         await open(url);
         const now = await until(() => shown('#main'), 15000);
-        entered.push(`${url}:${now === true && !(await shown('#login'))}:${await shown('#forgetDevice')}`);
+        // (the page is shown first and its list is read after that; the button comes once the list is there)
+        const forget = await until(() => shown('#forgetDevice'), 10000);
+        entered.push(`${url}:${now === true && !(await shown('#login'))}:${forget === true}`);
     }
     ok('after that the archive, size and update pages all open without the password in this browser', entered.join() === '/bangju/archive:true:true,/bangju/size:true:true,/bangju/update:true:true', entered.join());
     const typed = await page.evaluate(() => document.getElementById('password').value);
