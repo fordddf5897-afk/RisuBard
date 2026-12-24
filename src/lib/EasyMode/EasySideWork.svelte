@@ -36,7 +36,8 @@
     }
 </script>
 
-<div class="easy-quick-row shrink-0 border-b border-darkborderc p-2" role="group" aria-label="바로 열기" data-easy-side-quick>
+<div class="easy-quick-box shrink-0 border-b border-darkborderc p-2">
+<div class="easy-quick-row" role="group" aria-label="바로 열기" data-easy-side-quick>
     {#if bot?.type === 'character'}
         <button type="button" class="easy-quick" class:is-on={$risuBardGalleryOpen} aria-pressed={$risuBardGalleryOpen} data-easy-quick="gallery" onclick={toggleGallery}><ImagesIcon size={16} />갤러리</button>
     {/if}
@@ -45,6 +46,7 @@
         <button type="button" class="easy-quick" class:is-on={$readerBoardOpen} aria-pressed={$readerBoardOpen} data-easy-quick="board" onclick={toggleBoard}><MessagesSquareIcon size={16} />독자 게시판</button>
         <button type="button" class="easy-quick" class:is-on={easyAddons.assets} aria-pressed={easyAddons.assets} data-easy-quick="assets" onclick={() => { easyAddons.assets = !easyAddons.assets }}><FileImageIcon size={16} />추가 에셋</button>
     {/if}
+</div>
 </div>
 <div class="min-h-0 flex-1">
     {#if easyAddons.assets && bot?.type === 'character'}
@@ -60,10 +62,18 @@
 
 <style>
     /* 두 줄에 둘씩. 창을 넓게 끌면 한 줄에 넷. */
+    .easy-quick-box {
+        container-type: inline-size;
+    }
     .easy-quick-row {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(max(8rem, 24%), 1fr));
+        grid-template-columns: 1fr 1fr;
         gap: 0.4rem;
+    }
+    @container (min-width: 34rem) {
+        .easy-quick-row {
+            grid-template-columns: repeat(4, 1fr);
+        }
     }
     .easy-quick {
         display: flex;

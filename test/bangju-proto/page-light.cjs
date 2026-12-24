@@ -17,13 +17,13 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const marked = () => page.evaluate(() => document.documentElement.hasAttribute('data-bangju-light'));
     // what is still blurred or moves softly on the screen right now
     const heavy = () => page.evaluate(() => {
-        let blur = 0, soft = 0;
+        let blur = 0, soft = 0; const cards = [];
         for (const item of document.querySelectorAll('body *')) {
             const style = getComputedStyle(item);
-            if (style.backdropFilter && style.backdropFilter !== 'none') blur += 1;
+            if (style.backdropFilter && style.backdropFilter !== 'none') { blur += 1; if (item.closest('[data-easy-work-card]')) cards.push(item.innerText.trim()); }
             if (style.transitionDuration.split(',').some(part => parseFloat(part) > 0)) soft += 1;
         }
-        return { blur, soft };
+        return { blur, soft, cards };
     });
     const settings = async () => { await until(() => page.$('button[aria-label="간편 모드 설정"]'), 10000); await press('button[aria-label="간편 모드 설정"]'); return until(() => page.$('[data-easy-light] [role="switch"]'), 8000); };
     const flip = async () => { await page.$eval('[data-easy-light] [role="switch"]', item => { item.scrollIntoView(); item.click(); }); await sleep(300); };
@@ -57,6 +57,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const classic = await heavy();
     ok('the classic screens too', await marked() && !(await page.$('[data-easy-home]')) && !classic.blur && !classic.soft, JSON.stringify(classic));
 
+    // (a card may have got its "방금 대화" mark since, which is blurred as well: counted apart)
     // ---- 다른 기기(다른 브라우저)는 그대로, 끄면 전과 같이
     const other = await appPage(base);
     await other.open();
@@ -65,7 +66,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await app.shut(); await app.open();
     await settings(); await flip(); await shut();
     const back = await heavy();
-    ok('turned off, everything is as before', !(await marked()) && back.blur === usual.blur && back.soft > 0, `${JSON.stringify(usual)} → ${JSON.stringify(back)}`);
+    ok('turned off, everything is as before', !(await marked()) && back.blur - back.cards.length === usual.blur - usual.cards.length && usual.blur > usual.cards.length && back.soft > 0, `${JSON.stringify(usual)} → ${JSON.stringify(back)}`);
     const after = await names();
     ok('nothing of it is written in the saved data', after === before, after.split(',').filter(name => !before.split(',').includes(name)).join());
     ok('no page errors', errors.length === 0, errors.join(' | '));
