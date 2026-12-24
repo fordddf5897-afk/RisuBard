@@ -125,6 +125,9 @@ const message = (role, data, at) => ({ role, data, chatId: `m-${role}-${at}`, ti
     ok('다른 것 고르기: both are offered, and what is chosen is shown from then on', candidates.length === 2 && await until(async () => /^새 글 3개 좋아요 3$/.test(await box()), 5000), `${candidates.length} ${await box()}`);
     await send('또', `[폰|7]\n\n글.\n\n${state('학교', '낮', 12, '멍함')}`);
     ok('also in the next answer', await until(async () => /새 글 7개/.test(await box()), 15000), await box());
+    net.modelAnswer = `[폰|9]\n\n글.\n\n${state('학교', '낮', 12, '멍함')}`;
+    await page.evaluate(() => [...document.querySelectorAll('[data-easy-chat] .risu-chat')].flatMap(item => [...item.querySelectorAll('.button-icon-reroll')]).at(-1).click()); await app.answerYes();
+    ok('and when the same answer is written anew', await until(async () => /새 글 9개/.test(await box()), 15000), await box());
     await press('[data-easy-status-choose]'); await sleep(200); await press('[data-easy-status-off]'); await sleep(500);
     ok('이 작품에서는 보지 않기: it is gone', !(await page.$('[data-easy-side-status] [data-easy-status-box]')) && /보지 않기로/.test(await app.text('[data-easy-status-none]')));
     await press('[data-easy-status-choose]'); await sleep(200); await press('[data-easy-status-auto]');

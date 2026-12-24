@@ -13,7 +13,10 @@ export interface StatusSign {
     /** The tag, the classes and the outer style: the same each time when a script draws it. '' when that says nothing (a code box). */
     look: string
     keys: string[]
+    /** Not in an answer but beside the chat all the time: in its background, or in a box a plugin keeps over the input line. */
+    place?: StatusPlace
 }
+export type StatusPlace = 'back' | 'panel'
 export interface StatusBlock {
     /** The elements it is made of: one, or a few that stand one after the other (a heading and its list). */
     nodes: Element[]
@@ -124,7 +127,7 @@ const overlap = (a: readonly string[], b: readonly string[]): number => {
 }
 /** The same status window, as it stands in another answer. */
 export function sameSign(a: StatusSign, b: StatusSign): boolean {
-    if (a.kind !== b.kind) return false
+    if (a.kind !== b.kind || a.place !== b.place) return false
     if (a.look && a.look === b.look) return true
     return overlap(a.keys, b.keys) >= 0.5
 }
@@ -133,7 +136,8 @@ export function cleanSign(raw: unknown): StatusSign | undefined {
     if (!sign || typeof sign !== 'object' || !['box', 'code', 'table', 'text'].includes(String(sign.kind))) return undefined
     const keys = Array.isArray(sign.keys) ? sign.keys.filter((key): key is string => typeof key === 'string').slice(0, 24).map((key) => key.slice(0, 40)) : []
     const look = typeof sign.look === 'string' ? sign.look.slice(0, 600) : ''
-    return look || keys.length ? { kind: sign.kind as StatusKind, look, keys } : undefined
+    const place = sign.place === 'back' || sign.place === 'panel' ? { place: sign.place } : {}
+    return look || keys.length ? { kind: sign.kind as StatusKind, look, keys, ...place } : undefined
 }
 
 /** The labels by which it is known again: those before a colon when there are some, else all. */
@@ -249,6 +253,24 @@ export function findStatus(answers: readonly StatusAnswer[], chosen?: StatusSign
         }
     }
     return best ? newest(best.sign) : null
+}
+
+/** The boxes of a chat's background (what a module or the work puts behind the chat). */
+export const backBlocks = (root: Element): StatusBlock[] => statusBlocks(root).map((block) => ({ ...block, sign: { ...block.sign, place: 'back' } }))
+/** The whole box of a plugin is one block, known again by the plugin's name for it. */
+export function panelBlock(box: Element, id: string): StatusBlock | null {
+    const lines = linesOf([box])
+    return lines.join('').length < 3 ? null : { nodes: [box], sign: { kind: 'box', look: `panel|${id}`, keys: keysOf(lines), place: 'panel' }, lines, edge: true, score: 0 }
+}
+/** Of what stands beside the chat: the one that was chosen, or else the one most like a status window. It stands there once, so that it comes again says nothing. */
+export function findBeside(blocks: readonly StatusBlock[], chosen?: StatusSign, before?: StatusSign): StatusBlock | null {
+    if (chosen) return blocks.find((block) => sameSign(block.sign, chosen)) ?? null
+    let best: StatusBlock | null = null
+    for (const block of blocks) {
+        block.score = rate(block, []) + (before && sameSign(before, block.sign) ? 1 : 0)
+        if (block.score >= ENOUGH && (!best || block.score > best.score)) best = block
+    }
+    return best
 }
 
 /** One line that says what stands in it ("등대 아래 · 오후 7시 · 비"), without its title. */

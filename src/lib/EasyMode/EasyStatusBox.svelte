@@ -12,12 +12,21 @@
     }
     let { html, onButton }: Props = $props()
 
+    /** One that floats over the screen takes no room of its own, and this box would be flat: here it stands like the rest. */
+    function stand(node: HTMLElement, depth = 0) {
+        for (const part of node.children) {
+            if (!(part instanceof HTMLElement) || part.tagName === 'STYLE') continue
+            if (['fixed', 'absolute'].includes(getComputedStyle(part).position)) for (const [name, value] of [['position', 'relative'], ['inset', 'auto'], ['transform', 'none']]) part.style.setProperty(name, value, 'important')
+            if (depth < 3 && part.offsetHeight < 8) stand(part, depth + 1)
+        }
+    }
     function fill(node: HTMLElement, first: string) {
         const update = (next: string) => {
             node.innerHTML = next
             for (const loud of node.querySelectorAll('audio, video, iframe, script')) loud.remove()
             // (one the work keeps folded: here it is there to be seen)
             for (const folded of node.querySelectorAll<HTMLDetailsElement>(':scope > details')) folded.open = true
+            if (node.offsetHeight < 8) stand(node)
             for (const radio of node.querySelectorAll<HTMLInputElement>('input[type="radio"][name]')) radio.name = `${radio.name}~bangju`
         }
         update(first)
