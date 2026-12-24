@@ -51,7 +51,7 @@ start && seeded && check "t34 대화를 저장한 직후에 보관해도 실패�
 start && seeded && check "t35 작품의 대화마다 마지막 메시지를 한 번에 알려 주기(이름뿐인 대화에서도 저장 자료 전체를 읽지 않음, 읽기만 함)" node t35.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t37 앱을 여는 데 걸린 시간 모으기(14일, 숫자와 낱말만, 로그인, 백업에는 안 들어감)" node t37.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now && node seed2.cjs "$BASE" 60 > /dev/null && check "t39 낡은 화면의 저장: 봇을 옮기거나 폴더를 고친 뒤, 다시 등록해도·서버를 다시 켜도·옮기다 꺼져도 거절하고, 목록을 새로 받아 간 화면은 계속 저장되는지" node t39.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
-start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t40 보관된 봇의 그림: 같이 쓰던 봇을 지울 때, 가져오기를 되돌릴 때, 불러온 직후(그 사이에 서버가 다시 켜지거나 되돌려도), 완전히 지운 뒤" node t40.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
+start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t40 보관된 봇의 그림: 같이 쓰던 봇을 지울 때, 가져오기를 되돌릴 때, 앱이 하나씩 지워 달라고 할 때, 불러온 직후(그 사이에 서버가 다시 켜지거나 되돌려도), 완전히 지운 뒤" node t40.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t21 보관함에서 만든 폴더, 작은 표지" env BANGJU_ARCHIVE_SETTLE=now node t21.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t22 쓰는 봇의 폴더·앱 폴더 고치기, 휴지통" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t22.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
@@ -133,6 +133,7 @@ if [ -n "$CHROME" ]; then
         start && seeded && check "쓰는 작품의 이름으로 Realm에서 찾기, 앱 안의 업데이트 팝업(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-namefind.cjs "$BASE"; finish
         start && seeded && check "변수를 쓰는 작품 세기: 열어 보지 않은 채팅의 값, 이름만 복사, 읽기만 함(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-varcount.cjs "$BASE"; finish
         # (the server in its usual mode here: it tidies up after a move later, as on the NAS)
+        start && seeded && check "앱이 시작할 때의 그림 자동 정리: 보관된 봇의 그림은 남고, 정말 안 쓰는 그림은 다 지워지는지(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-autoclean.cjs "$BASE" "$ROOT"; finish
         start && seeded && check "낡은 화면과 멀쩡한 화면: 옮긴 뒤·서버를 다시 켠 뒤·새로고침한 탭·다른 기기는 저장되고, 옛 목록을 든 화면은 저장이 멈췄다는 창이 뜨는지(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-stale.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
         start && node seed2.cjs "$BASE" 60 > /dev/null && check "간편 홈의 네 버튼·카드 크기, 들어갈 때의 진행 표시, 간편 홈에서 보관함으로(실제 브라우저, 실제 앱)" env NODE_PATH="${PUPPETEER_DIR:-$WORK/browser}/node_modules" CHROME="$CHROME" node page-easy-home.cjs "$BASE" "$ROOT" 7995; finish
       else FAILED=$((FAILED + 1)); SUMMARY="$SUMMARY\n  실패  앱 짓기"; echo "=== 앱 짓기: 실패"; tail -30 "$WORK/build.log"; fi

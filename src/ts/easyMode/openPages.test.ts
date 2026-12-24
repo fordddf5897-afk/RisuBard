@@ -149,6 +149,11 @@ describe("the lines in RisuBard's server.cjs", () => {
         expect(calls).toHaveLength(2)
         for (const call of calls) expect(call).toContain('candidates: bangjuArchive.unneededAssets(')
         expect(server).toContain('for (const name of bangjuArchive.referencedAssets()) referencedAssets.add(name);')
+        // one picture at a time (the app's own cleanup when it starts): after the check of what is in use, before anything is deleted
+        const remove = server.slice(server.indexOf("app.get('/api/remove'"))
+        const line = remove.indexOf('if (!bangjuArchive.unneededAssets([basename]).length) return void res.send({ success: true });')
+        expect(line).toBeGreaterThan(remove.indexOf("code: 'ASSET_REFERENCED'"))
+        expect(line).toBeLessThan(remove.indexOf('kvDel('))
         // while the server starts, `bangjuArchive` does not exist yet: asking it throws, and the pictures stay
         expect(server).toMatch(/try \{\s+const cleanup = reclaimDeletedCharacterAssets\(\{\s+candidates: bangjuArchive\.unneededAssets\(result\.deletedAssetCandidates\)[\s\S]{0,700}?\} catch \{\s+logger\.warn/)
     })

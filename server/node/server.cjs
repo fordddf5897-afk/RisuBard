@@ -4618,6 +4618,7 @@ app.get('/api/remove', async (req, res, next) => {
                     res.status(409).json({ error: 'Asset is still referenced by current data', code: 'ASSET_REFERENCED', key });
                     return;
                 }
+                if (!bangjuArchive.unneededAssets([basename]).length) return void res.send({ success: true }); // bangju: 보관된 봇의 그림은 남긴다(앱의 자동 정리가 거절당하면 거기서 멈추므로, 지웠다고 답하고 넘어간다)
             }
             if (key.startsWith('inlay/')) {
                 const id = key.slice('inlay/'.length)

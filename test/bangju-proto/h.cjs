@@ -1,6 +1,7 @@
 'use strict';
 // Test helpers for the archive prototype. Talks to a locally running server over HTTP
 // the way the browser does (login, session, database read/write, patch).
+const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const REPO = process.env.REPO || path.resolve(__dirname, '../..');
@@ -175,6 +176,15 @@ function fakeDb(count, options = {}) {
     };
 }
 
+// Pictures lost from the app's own store while the archive still has its own names for them (an earlier version, or something outside
+// the app, could do that). The server no longer lets the app delete an archived bot's pictures, so the archive is put out of sight meanwhile.
+async function loseFromStore(root, api, keys) {
+    const store = path.join(root, 'risubard/bangju-archive');
+    fs.renameSync(store, `${store}.away`);
+    try { for (const key of keys) await api.remove(key); }
+    finally { fs.renameSync(`${store}.away`, store); }
+}
+
 const serverHash = db => createCachedHash()(normalizeJSON(db)).toString(16);
 
-module.exports = { client, fakeDb, fakeCharacter, filler, hex, DB_KEY, serverHash, decodeRisuSave, encodeRisuSaveLegacyBuffer, normalizeJSON };
+module.exports = { loseFromStore, client, fakeDb, fakeCharacter, filler, hex, DB_KEY, serverHash, decodeRisuSave, encodeRisuSaveLegacyBuffer, normalizeJSON };

@@ -2,7 +2,7 @@
 // Interrupted moves: the server stops between steps. Files are arranged by hand while the server is
 // down, exactly as each interruption would leave them, then the server is started again.
 const fs = require('node:fs'); const path = require('node:path'); const { execSync } = require('node:child_process');
-const { client } = require('./h.cjs');
+const { loseFromStore, client } = require('./h.cjs');
 const [base, root, port, log] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const stop = () => execSync(`${path.join(__dirname, "stop.sh")} ${port} 9`, { stdio: "pipe" });
@@ -52,8 +52,8 @@ const keys = () => Object.keys(JSON.parse(fs.readFileSync(path.join(root, 'kv/ma
     const arch = await tab.post('/api/bangju/archive/move', { ids: [c.id], direction: 'archive' });
     tab = await client(base).login(); await tab.readDb();
     const keptRoot = path.join(archiveRoot, 'assets');
-    // Something deletes the archived bot's images from the app's store (the app's own cleanup no longer does).
-    for (const name of fs.readdirSync(path.join(keptRoot, c.id))) await tab.remove(`assets/${name}`);
+    // The archived bot's images are lost from the app's store (the app itself cannot delete them any more).
+    await loseFromStore(root, tab, fs.readdirSync(path.join(keptRoot, c.id)).map(name => `assets/${name}`));
     ok('setup: Bot 0009 archived and its images cleaned out of assets/', arch.json?.moved?.length === 1 && !keys().includes('assets/bot9.png') && fs.existsSync(path.join(keptRoot, c.id, 'bot9.png')));
     stop();
     fs.renameSync(path.join(storeRoot, 'characters', c.id), path.join(root, 'characters', c.id));

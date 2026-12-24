@@ -1,7 +1,7 @@
 'use strict';
 // Image protection: archive bots, run the app's image cleanup, restore, and fetch the images again.
 const fs = require('node:fs'); const path = require('node:path');
-const { client } = require('./h.cjs');
+const { loseFromStore, client } = require('./h.cjs');
 const [base, root] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const note = (label, detail) => console.log(`NOTE  ${label}  — ${detail}`);
@@ -33,8 +33,13 @@ const keys = () => { const m = JSON.parse(fs.readFileSync(path.join(root, 'kv/ma
     const keptRoot = path.join(root, 'bangju/archive/assets');
     const kept = fs.readdirSync(keptRoot).flatMap(id => fs.readdirSync(path.join(keptRoot, id)));
     ok('the archive also keeps its own name for all 8 images', kept.length === 8, kept.map(name => name.length > 20 ? name.slice(0, 8) + '….png' : name).join(', '));
-    // 2) The safety net: some other path deletes the images anyway (here the app's plain "remove this file" call).
-    for (const name of kept) await tab.remove(`assets/${name}`);
+    // 2) The app's plain "remove this file" call (its own cleanup at start uses it) does not take them either.
+    const asked = [];
+    for (const name of kept) asked.push((await tab.remove(`assets/${name}`)).status);
+    const k1 = keys();
+    ok('asked to remove them one by one, the server goes on without removing them', asked.every(status => status === 200) && before.every(key => k1.includes(key)) && storeFiles().length === 1, `${asked.join()}; in assets/: ${k1.filter(x => x.startsWith('assets/')).length} of ${before.length}`);
+    // 3) The safety net: they are lost from the app's store anyway.
+    await loseFromStore(root, tab, kept.map(name => `assets/${name}`));
     const k2 = keys();
     ok('another deleter removed them from the app\'s store', !k2.includes('assets/bot3.png') && !k2.includes('assets/chatonly-12.png') && storeFiles().length === 0,
         `left in assets/: ${k2.filter(x => x.startsWith('assets/')).join(', ')}; asset-store files: ${storeFiles().length}`);

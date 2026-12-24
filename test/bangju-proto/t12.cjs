@@ -2,7 +2,7 @@
 // B3 화면이 쓰는 서버 쪽: 목록의 태그·표지·마지막 대화 날짜, 표지 그림 주소, 예전 보관분의 목록 정보 채우기.
 // 서버는 바로 정리 방식(BANGJU_ARCHIVE_SETTLE=now)으로 켠다. seed2 자료.
 const fs = require('node:fs'); const path = require('node:path');
-const { client, serverHash } = require('./h.cjs');
+const { loseFromStore, client, serverHash } = require('./h.cjs');
 const [base, root] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 (async () => {
@@ -31,8 +31,8 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
 
     const moved = await tab.post('/api/bangju/archive/move', { ids: [bot3.id], direction: 'archive' });
     tab = await client(base).login(); await tab.readDb();
-    // Something deletes the image from the app's own store (the app's cleanup itself now leaves it alone).
-    await tab.remove('assets/bot3.png');
+    // The image is lost from the app's own store (the app itself cannot delete it any more).
+    await loseFromStore(root, tab, ['assets/bot3.png']);
     const list1 = (await tab.get('/api/bangju/archive')).json;
     const archived = list1.archived.find(c => c.id === bot3.id);
     ok('the archived bot keeps tags, cover flag and last-chat date in the list', moved.json.moved.length === 1 && archived && archived.hasCover === true
