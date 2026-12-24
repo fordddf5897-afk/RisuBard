@@ -31,7 +31,7 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
         await page.click('#loginButton');
         return until(() => shown('#main'), 20000);
     };
-    const cookies = async () => (await page.cookies(base)).filter(cookie => cookie.name === 'risu-session');
+    const cookies = async () => (await page.cookies(base)).filter(cookie => cookie.name === `risu-session-${new URL(base).port}`);
 
     // 1. the box, off at first; signing in without it leaves nothing behind
     await open('/bangju/archive');
