@@ -71,7 +71,7 @@ function isDirectory(target) {
 // (cover, emotion images, added assets ...). Names that merely appear inside text or chat
 // messages are searched for too, but when no file exists under such a name nothing is missing:
 // it was never a stored picture.
-function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetReferences, collectDeclaredReferences, collectNestedReferences, toStableId, kv }) {
+function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetReferences, collectDeclaredReferences, collectNestedReferences, toStableId, kv, logger }) {
     const root = path.resolve(dataRoot);
     const archiveRoot = path.join(root, ARCHIVE_DIRECTORY);
     const storeRoot = path.join(root, STORE_DIRECTORY);
@@ -476,7 +476,8 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     // `onProgress({ done, total, name })` after each bot; `pause()` lets other
     // requests (such as the progress display) be answered between bots.
     // `orderOf(chaId)`: where the bot sits in the app's folder list ({ folderId, folderName, index } or { index }).
-    async function move({ ids, direction, sidebarOf, orderOf, onProgress, pause }) {
+    // `beforeFirst()`: called once, when there is something to move and before anything has moved. When it throws, nothing moves.
+    async function move({ ids, direction, sidebarOf, orderOf, onProgress, pause, beforeFirst }) {
         if (direction !== 'archive' && direction !== 'restore') throw new Error('direction must be archive or restore');
         if (!Array.isArray(ids) || ids.some(id => !validId(id))) throw new Error('Invalid bot ID');
         const unique = [...new Set(ids)];
@@ -509,6 +510,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         }
         if (!plan.length) return { moved: [], failed, restoredSidebar: [], restoredOrder: [], assets: { protected: 0, missing: 0, unmatched: 0, copied: 0, inFolder: 0, inModule: 0, viaApp: 0, returned: 0 }, missing: [], mentions: [] };
 
+        if (beforeFirst) beforeFirst();
         fs.mkdirSync(archivedCharacters, { recursive: true });
         fs.mkdirSync(activeCharacters, { recursive: true });
         atomicWriteJson(journalPath, {
@@ -554,7 +556,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
                         details.missing = kept.missing;
                         if (missingReport.length < 200) missingReport.push({ id: entry.id, name: shownName, count: kept.missing.length, examples: kept.missing.slice(0, 5), why: kept.why });
                     }
-                }
+                } else keepPictureList(entry);
                 fs.renameSync(entry.from, entry.to);
                 if (direction === 'archive') {
                     characters.push({
@@ -576,7 +578,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
                         if (removed.sidebar) restoredSidebar.push({ position: removed.position ?? Infinity, entry: removed.sidebar });
                         if (removed.order && removed.chaId) restoredOrder.push({ chaId: removed.chaId, order: removed.order });
                     }
-                    fs.rmSync(path.join(referencesRoot, `${entry.id}.json`), { force: true });
+                    // (its picture list stays until releaseRestored)
                     assetTotals.returned += returnAssets(entry.id).returned;
                 }
                 moved.push(entry.id);
@@ -708,19 +710,45 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         return fs.existsSync(file) ? file : null;
     }
 
-    // Asset file names that archived bots still need. The app's image cleanup adds
-    // these to "in use" (one line in server.cjs), so archived bots keep their images
-    // in the app's own store and in its backups. Read once per change of the archive.
+    // 방금 불러온 봇: 폴더는 앱으로 돌아갔지만, 서버가 목록을 다시 읽기 전까지 앱은 그 봇을 모른다. 그 사이의 그림 정리가
+    // 그 봇의 그림을 "안 쓰는 그림"으로 보지 않도록, 그림 목록(references)을 그때까지 남겨 둔다. 파일로 남으므로 그 사이에
+    // 서버가 다시 켜져도 지켜진다. 서버가 다시 읽은 뒤 archive-routes가 releaseRestored로 치운다.
+    function restoredNotRead(listed = new Set(reconcileIndex().characters.concat(reconcileTrash().characters).map(entry => entry.id))) {
+        let names = [];
+        try { names = fs.readdirSync(referencesRoot); } catch { return []; } // nothing archived yet
+        return names.filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length)).filter(id => validId(id) && !listed.has(id)).sort();
+    }
+    // Before a bot goes back: its picture list has to be there (one that is missing or damaged is read again from the bot's files).
+    // It never stands in the way of the restore itself.
+    function keepPictureList({ id, from, folderName }) {
+        const file = path.join(referencesRoot, `${id}.json`);
+        try { if (Array.isArray(readJson(file)?.assets)) return; } catch { /* damaged: written again */ }
+        try { atomicWriteJson(file, { schemaVersion: 1, assets: summarize(from, folderName).assets }); }
+        catch (error) { logger?.warn?.(`[Bangju archive] The picture list of ${folderName} could not be made again`, error?.message || error); }
+    }
+    function releaseRestored() {
+        // A folder that cannot be read is in no list, and its picture list would look like a restored bot's: then none is let go.
+        if (archivedFolders().length !== reconcileIndex().characters.length || trashedFolders().length !== reconcileTrash().characters.length) return 0;
+        const ids = restoredNotRead();
+        for (const id of ids) fs.rmSync(path.join(referencesRoot, `${id}.json`), { force: true });
+        return ids.length;
+    }
+
+    // Asset file names that archived bots still need. The app's image cleanups leave these out
+    // (lines in server.cjs), so archived bots keep their images in the app's own store and in
+    // its backups. Read once per change of the archive.
     let referenced = null;
     let referencedTimer = null;
     function referencedAssets() {
         const index = reconcileIndex();
         // 휴지통에 있는 봇의 그림도 지킨다(되살리면 그림까지 돌아와야 한다). 완전히 지울 때 풀린다.
         const trash = reconcileTrash();
-        const stamp = `${index.updatedAt}:${index.characters.length}:${trash.updatedAt}:${trash.characters.length}`;
+        const listed = index.characters.concat(trash.characters);
+        const restored = restoredNotRead(new Set(listed.map(entry => entry.id)));
+        const stamp = `${index.updatedAt}:${index.characters.length}:${trash.updatedAt}:${trash.characters.length}:${restored.join()}`;
         if (referenced?.stamp === stamp) return referenced.names;
         const names = new Set();
-        for (const entry of index.characters.concat(trash.characters)) {
+        for (const entry of listed.concat(restored.map(id => ({ id })))) {
             const references = readJson(path.join(referencesRoot, `${entry.id}.json`));
             // A bot whose list is unreadable would lose its protection silently: refuse instead.
             if (!Array.isArray(references?.assets)) throw new Error(`Archive image list is missing for ${entry.name || entry.id}`);
@@ -736,6 +764,17 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     // For displays that only count: never fails.
     function referencedAssetsOrEmpty() {
         try { return referencedAssets(); } catch { return new Set(); }
+    }
+    // Of the pictures the app is about to delete, those no archived bot needs.
+    // When that cannot be told, none may go: a picture kept too long can still be cleaned up later, a deleted one cannot come back.
+    function unneededAssets(names) {
+        let needed;
+        try { needed = referencedAssets(); }
+        catch (error) {
+            logger?.warn?.('[Bangju archive] The picture lists could not be read; no picture is deleted', error?.message || error);
+            return [];
+        }
+        return names.filter(name => !needed.has(name));
     }
 
     // --- 보관된 봇 고치기: 태그, 그리고 불러올 때 들어갈 폴더 ---
@@ -1019,7 +1058,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
     // --- 휴지통: 보관된 봇 지우기 ---
     // 지운 봇은 바로 없어지지 않는다. 봇 폴더를 보관함 안의 휴지통(trash/characters)으로 옮기고, 목록에서 휴지통 목록으로 옮긴다.
     // 봇의 파일은 한 글자도 바꾸지 않고, 그림 보호 목록(references)도 그대로 둔다: 되살리면 채팅과 그림까지 그대로 돌아온다.
-    // "완전히 지우기"에서만 봇 폴더와 그림 보호 목록을 지운다(그 봇만 쓰던 그림은 그 뒤 앱의 안 쓰는 그림 정리에서 지워질 수 있다).
+    // "완전히 지우기"에서만 봇 폴더와 그림 보호 목록과 그림 이름표를 지운다(그 봇만 쓰던 그림은 그 뒤 앱의 안 쓰는 그림 정리에서 지워질 수 있다).
     const trashRoot = path.join(storeRoot, 'trash');
     const trashCharacters = path.join(trashRoot, 'characters');
     const trashIndexPath = path.join(trashRoot, 'index.json');
@@ -1027,13 +1066,15 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
         fs.mkdirSync(trashRoot, { recursive: true });
         atomicWriteJson(trashIndexPath, { schemaVersion: 1, updatedAt: Date.now(), characters });
     };
+    function trashedFolders() {
+        try { return fs.readdirSync(trashCharacters, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { return []; } // no trash yet
+    }
     // The trash list, made to match the folders that are really there (like reconcileIndex does for the archive):
     // an entry without its folder is dropped, and a folder without an entry (a stop between the two steps) is listed again.
     function reconcileTrash() {
         const stored = readJson(trashIndexPath);
         const listed = Array.isArray(stored?.characters) ? stored.characters.filter(entry => validId(entry?.id) && typeof entry.directory === 'string') : [];
-        let folders = [];
-        try { folders = fs.readdirSync(trashCharacters, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name); } catch { /* no trash yet */ }
+        const folders = trashedFolders();
         const present = new Set(folders);
         const kept = listed.filter(entry => present.has(entry.directory));
         const known = new Set(kept.map(entry => entry.directory));
@@ -1114,9 +1155,13 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
                 const folder = inside(trashCharacters, path.join(trashCharacters, entry.directory));
                 fs.rmSync(folder, { recursive: true, force: true });
                 // Only now is its picture list let go, and only if no other listed bot shares the id.
-                if (!reconcileIndex().characters.some(other => other.id === id)) fs.rmSync(path.join(referencesRoot, `${id}.json`), { force: true });
+                const shared = reconcileIndex().characters.some(other => other.id === id);
+                if (!shared) fs.rmSync(path.join(referencesRoot, `${id}.json`), { force: true });
                 trash.splice(at, 1);
                 saveTrash(trash);
+                // And the archive's own names for its pictures. One the app's store no longer has is put back there first: whether
+                // anything else uses it is for the app's cleanup to say. (When this fails, the next start does the same.)
+                if (!shared) { try { returnAssets(id); } catch { /* left for the next start */ } }
                 bytes += entry.cardBytes || 0;
                 purged.push({ id, name: entry.name || entry.directory });
             } catch (error) {
@@ -1129,7 +1174,7 @@ function createBangjuArchive({ dataRoot, resolveActiveDirectory, collectAssetRef
 
     return {
         archiveRoot, storeRoot, listArchived, listFacts, archivedCoverPath, archivedCardFile, unprotectedCount, move, recover, recheck,
-        pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty,
+        pendingBatch, clearPendingBatch, referencedAssets, referencedAssetsOrEmpty, unneededAssets, restoredNotRead, releaseRestored,
         editTags, undoTags, fullTags, setOrder, undoOrder,
         madeFolders, createFolder, renameFolder, deleteFolder, forgetFolders, clearFolder,
         editMakers, undoMakers,

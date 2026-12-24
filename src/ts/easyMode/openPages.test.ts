@@ -1,0 +1,155 @@
+// 열린 화면의 장부(server/node/bangju/open-pages.cjs, g52): RisuBard의 저장 잠금을 싼 것이 낡은 화면만 막는지.
+// 실제 서버와 실제 앱에서는 test/bangju-proto의 t39.cjs와 page-stale.cjs가 본다.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+
+interface Lock {
+    register: (id: unknown) => void
+    checkWrite: (id: unknown, userActive?: boolean) => { ok: boolean; tookOver?: boolean; passive?: boolean }
+    peek: (id: unknown) => string
+    revokeAll: (options?: { strict?: boolean }) => void
+    activeId: () => string | null
+}
+const require = createRequire(import.meta.url)
+const { createSessionLock } = require('../../../server/node/session-lock.cjs') as { createSessionLock: (options: { now: () => number }) => Lock }
+const { guardOpenPages, MAX_PAGES } = require('../../../server/node/bangju/open-pages.cjs') as {
+    guardOpenPages: (lock: Lock, options: { dataRoot: string; now: () => number }) => Lock & { loaded: (id: unknown) => void }
+    MAX_PAGES: number
+}
+
+let root = ''
+let time = 1000
+const now = () => ++time
+const file = () => join(root, 'bangju', 'open-pages.json')
+// Starting the server: the lock forgets, the record does not.
+const start = () => guardOpenPages(createSessionLock({ now }), { dataRoot: root, now })
+const open = (server: ReturnType<typeof start>, id: string) => { server.register(id); server.loaded(id) }
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'open-pages-')) })
+afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+
+describe('the pages that may save', () => {
+    test('a page that was open when the list changed cannot save, whatever it does; one that took the new list can', () => {
+        let server = start()
+        open(server, 'old')
+        expect(server.checkWrite('old', true).ok).toBe(true)
+        server.revokeAll({ strict: true })
+        open(server, 'new')
+        for (let round = 0; round < 2; round++) {
+            server.register('old')
+            expect(server.checkWrite('old', true)).toEqual({ ok: false })
+            expect(server.peek('old')).toBe('stale')
+            expect(server.checkWrite('new', true).ok).toBe(true)
+            expect(server.peek('new')).toBe('active')
+            server = start()
+        }
+        // the same tab, loaded again
+        open(server, 'old')
+        expect(server.checkWrite('old', true).ok).toBe(true)
+    })
+
+    test('registering does not hand the lock to a stale page after a restart', () => {
+        const before = start()
+        before.revokeAll()
+        before.loaded('new')
+        const server = start()
+        server.register('old')
+        expect(server.activeId()).toBe(null)
+        expect(server.checkWrite('new', false).ok).toBe(true)
+        expect(server.activeId()).toBe('new')
+    })
+
+    test('it is written down before revokeAll answers, and when that fails nothing changes', () => {
+        const server = start()
+        server.revokeAll({ strict: true })
+        open(server, 'page')
+        expect(JSON.parse(readFileSync(file(), 'utf8'))).toMatchObject({ schemaVersion: 1, pages: ['page'] })
+        server.revokeAll({ strict: true })
+        expect(JSON.parse(readFileSync(file(), 'utf8')).pages).toEqual([])
+        open(server, 'page')
+        rmSync(file())
+        mkdirSync(join(file(), 'in the way'), { recursive: true })
+        expect(() => server.revokeAll({ strict: true })).toThrow('open-pages.json')
+        expect(server.checkWrite('page', true).ok).toBe(true)
+        // RisuBard's own use of it (an account import) goes on, and the page is refused
+        server.revokeAll()
+        expect(server.checkWrite('page', true).ok).toBe(false)
+    })
+
+    test('a missing or damaged record means that every page has to load once', () => {
+        const first = start()
+        first.revokeAll()
+        first.loaded('page')
+        for (const spoil of [() => rmSync(file()), () => writeFileSync(file(), '{"schemaVersion":1,"chan'), () => writeFileSync(file(), '{"schemaVersion":2,"changedAt":1,"pages":[]}'), () => writeFileSync(file(), '{"schemaVersion":1,"changedAt":-1,"pages":[]}')]) {
+            spoil()
+            const server = start()
+            expect(server.peek('page')).toBe('stale')
+            expect(server.checkWrite('page', true).ok).toBe(false)
+            // it stays that way at the next start, until the page has loaded
+            expect(start().checkWrite('page', true).ok).toBe(false)
+            open(server, 'page')
+            expect(server.checkWrite('page', true).ok).toBe(true)
+            expect(start().checkWrite('page', true).ok).toBe(true)
+        }
+    })
+
+    test('a data folder that never held anything of ours works as RisuBard alone does, also after a restart', () => {
+        const server = start()
+        server.register('a')
+        expect(server.checkWrite('a', true).ok).toBe(true)
+        expect(existsSync(file())).toBe(true)
+        expect(start().checkWrite('b', true).ok).toBe(true)
+        // one that holds the archive does not count as new
+        rmSync(join(root, 'bangju'), { recursive: true })
+        mkdirSync(join(root, 'risubard', 'bangju-archive'), { recursive: true })
+        expect(start().checkWrite('b', true).ok).toBe(false)
+    })
+
+    test('the rules of the lock itself stay: the device in use is not pushed aside by a page that only opens', () => {
+        const server = start()
+        server.revokeAll()
+        open(server, 'pc')
+        expect(server.checkWrite('pc', true)).toMatchObject({ ok: true })
+        open(server, 'phone')
+        expect(server.peek('phone')).toBe('fresh')
+        expect(server.checkWrite('phone', false)).toEqual({ ok: true, passive: true })
+        expect(server.activeId()).toBe('pc')
+        expect(server.checkWrite('phone', true)).toEqual({ ok: true, tookOver: true })
+        expect(server.checkWrite('pc', true)).toEqual({ ok: false })
+        expect(server.checkWrite('', true)).toEqual({ ok: true })
+        expect(server.checkWrite(undefined, true)).toEqual({ ok: true })
+    })
+
+    test('only so many pages are remembered; the ones that loaded first are forgotten first', () => {
+        const server = start()
+        server.revokeAll()
+        for (let at = 0; at <= MAX_PAGES; at++) server.loaded(`page-${at}`)
+        const { pages } = JSON.parse(readFileSync(file(), 'utf8')) as { pages: string[] }
+        expect(pages).toHaveLength(MAX_PAGES)
+        expect([pages[0], pages.at(-1)]).toEqual(['page-1', `page-${MAX_PAGES}`])
+        expect(start().checkWrite('page-0', true).ok).toBe(false)
+        expect(start().checkWrite('page-1', true).ok).toBe(true)
+    })
+})
+
+// 합치다가 이 줄들이 빠지면 말없이 전처럼 된다.
+describe("the lines in RisuBard's server.cjs", () => {
+    const server = readFileSync(join(__dirname, '../../../server/node/server.cjs'), 'utf8')
+    test('the lock is the guarded one, and the list is noted where it is read, inside the storage queue', () => {
+        expect(server).toContain("const sessionLock = require('./bangju/open-pages.cjs').guardOpenPages(createSessionLock(), { dataRoot: savePath, logger });")
+        expect(server).toMatch(/prepared = await queueStorageOperation\(async \(\) => \{\s+const read = await prepareDatabaseRead\(filePath, key, \{ flush: true \}\);\s+sessionLock\.loaded\(req\.headers\['x-session-id'\]\);.*\n\s+return read;/)
+        // (whoever gives the app the whole list has to note it: there is one such place)
+        expect(server.match(/await prepareDatabaseRead\(/g)).toHaveLength(1)
+        expect(server).toContain('revokeSessions: options => sessionLock.revokeAll(options),')
+    })
+    test('every cleanup of pictures on the server leaves out those of archived bots', () => {
+        const calls = server.split('reclaimDeletedCharacterAssets({').slice(1).map((rest) => rest.slice(0, rest.indexOf('database')))
+        expect(calls).toHaveLength(2)
+        for (const call of calls) expect(call).toContain('candidates: bangjuArchive.unneededAssets(')
+        expect(server).toContain('for (const name of bangjuArchive.referencedAssets()) referencedAssets.add(name);')
+        // while the server starts, `bangjuArchive` does not exist yet: asking it throws, and the pictures stay
+        expect(server).toMatch(/try \{\s+const cleanup = reclaimDeletedCharacterAssets\(\{\s+candidates: bangjuArchive\.unneededAssets\(result\.deletedAssetCandidates\)[\s\S]{0,700}?\} catch \{\s+logger\.warn/)
+    })
+})

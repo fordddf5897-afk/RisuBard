@@ -1237,7 +1237,7 @@ function persistCanonicalProjection(databaseObject, observationContext = {}) {
         if (result.deletedAssetCandidates?.length && !kvList('cache/import-rollback/').length) {
             try {
                 const cleanup = reclaimDeletedCharacterAssets({
-                    candidates: result.deletedAssetCandidates,
+                    candidates: bangjuArchive.unneededAssets(result.deletedAssetCandidates), // bangju: 보관된 봇의 그림은 남긴다
                     database: databaseObject,
                     listKeys: kvList,
                     read: kvGet,
@@ -2064,7 +2064,7 @@ async function checkDiskSpace(requiredBytes) {
 // not kick a PC mid-session); ownership moves on the first WRITE from a
 // freshly-booted session, and only stale sessions get 423.
 const { createSessionLock } = require('./session-lock.cjs');
-const sessionLock = createSessionLock();
+const sessionLock = require('./bangju/open-pages.cjs').guardOpenPages(createSessionLock(), { dataRoot: savePath, logger }); // bangju: 봇을 옮긴 뒤에 목록을 받아 간 화면만 저장할 수 있게(서버를 다시 켜도 기억)
 
 // ── RisuAI account import ───────────────────────────────────────────────────
 // Downloads a risuai.xyz account (database, assets, cold storage) to a staging
@@ -4358,7 +4358,9 @@ app.get('/api/read', async (req, res, next) => {
         // and cache state under one writer queue operation.
         if (key === 'database/database.bin') {
             prepared = await queueStorageOperation(async () => {
-                return await prepareDatabaseRead(filePath, key, { flush: true });
+                const read = await prepareDatabaseRead(filePath, key, { flush: true });
+                sessionLock.loaded(req.headers['x-session-id']); // bangju: 이 화면은 지금 목록을 받아 간다(저장 대기줄 안에서 적는다)
+                return read;
             });
             value = prepared.value;
         } else {
@@ -4788,7 +4790,7 @@ const bangjuArchive = require('./bangju/archive-routes.cjs').registerBangjuArchi
     flush: () => flushPendingDbWithinQueue({ materialize: false }),
     hasExternalChanges: () => canonicalProjectionSync.hasExternalChanges(),
     adopt: () => adoptSettledExternalProjection(),
-    revokeSessions: () => sessionLock.revokeAll(),
+    revokeSessions: options => sessionLock.revokeAll(options),
     databaseBytes: () => kvSize(DB_BLOB_KEY) || 0,
     kv: { has: key => kvGetUpdatedAt(key) !== null, set: kvSet, get: kvGet, updatedAt: kvGetUpdatedAt, size: kvSize },
     vips: getVips,
@@ -7244,7 +7246,7 @@ app.post('/api/assets/import-rollback', async (req, res, next) => {
             const cleanup = req.body.retainAssets === true
                 ? { count: 0, reclaimed: 0, retained: keys.length }
                 : reclaimDeletedCharacterAssets({
-                candidates: keys.map(key => key.slice('assets/'.length)),
+                candidates: bangjuArchive.unneededAssets(keys.map(key => key.slice('assets/'.length))), // bangju: 보관된 봇의 그림은 남긴다
                 database: userDataRepository.exportLegacyDatabase(),
                 listKeys: kvList, read: kvGet, remove: kvDelManyAndCollect,
                 retainIfUnloaded: true,

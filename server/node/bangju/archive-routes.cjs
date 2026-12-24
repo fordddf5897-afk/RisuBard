@@ -2,8 +2,9 @@
 // 방주 보관함 (B1): 서버 주소.
 //
 // 브라우저의 저장 경로(/api/patch, /api/write)를 타지 않는다. 순서는 이렇다.
-//   1. 폴더를 옮긴다(빠름). 열려 있던 탭은 전부 낡은 것으로 만들어(revokeSessions)
-//      옛 목록을 다시 올리지 못하게 한다. 여기서 바로 답한다.
+//   1. 먼저 열려 있던 탭을 전부 낡은 것으로 적어(revokeSessions, open-pages.cjs) 옛 목록을
+//      다시 올리지 못하게 하고, 그다음에 폴더를 옮긴다(빠름). 적지 못하면 옮기지 않는다.
+//      옮기는 도중에 서버가 꺼져도 적은 것은 남는다. 여기서 바로 답한다.
 //   2. 조금 뒤 서버가 파일에서 목록을 다시 읽는다(adopt, 느림). 이것을 '정리'라고
 //      부른다. 잇달아 옮기면 마지막에 한 번만 한다. 그 사이에 앱이 열리면 서버가
 //      스스로 다시 읽으므로 결과는 같다.
@@ -51,7 +52,7 @@ function registerBangjuArchiveRoutes(app, {
         collectDeclaredReferences: metadata => collectDatabaseAssetReferences({ characters: [metadata] }),
         collectNestedReferences: collectNestedAssetReferences,
         toStableId: chaId => stableId(chaId, 'character'),
-        kv,
+        kv, logger,
     });
     try {
         const recovered = archive.recover();
@@ -67,6 +68,13 @@ function registerBangjuArchiveRoutes(app, {
     // 옮겼지만 서버가 아직 다시 읽지 않은 묶음들. 다시 읽기가 실패하면 이것을 되돌린다.
     let unsettled = [];
     const opposite = direction => (direction === 'archive' ? 'restore' : 'archive');
+    // 불러온 봇의 그림 목록은 서버가 목록을 다시 읽을 때까지 남겨 둔다(archive.cjs의 restoredNotRead). 다시 읽었으면 치운다.
+    // 확실하지 않으면 그대로 둔다: 남아 있어도 그림이 조금 더 지켜질 뿐이다.
+    function releaseWhenRead() {
+        try {
+            if (!unsettled.length && archive.restoredNotRead().length && !hasExternalChanges()) archive.releaseRestored();
+        } catch (error) { logger?.warn?.('[Bangju archive] The picture lists of restored bots stay for now', error?.message || error); }
+    }
     // 서버 보관 사본(database.bin)의 크기. 화면에 보여 주기만 하는 숫자다.
     // RisuBard는 대화를 저장하면 그 사본을 지워 두었다가, 누가 사본을 찾을 때(크기를 묻는 것도 포함) 봇 폴더들에서
     // 다시 만든다. 방주가 폴더를 옮긴 직후, 서버가 목록을 다시 읽기 전(unsettled)에는 목록에 있는 봇의 폴더가
@@ -460,7 +468,9 @@ function registerBangjuArchiveRoutes(app, {
     });
 
     // Moves folders one way and keeps the list order information in step.
-    async function moveFolders(ids, direction, onProgress) {
+    // `puttingBack`: the way back after a failed reload. That goes on even when the open pages cannot be written down
+    // (they are refused all the same: open-pages.cjs then takes its file away, and every page has to load again).
+    async function moveFolders(ids, direction, onProgress, { puttingBack = false } = {}) {
         const listed = repository.loadSidebarIndex().characters || [];
         const positions = new Map(listed.map((character, position) => [character.id, position]));
         let placement = null;
@@ -473,6 +483,8 @@ function registerBangjuArchiveRoutes(app, {
         }
         const result = await archive.move({
             ids, direction, onProgress,
+            // Every page that is open now holds a list that is about to be wrong. Written down before the first folder moves.
+            beforeFirst: () => revokeSessions({ strict: !puttingBack }),
             sidebarOf: id => (positions.has(id) ? { position: positions.get(id), entry: listed[positions.get(id)] } : null),
             orderOf: chaId => {
                 const place = placement?.where.get(chaId);
@@ -510,6 +522,7 @@ function registerBangjuArchiveRoutes(app, {
             // If the app was opened in between, the server has already reloaded on its own.
             const adopted = hasExternalChanges() ? await adopt() : null;
             unsettled = [];
+            releaseWhenRead();
             logger?.info?.(`[Bangju archive] settled ${bots} bot(s) in ${elapsed(startedAt)}ms`);
             return finish({ status: 'done', adopted: Boolean(adopted), etag: adopted?.etag ?? null, storedCopyBytes: storedCopyBytes() });
         } catch (error) {
@@ -518,7 +531,7 @@ function registerBangjuArchiveRoutes(app, {
             const notRolledBack = [];
             for (const batch of batches.slice().reverse()) {
                 try {
-                    const back = await moveFolders(batch.ids, opposite(batch.direction));
+                    const back = await moveFolders(batch.ids, opposite(batch.direction), undefined, { puttingBack: true });
                     rolledBack += back.moved.length;
                     notRolledBack.push(...back.failed);
                 } catch (rollbackError) {
@@ -527,6 +540,7 @@ function registerBangjuArchiveRoutes(app, {
             }
             unsettled = [];
             try { if (hasExternalChanges()) await adopt(); } catch { /* the next page load reloads the list again */ }
+            releaseWhenRead();
             logger?.error?.('[Bangju archive] Reload failed; folders were moved back', error);
             return finish({
                 status: 'rolled-back',
@@ -1423,6 +1437,7 @@ function registerBangjuArchiveRoutes(app, {
                     if (isBlocked() || hasExternalChanges()) {
                         return res.status(409).json({ code: 'BANGJU_ARCHIVE_BUSY', error: 'Files changed outside the app; review them first' });
                     }
+                    releaseWhenRead();
                 }
                 timings.flushMs = elapsed(startedAt);
                 const before = { active: activeEntries().length };
@@ -1434,8 +1449,6 @@ function registerBangjuArchiveRoutes(app, {
                 timings.moveMs = elapsed(startedAt);
                 let settled = null;
                 if (result.moved.length) {
-                    // Every open tab still holds the old list.
-                    revokeSessions();
                     unsettled.push({ direction, ids: result.moved });
                     if (settleNow) {
                         clearTimeout(settleTimer);
@@ -1670,9 +1683,9 @@ function registerBangjuArchiveRoutes(app, {
                     logger?.error?.(`[Bangju archive] app folders ${label}: refused, the list would lose or repeat a bot`);
                     return res.status(500).json({ status: 'failed', code: 'BANGJU_ARCHIVE_FAILED', error: 'The folder list would lose or repeat a bot; nothing was changed' });
                 }
+                // Every open tab still holds the old list. Written down before the list changes; when that fails, nothing is changed.
+                revokeSessions({ strict: true });
                 atomicWriteJson(dataRoot, SETTINGS_FILE, settings);
-                // Every open tab still holds the old list.
-                revokeSessions();
                 try {
                     if (process.env.BANGJU_ARCHIVE_TEST_FAIL_RELOAD === '1') throw new Error('injected reload failure (test)');
                     if (hasExternalChanges()) await adopt();
@@ -1803,7 +1816,14 @@ function registerBangjuArchiveRoutes(app, {
         });
     });
 
-    return archive;
+    // What server.cjs asks before it deletes pictures. A restored bot counts as archived until the server has read its list again.
+    const upToDate = ask => (...args) => { releaseWhenRead(); return ask(...args); };
+    return {
+        ...archive,
+        referencedAssets: upToDate(archive.referencedAssets),
+        referencedAssetsOrEmpty: upToDate(archive.referencedAssetsOrEmpty),
+        unneededAssets: upToDate(archive.unneededAssets),
+    };
 }
 
 module.exports = { registerBangjuArchiveRoutes };
