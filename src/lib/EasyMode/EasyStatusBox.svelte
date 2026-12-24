@@ -1,0 +1,59 @@
+<script lang="ts">
+    // 방주(g50): 상태창 하나를 대화에 그려진 모양 그대로 보여 준다. 받은 것은 RisuBard가 이미 걸러서 대화에 그린 글의 사본이다.
+    //   같은 것이 화면에 둘(대화 안, 여기)이라 서로 얽히는 것만 떼어 놓는다: 고르는 칸의 묶음 이름, 이름표가 가리키는 칸, 소리와 영상.
+    //   작품이 넣은 버튼은 대화 안에 있는 진짜 버튼을 대신 눌러 준다(onButton).
+    import { DBState } from 'src/ts/stores.svelte'
+    import { ColorSchemeTypeStore } from 'src/ts/gui/colorscheme'
+
+    interface Props {
+        html: string
+        /** The nth button of the status window was pressed. Without it, buttons do nothing here. */
+        onButton?: (order: number) => void
+    }
+    let { html, onButton }: Props = $props()
+
+    function fill(node: HTMLElement, first: string) {
+        const update = (next: string) => {
+            node.innerHTML = next
+            for (const loud of node.querySelectorAll('audio, video, iframe, script')) loud.remove()
+            // (one the work keeps folded: here it is there to be seen)
+            for (const folded of node.querySelectorAll<HTMLDetailsElement>(':scope > details')) folded.open = true
+            for (const radio of node.querySelectorAll<HTMLInputElement>('input[type="radio"][name]')) radio.name = `${radio.name}~bangju`
+        }
+        update(first)
+        return { update }
+    }
+    function onclick(event: MouseEvent & { currentTarget: HTMLElement }) {
+        const box = event.currentTarget
+        const target = event.target instanceof Element ? event.target : null
+        const button = target?.closest('[risu-btn], [risu-trigger]')
+        if (button) {
+            event.preventDefault()
+            onButton?.([...box.querySelectorAll('[risu-btn], [risu-trigger]')].indexOf(button))
+            return
+        }
+        // (a label finds its box by an id, and the first with that id on the page is the one in the chat)
+        const label = target?.closest('label')
+        if (!label?.htmlFor || target?.closest('input, select, textarea')) return
+        event.preventDefault()
+        box.querySelector<HTMLElement>(`#${CSS.escape(label.htmlFor)}`)?.click()
+    }
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="easy-status-box chattext prose" class:prose-invert={$ColorSchemeTypeStore === 'dark'} data-easy-status-box use:fill={html} {onclick} onsubmit={(event) => event.preventDefault()}
+    style:font-size="{0.875 * (DBState.db.zoomsize / 100)}rem" style:line-height="{(DBState.db.lineHeight ?? 1.25) * (DBState.db.zoomsize / 100)}rem"></div>
+
+<style>
+    .easy-status-box {
+        /* 화면에 고정해 띄우는 상태창도 이 칸 안에 머문다 */
+        contain: layout;
+        max-width: none;
+        overflow-x: auto;
+        overflow-wrap: anywhere;
+    }
+    .easy-status-box > :global(:first-child) {
+        margin-top: 0;
+    }
+</style>

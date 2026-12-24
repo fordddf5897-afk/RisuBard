@@ -16,11 +16,13 @@
     import {
         addonsDockWidth, chooseSideTab, clampHandleY, closeSide, easyAddons, easyModuleEdit, easyPluginEdit, easyPrefs, easyView, isChatTab, openSide, saveEasyPrefs, sideShown, sideTabNow, type SideTab,
     } from 'src/ts/easyMode/state.svelte'
+    import { hasStatus } from 'src/ts/easyMode/statusWatch.svelte'
     import SideChatList from '../SideBars/SideChatList.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
     import EasyAddons from './EasyAddons.svelte'
     import EasySideWork from './EasySideWork.svelte'
     import EasySideAssets from './EasySideAssets.svelte'
+    import EasySideStatus from './EasySideStatus.svelte'
     import EasyModuleEdit from './EasyModuleEdit.svelte'
     import EasyPluginEdit from './EasyPluginEdit.svelte'
     import EasyPluginPermissions from './EasyPluginPermissions.svelte'
@@ -42,7 +44,9 @@
     const docked = $derived(addonsDockWidth(windowWidth, dragged || easyPrefs.sideWidth))
     const inChat = $derived(easyView.page === 'chat')
     const shown = $derived(sideShown())
-    const tab = $derived(sideTabNow())
+    // (g50) the "상태" tab is there only for a chat with a status window. Left on it, the panel shows "대화" in a chat that has none, and it again in the next that has.
+    const status = $derived(inChat && hasStatus())
+    const tab = $derived(sideTabNow() === 'status' && !status ? 'chat' : sideTabNow())
     // the bot whose chat is open (the same one the chat page shows)
     const chara = $derived(inChat && $selectedCharID >= 0 ? DBState.db.characters[$selectedCharID] as character | undefined : undefined)
 
@@ -188,9 +192,10 @@
 {:else}
     <EasySidePanel label={inChat ? '대화 · 작품 · 이미지 · 모듈 · 플러그인' : '모듈 · 플러그인'} wide {docked} {resize} stays={isChatTab(tab)} onClose={closeSide}>
         <div class="easy-side-head flex h-14 shrink-0 items-center gap-1 border-b border-darkborderc px-2" data-easy-addons={filled ? tab : undefined} data-easy-side-head>
-            <div class="easy-side-tabs" role="tablist" aria-label="옆 창">
+            <div class="easy-side-tabs" class:is-six={status} role="tablist" aria-label="옆 창">
                 {#if inChat}
                     <button type="button" role="tab" aria-selected={tab === 'chat'} class:is-active={tab === 'chat'} data-easy-addons-tab="chat" onclick={() => choose('chat')}>대화</button>
+                    {#if status}<button type="button" role="tab" aria-selected={tab === 'status'} class:is-active={tab === 'status'} data-easy-addons-tab="status" onclick={() => choose('status')}>상태</button>{/if}
                     <button type="button" role="tab" aria-selected={tab === 'work'} class:is-active={tab === 'work'} data-easy-addons-tab="work" onclick={() => choose('work')}>작품</button>
                     <button type="button" role="tab" aria-selected={tab === 'images'} class:is-active={tab === 'images'} data-easy-addons-tab="images" onclick={() => choose('images')}>이미지</button>
                 {/if}
@@ -206,6 +211,14 @@
                 {#if chara}
                     <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" style:padding-bottom="calc(0.75rem + env(safe-area-inset-bottom))" data-easy-side-chat {@attach () => { untrack(() => { filled = true }) }}>
                         <SideChatList bind:chara={DBState.db.characters[$selectedCharID] as character} />
+                    </div>
+                {/if}
+            {:else if tab === 'status'}
+                {#if chara}
+                    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" style:padding-bottom="env(safe-area-inset-bottom)" data-easy-side-status-tab {@attach () => { untrack(() => { filled = true }) }}>
+                        {#key chara.chaId}
+                            <EasySideStatus chaId={chara.chaId} />
+                        {/key}
                     </div>
                 {/if}
             {:else if tab === 'work'}
@@ -269,6 +282,15 @@
             padding: 0.35rem 0.45rem;
         }
         .easy-tab-count {
+            display: none;
+        }
+    }
+    /* 상태 탭이 있으면 여섯이다. */
+    @container (max-width: 29rem) {
+        .easy-side-tabs.is-six button {
+            padding: 0.35rem 0.42rem;
+        }
+        .easy-side-tabs.is-six .easy-tab-count {
             display: none;
         }
     }
