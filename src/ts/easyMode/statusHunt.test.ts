@@ -27,6 +27,8 @@ describe('telling a status window from the files of a bot (g51)', () => {
     it('in the last answers, in the first message, in the background', () => {
         const answer = (n: number) => `이야기.\n\n\`\`\`\n[상태창]\n장소: 숲\n체력: ${n}/100\n소지품: 활\n\`\`\``
         expect(of({ answers: [answer(3), answer(2)] })).toMatchObject({ level: 'sure', how: 'answer', seen: true })
+        // the model's own words in a tag of their own, which a script of the work only puts in a box
+        expect(of({ answers: ['글.\n\n<status>\n시간: 밤\n장소: 집\n호감도: 30\n</status>'], scripts: [script('<div class="st">$1</div>', '<status>([\\s\\S]*?)</status>')] })).toEqual({ level: 'sure', how: 'answer,script', labels: '시간,장소,호감도', seen: true })
         expect(of({ first: [`안녕.\n\n장소: 숲 | 시간: 밤 | 날씨: 비 | 호감도: 3`] })).toMatchObject({ level: 'sure', how: 'first', seen: false })
         expect(of({ back: card })).toMatchObject({ level: 'sure', how: 'back', seen: true })
         expect(of({ back: '<style>.x{color:red}</style><img src="/a.png">' }).level).toBe('none')
