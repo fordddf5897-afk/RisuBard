@@ -19,7 +19,7 @@ jobs:
     # Only forks run this.
     if: github.repository != 'rpaddict/RisuBard'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50   # 전체 점검은 30분쯤 걸린다(g47에서 30분을 넘겨 끝나기 직전에 끊겼다)
     permissions:
       contents: read
     env:

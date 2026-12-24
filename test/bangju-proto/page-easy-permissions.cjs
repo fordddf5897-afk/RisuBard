@@ -26,7 +26,8 @@ const STATE = 'cache/plugin-permissions/state.json';
     const question = () => page.evaluate(() => { const box = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].find(item => /플러그인 pm/.test(item.innerText)); return box ? box.innerText.replace(/\s+/g, ' ').trim() : ''; });
     const kinds = text => (/Provider/.test(text) ? 'provider' : /Document/.test(text) ? 'mainDom' : '?');
     // answers whatever is asked for a while; returns what was asked
-    const answering = async (answers, ms) => { const asked = []; const end = Date.now() + ms; while (Date.now() < end) { const text = await question(); if (text) { const kind = kinds(text); asked.push(kind); await app.choose(answers[kind]); await until(async () => !(await question()) || kinds(await question()) !== kind, 3000); } await sleep(120); } return asked; };
+    // (`enough`: once this holds, a second more is looked for another question, and that is all)
+    const answering = async (answers, ms, enough = null) => { const asked = []; let end = Date.now() + ms; while (Date.now() < end) { if (enough && await enough(asked)) { end = Math.min(end, Date.now() + 1200); enough = null; } const text = await question(); if (text) { const kind = kinds(text); asked.push(kind); await app.choose(answers[kind]); await until(async () => !(await question()) || kinds(await question()) !== kind, 3000); } await sleep(120); } return asked; };
     const openChat = async () => { await app.openWork(await page.$eval('[data-easy-work-card]', item => item.getAttribute('data-easy-work-card'))); await sleep(600); await page.evaluate(() => [...document.querySelectorAll('[data-easy-detail] button')].find(button => button.textContent.includes('새로운 대화 시작')).click()); return until(() => page.$('[data-easy-chat] textarea.text-input-area'), 15000); };
     const send = async words => { await page.$eval('[data-easy-chat] textarea.text-input-area', box => box.focus()); await page.keyboard.type(words); await page.keyboard.press('Enter'); };
     const replies = () => page.$$eval('[data-easy-chat] .chattext', list => list.filter(item => item.innerText.includes('주 모델의 답이에요.')).length);
@@ -61,7 +62,7 @@ const STATE = 'cache/plugin-permissions/state.json';
     // ---- 계속 허용
     await app.shut(); await app.open(); await openChat();
     await send('셋째 말');
-    const always = await answering({ provider: ALWAYS, mainDom: YES }, 9000);
+    const always = await answering({ provider: ALWAYS, mainDom: YES }, 9000, () => calls.includes('main'));
     ok('opened again it asks anew; 계속 허용: the answer comes', always.join() === 'provider' && calls.includes('main') && await until(async () => (await replies()) >= 1, 8000), `${always} / ${calls}`);
     const kept = await until(async () => (await readKept('cache/bangju-plugin-permissions.json'))?.pm?.provider, 8000);
     ok('it is written down for this code of the plugin', kept?.choice === 'allow' && /^[0-9a-f]{64}$/.test(kept.code), JSON.stringify(kept));
@@ -69,7 +70,7 @@ const STATE = 'cache/plugin-permissions/state.json';
     { const api = await client(base).login(); const state = await readKept(STATE); for (const item of state?.cache ?? []) if (typeof item[1] === 'number') item[1] -= 4 * 86400000; if (state) await api.writeKey(STATE, Buffer.from(JSON.stringify(state))); }
     calls.length = 0;
     await app.open(); await openChat(); await send('넷째 말');
-    const later = await answering({ provider: NO, mainDom: NO }, 7000);
+    const later = await answering({ provider: NO, mainDom: NO }, 7000, () => calls.includes('main'));
     ok('four days later nothing is asked, and it works', later.length === 0 && calls.includes('main'), `${later} / ${calls}`);
 
     // ---- 옆 창 안의 설정 · 권한
@@ -93,11 +94,11 @@ const STATE = 'cache/plugin-permissions/state.json';
     ok('막기 on what the plugin already holds (the app\'s screen): the plugin is started again and does not get it', await until(() => roots.length > 0, 10000) && roots.join() === 'no', roots.join());
     roots.length = 0;
     await pick('mainDom', 'ask');
-    const anew = await answering({ provider: NO, mainDom: YES }, 6000);
+    const anew = await answering({ provider: NO, mainDom: YES }, 6000, () => roots.length > 0);
     ok('묻기: it is asked again, although it had been allowed before', anew.join() === 'mainDom' && roots.join() === 'yes', `${anew} / ${roots}`);
     calls.length = 0;
     await clear(); await send('여섯째 말');
-    ok('허용 again: the answer comes', (await answering({ provider: NO, mainDom: NO }, 6000)).length === 0 && calls.includes('main'), String(calls));
+    ok('허용 again: the answer comes', (await answering({ provider: NO, mainDom: NO }, 6000, () => calls.includes('main'))).length === 0 && calls.includes('main'), String(calls));
 
     // ---- 설정값
     await page.$eval('[data-easy-plugin-setting="api_key"] input', box => { box.focus(); box.select(); }); await page.keyboard.type('새 값');
@@ -113,9 +114,9 @@ const STATE = 'cache/plugin-permissions/state.json';
     await app.shut(); await sleep(1500);
     await patch([{ op: 'replace', path: '/plugins', value: [plugin(1)] }]);
     await app.open();
-    const atStart = await answering({ provider: DAYS, mainDom: YES }, 5000);
+    const atStart = await answering({ provider: DAYS, mainDom: YES }, 8000, asked => asked.includes('mainDom'));
     await openChat(); await send('일곱째 말');
-    const updated = [...atStart, ...await answering({ provider: DAYS, mainDom: YES }, 9000)];
+    const updated = [...atStart, ...await answering({ provider: DAYS, mainDom: YES }, 9000, asked => asked.includes('provider'))];
     ok('the plugin was updated: each is asked once more', [...updated].sort().join() === 'mainDom,provider', updated.join());
     const after = await until(async () => { const now = (await readKept('cache/bangju-plugin-permissions.json'))?.pm?.provider; return now?.code !== kept.code ? now : null; }, 8000);
     ok('and what was 계속 허용 is so for the new code after any yes', after?.choice === 'allow', JSON.stringify(after));
