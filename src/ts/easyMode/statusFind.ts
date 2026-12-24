@@ -46,6 +46,8 @@ const PICTURES: readonly (readonly [string, RegExp])[] = [
 ]
 export const isStatusWord = (label: string): boolean => WORDS.some((words) => words.test(label))
 
+/** "시간: 밤⏎장소: 집" straight in a box: lines of their own (the box keeps them so by its style, which is not looked at here). */
+const listed = (text: string): boolean => text.includes('\n') && text.split('\n').filter((part) => /^[^\p{L}\p{N}]*\p{L}[^:：\n]{0,23}[:：]\s*\S/u.test(part)).length >= 2
 /** The text of these elements, line by line as it stands on the screen. */
 export function linesOf(nodes: readonly Node[], withButtons = true): string[] {
     const lines: string[] = []
@@ -54,7 +56,7 @@ export function linesOf(nodes: readonly Node[], withButtons = true): string[] {
     const walk = (node: Node, code: boolean) => {
         if (node.nodeType === 3) {
             const text = node.nodeValue ?? ''
-            if (!code) { line += text; return }
+            if (!code && !listed(text)) { line += text; return }
             const parts = text.split('\n')
             parts.forEach((part, at) => { line += part; if (at < parts.length - 1) end() })
             return

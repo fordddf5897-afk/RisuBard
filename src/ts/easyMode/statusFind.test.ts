@@ -23,6 +23,13 @@ describe('finding the status window in an answer (g50)', () => {
         expect(found(['<p>📅 날짜: 5월 3일 | 🕐 시각: 저녁 | 📍 위치: 골목 | ☁ 날씨: 흐림</p><p>골목은 조용했다.</p>', '<p>📅 날짜: 5월 2일 | 🕐 시각: 낮 | 📍 위치: 학교 | ☁ 날씨: 맑음</p><p>종이 울렸다.</p>'])?.kind).toBe('text')
         expect(found(['<div>Location: Harbor<br>Time: 7 PM<br>Mood: calm</div>', '<div>Location: Home<br>Time: 9 PM<br>Mood: sleepy</div>'])?.words).toBe('Location: Harbor · Time: 7 PM · Mood: calm')
     })
+    it('lines that stand straight in a box, with no tags between them', () => {
+        const box = (n: number) => `<p>글.</p><div class="x-risu-st">\n시간: 밤\n장소: 집\n호감도: ${n}\n</div>`
+        expect(found([box(3)])).toEqual({ at: 0, words: '시간: 밤 · 장소: 집 · 호감도: 3', kind: 'box' })
+        // (a line break of the text itself is still only a space)
+        const root = document.createElement('p'); root.innerHTML = '그는 말했다: 가자.\n비가 왔다.'
+        expect(linesOf([root])).toEqual(['그는 말했다: 가자. 비가 왔다.'])
+    })
     it('small pictures in place of labels', () => {
         const line = (place: string, time: string) => `<p>📅 5월 3일 | ${time} | 📍 ${place} | ☁️ 흐림</p><p>골목은 조용했다.</p>`
         expect(found([line('골목', '🕕 18:30'), line('학교', '🕐 13:00')])).toEqual({ at: 0, words: '5월 3일 · 🕕 18:30 · 📍 골목 · ☁️ 흐림', kind: 'text' })
