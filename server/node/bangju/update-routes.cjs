@@ -6,7 +6,7 @@
 // (공개 저장소의 bangju-status 가지에 작업들이 적어 둔 파일. 비밀 값이 필요 없다).
 //
 //   GET /bangju/update            화면
-//   GET /api/bangju/update/info   지금 설치본과 이전 설치본 기록, 설치본마다 바뀐 것과 있는 곳 (로그인 필요)
+//   GET /api/bangju/update/info   지금 설치본과 이전 설치본 기록, 설치본마다 바뀐 것과 있는 곳, 직접 고친 곳 (로그인 필요)
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -77,6 +77,17 @@ function readChanges(file = path.join(__dirname, 'changes.json')) {
     return releases;
 }
 
+// RisuBard의 원래 파일 중 방주가 직접 고친 곳(touched.json). 이 설치본에 든 파일을 읽기만 한다.
+// 목록이 맞는지는 시험(src/ts/easyMode/touchedFiles.test.ts)이 파일에 붙은 표시와 견준다.
+const TOUCHED_GROUPS = ['screen', 'model', 'server'];
+function readTouched(file = path.join(__dirname, 'touched.json')) {
+    let stored;
+    try { stored = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
+    if (!Array.isArray(stored?.places)) return [];
+    return stored.places.slice(0, 200).map(place => ({ file: short(place?.file, 200), group: place?.group, where: short(place?.where, 80), what: short(place?.what, 300) }))
+        .filter(place => place.file && place.where && place.what && TOUCHED_GROUPS.includes(place.group));
+}
+
 function registerBangjuUpdateRoutes(app, { auth, dataRoot, logger }) {
     // 검증 스크립트용: 다른 지은 정보 파일을 읽게 한다.
     const buildInfoPath = process.env.BANGJU_BUILD_INFO || path.join(__dirname, 'build-info.json');
@@ -84,6 +95,7 @@ function registerBangjuUpdateRoutes(app, { auth, dataRoot, logger }) {
     const appVersion = readAppVersion();
     // 검증 스크립트용: 다른 목록 파일을 읽게 한다.
     const changes = readChanges(process.env.BANGJU_CHANGES || undefined);
+    const touched = readTouched(process.env.BANGJU_TOUCHED || undefined);
     let history = [];
     try { history = recordInstall(dataRoot, build, appVersion); }
     catch (error) { logger?.warn?.('[Bangju update] Could not record this install', error); }
@@ -108,8 +120,10 @@ function registerBangjuUpdateRoutes(app, { auth, dataRoot, logger }) {
             history,
             // 이 설치본에 든 "바뀐 것과 있는 곳". 맨 앞이 이번 설치본의 것이다.
             changes,
+            // RisuBard의 원래 파일 중 방주가 직접 고친 곳. 새 버전이 같은 곳을 바꾸는지는 화면이 확인 결과와 견준다.
+            touched,
         });
     });
 }
 
-module.exports = { registerBangjuUpdateRoutes, readBuildInfo, recordInstall, readChanges };
+module.exports = { registerBangjuUpdateRoutes, readBuildInfo, recordInstall, readChanges, readTouched };

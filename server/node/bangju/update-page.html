@@ -44,6 +44,11 @@
   .changes { max-height: 320px; overflow-y: auto; font-size: 13px; }
   .changes li span { color: var(--muted); }
   .steps > li { margin: 8px 0; }
+  .touched { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 14px; }
+  .touched th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; }
+  .touched th, .touched td { border-bottom: 1px solid var(--line); padding: 7px 8px 7px 0; vertical-align: top; }
+  .touched td:first-child { width: 34%; font-weight: 600; }
+  .touched .file { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
   .warn { color: var(--danger); font-weight: 600; }
   .hidden { display: none !important; }
   /* 팝업 안에 떠 있을 때: 다른 화면으로 가는 링크는 감춘다(팝업을 띄운 화면이 그 일을 한다) */
@@ -70,6 +75,7 @@
   <div class="box hidden" id="changes"></div>
   <div class="box" id="image"></div>
   <div class="box" id="upstream"></div>
+  <div class="box hidden" id="touched"></div>
   <div class="box" id="history"></div>
   <p class="note" id="foot"></p>
 </div>
@@ -277,6 +283,29 @@
     });
   }
 
+  // RisuBard의 원래 파일 중 방주가 직접 고친 곳. 새 버전이 나와 있으면 그 버전도 같은 파일을 바꾸는지 옆에 적는다
+  // ('미리 합쳐 보기'의 결과에 든 것만. 확인한 적이 없으면 아무 말도 하지 않는다).
+  const TOUCHED_GROUPS = [['screen', '화면'], ['model', '모델에 부탁하는 곳'], ['server', '서버(NAS)']];
+  function showTouched(status) {
+    const places = Array.isArray(info.touched) ? info.touched : [];
+    $('touched').classList.toggle('hidden', !places.length);
+    if (!places.length) { $('touched').innerHTML = ''; return; }
+    const check = status.data && status.data.schemaVersion === 1 && status.data.status !== 'up-to-date' ? status.data : null;
+    const clash = new Set(check && check.conflicts || []);
+    const both = new Set(check && check.files && check.files.overlap || []);
+    const mark = file => clash.has(file) ? ' <span class="badge high">부딪침</span>' : both.has(file) ? ' <span class="badge plain">새 버전도 바꿈</span>' : '';
+    const hit = places.filter(place => clash.has(place.file) || both.has(place.file)).length;
+    $('touched').innerHTML = '<h2>RisuBard를 직접 고친 곳</h2>'
+      + '<p class="note">방주는 대부분 따로 둔 파일에 있습니다. RisuBard의 원래 파일에 손댄 곳은 아래 ' + places.length + '곳뿐입니다. 새 버전을 합칠 때 부딪칠 수 있는 곳도 여기입니다.</p>'
+      + (check ? '<p class="line" id="touchedHit">' + (hit ? '나와 있는 새 버전은 이 중 <b>' + hit + '곳</b>을 같이 바꿉니다' + (clash.size ? '. 부딪치는 곳은 손으로 맞춰야 합니다.' : '. 부딪치지 않고 합쳐집니다.') : '나와 있는 새 버전은 이 중 어느 곳도 바꾸지 않습니다.') + '</p>' : '')
+      + '<details id="touchedList"' + (clash.size ? ' open' : '') + '><summary>고친 곳 ' + places.length + '곳 보기</summary>'
+      + TOUCHED_GROUPS.map(([group, name]) => {
+        const own = places.filter(place => place.group === group);
+        return own.length ? '<table class="touched"><thead><tr><th>' + name + '</th><th>고친 것</th></tr></thead><tbody>' + own.map(place => '<tr><td>' + esc(place.where) + '</td><td>' + esc(place.what) + mark(place.file)
+          + '<span class="file">' + esc(place.file) + '</span></td></tr>').join('') + '</tbody></table>' : '';
+      }).join('') + '</details>';
+  }
+
   function showHistory() {
     const installs = (info.history || []).slice().reverse();
     const rows = installs.map((item, at) => '<li><span class="tag">' + esc(item.tag) + '</span> · v' + esc(item.appVersion || '?')
@@ -293,6 +322,7 @@
   async function show() {
     showCurrent();
     showChanges();
+    showTouched({});
     showHistory();
     if (!info.repository) {
       $('image').innerHTML = '<h2>본 코드의 설치본</h2><p class="note">이 설치본은 어느 저장소에서 지은 것인지 적혀 있지 않아 GitHub에서 읽을 수 없습니다. 이 화면이 들어간 설치본으로 한 번 갱신하면 표시됩니다.</p>';
@@ -309,6 +339,7 @@
     ]);
     const mainSha = showImage(image, runs);
     showUpstream(status, mainSha);
+    showTouched(status);
     $('foot').textContent = '저장소: ' + info.repository;
   }
 

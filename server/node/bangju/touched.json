@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "places": [
+    { "file": "src/App.svelte", "group": "screen", "where": "앱의 첫 화면", "what": "간편 모드가 켜져 있으면 RisuBard의 화면 대신 방주의 홈을 그립니다." },
+    { "file": "src/lib/ChatScreens/ChatScreen.svelte", "group": "screen", "where": "대화 화면", "what": "간편 모드의 메뉴에서 세이브 슬롯과 빠른 세이브를 부를 수 있게 했습니다." },
+    { "file": "src/lib/ChatScreens/DefaultChatScreen.svelte", "group": "screen", "where": "대화 화면", "what": "간편 모드의 메뉴에서 메모리 위키를 부를 수 있게 했습니다." },
+    { "file": "src/lib/UI/GUI/SideBarArrow.svelte", "group": "screen", "where": "사이드바를 여닫는 화살표", "what": "간편 모드에서 이 버튼을 감출 수 있게 이름표만 붙였습니다." },
+    { "file": "src/lib/UI/ModelList.svelte", "group": "screen", "where": "모델 고르는 칸", "what": "플러그인이 모델을 늦게 알려도 이름이 제대로 고쳐지게 했습니다." },
+    { "file": "src/lib/SideBars/CharConfig.svelte", "group": "screen", "where": "작품 설정 → 추가 에셋", "what": "미리보기 그림을 원본 대신 작은 그림으로 받습니다." },
+    { "file": "src/lib/Setting/Pages/Module/ModuleMenu.svelte", "group": "screen", "where": "모듈 편집 → 에셋", "what": "미리보기 그림을 원본 대신 작은 그림으로 받습니다." },
+    { "file": "src/lib/Others/AssetViewer.svelte", "group": "screen", "where": "그림 뷰어", "what": "여러 장을 늘어놓을 때만 작은 그림으로 받습니다. 크게 볼 때는 원본입니다." },
+    { "file": "src/lib/Others/PersonaBuilder.svelte", "group": "model", "where": "페르소나 빌더", "what": "부탁할 모델을 고르는 칸을 넣었습니다. 보내는 글은 그대로입니다." },
+    { "file": "src/lib/Others/LoreBuilder.svelte", "group": "model", "where": "로어 빌더", "what": "부탁할 모델을 고르는 칸을 넣었습니다. 보내는 글은 그대로입니다." },
+    { "file": "src/lib/FirstMessageStudio/FirstMessageStudioEditor.svelte", "group": "model", "where": "첫 메시지 스튜디오의 번역", "what": "부탁할 모델을 고르는 칸을 넣고, 좁은 창에서 버튼이 겹치던 것을 고쳤습니다. 보내는 글은 그대로입니다." },
+    { "file": "src/lib/SideBars/LoreBook/BardLoreAnalysisPanel.svelte", "group": "model", "where": "로어 분석", "what": "부탁할 모델을 고르는 칸을 넣었습니다." },
+    { "file": "src/ts/lorebook/bardLoreAnalysisRunner.svelte.ts", "group": "model", "where": "로어 분석", "what": "위에서 고른 모델로 보냅니다. 보내는 글은 그대로입니다." },
+    { "file": "src/ts/process/request/request.ts", "group": "model", "where": "모델에 보내는 길", "what": "고른 플러그인 모델이 없으면 OpenAI로 보내지 않고 '모델을 찾을 수 없습니다'라고 알립니다." },
+    { "file": "src/ts/plugins/apiV3/v3.svelte.ts", "group": "model", "where": "플러그인이 모델을 알리는 곳", "what": "새 모델이 들어온 것을 화면에 알려 이름을 다시 읽게 합니다." },
+    { "file": "server/node/server.cjs", "group": "server", "where": "NAS의 서버", "what": "방주의 길(보관함, 업데이트 확인, 무엇이 큰가, 작은 표지, 여는 시간 기록 등)을 달고, 안 쓰는 그림을 치울 때 보관함의 그림은 남기게 했습니다." }
+  ]
+}

@@ -109,6 +109,8 @@ describe('the side panel (대화 · 모듈 · 플러그인)', () => {
         expect(parseEasyPrefs(JSON.stringify({ sideOpen: true, sideTab: 'chat' }))).toEqual({ ...defaultEasyPrefs, sideOpen: true, sideTab: 'chat' })
         expect(parseEasyPrefs(JSON.stringify({ sideOpen: 'yes', sideTab: 'home' }))).toEqual(defaultEasyPrefs)
         expect(parseEasyPrefs(JSON.stringify({ sideTab: 'work', sideWidth: 512.4 }))).toEqual({ ...defaultEasyPrefs, sideTab: 'work', sideWidth: 512 })
+        expect(parseEasyPrefs(JSON.stringify({ light: true }))).toEqual({ ...defaultEasyPrefs, light: true })
+        expect(parseEasyPrefs(JSON.stringify({ light: 'yes' }))).toEqual(defaultEasyPrefs)
         for (const sideWidth of ['600', 12, -5, 99999, null]) expect(parseEasyPrefs(JSON.stringify({ sideWidth }))).toEqual(defaultEasyPrefs)
     })
 

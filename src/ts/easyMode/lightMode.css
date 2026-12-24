@@ -1,0 +1,23 @@
+/* 방주(g44): 저사양 모드. 이 기기에서만 켠다(lightMode.ts가 맨 바깥 요소에 표시를 단다). 켜지 않으면 아무 일도 하지 않는다.
+   끄는 것은 보기에만 쓰는 것뿐이다: 뒤가 흐려 보이는 효과, 부드럽게 움직이는 효과, 그림자.
+   움직임(animation)은 그대로 둔다 — 앱이 그것이 끝나는 때를 기다리는 곳이 있다(표정 그림이 바뀔 때, 사이드바). */
+:root[data-bangju-light] *,
+:root[data-bangju-light] *::before,
+:root[data-bangju-light] *::after,
+:root[data-bangju-light] *::backdrop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+}
+/* (Tailwind의 그림자만. 고른 것을 알리는 테두리 ring도 box-shadow라서 통째로 끄면 안 된다) */
+:root[data-bangju-light] [class*='shadow-'],
+:root[data-bangju-light] .shadow {
+    --tw-shadow: 0 0 #0000 !important;
+}
+:root[data-bangju-light] [class*='drop-shadow'] {
+    filter: none !important;
+}
+:root[data-bangju-light] .animate-pulse {
+    animation: none !important;
+}

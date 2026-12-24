@@ -137,6 +137,16 @@ const none = { status: 404, body: {} };
     const history = await text('history');
     ok('the installed image is in the install history', (await text('installs')).includes('sha-aaaaaaa') && history.includes('설치본 기록') && history.includes('지금') && history.includes('되돌리는 법'), history.slice(0, 120));
 
+    // (g44) RisuBard's own files that 방주 changed, and whether the new version changes the same ones
+    const touched = JSON.parse(fs.readFileSync(path.join(__dirname, '../../server/node/bangju/touched.json'), 'utf8')).places;
+    const table = () => page.$$eval('#touchedList tbody tr', list => list.map(row => row.textContent.replace(/\s+/g, ' ').trim()));
+    const plainRows = await table();
+    ok('a box lists every place in RisuBard that was changed by hand, folded away', plainRows.length === touched.length && touched.every(place => plainRows.some(row => row.startsWith(place.where) && row.includes(place.what) && row.endsWith(place.file)))
+        && await page.$eval('#touchedList', box => !box.open) && (await text('touched')).includes(`아래 ${touched.length}곳뿐입니다`) && (await text('touchedHit')).includes('어느 곳도 바꾸지 않습니다'), plainRows[0]);
+    await open({ image: found(mainImage(MAIN)), status: found(check({ files: { total: 12, storage: [], dependencies: [], overlap: ['src/App.svelte', 'README.md'] } })) });
+    ok('a place that the new version changes too is marked, and counted', (await table()).filter(row => row.includes('새 버전도 바꿈')).join().includes('src/App.svelte') && (await table()).filter(row => row.includes('새 버전도 바꿈')).length === 1
+        && (await text('touchedHit')).includes('이 중 1곳을 같이 바꿉니다. 부딪치지 않고'), await text('touchedHit'));
+
     // 2. a trial image exists
     await open({ image: found(mainImage(MAIN)), status: found(check({ trialImage: { tag: 'bangju-test-up-ccccccc-bbbbbbb', builtAt: '2026-11-24T06:40:00Z' } })) });
     if (shots) { await page.click('#snapshotDone'); await page.screenshot({ path: path.join(shots, 'update-page.png'), fullPage: true }); }
@@ -164,6 +174,9 @@ const none = { status: 404, body: {} };
         && !(await has('#mergeStep')) && !(await has('#snapshotDone')) && high.includes('받지 않아도 지금 설치본은 계속 돌아갑니다') && await page.$eval('#handover', link => link.getAttribute('href')).then(href => /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/main\/docs\/bangju-handover\.md$/.test(href)), high.slice(0, 160));
 
     // 4. nothing new, and the installed image is the newest
+    ok('the places that clash are marked in the table of places changed by hand, and it stands open', await page.$eval('#touchedList', box => box.open) && (await table()).filter(row => row.includes('부딪침')).length === 2
+        && (await text('touchedHit')).includes('손으로 맞춰야'), await text('touchedHit'));
+
     await open({ image: found(mainImage(INSTALLED_SHA)), status: found(check({ base: { sha: INSTALLED_SHA, version: '0.9.104' }, upstream: { url: '', branch: 'main', sha: 'd'.repeat(40), version: '0.9.104' }, status: 'up-to-date', risk: 'none', reasons: [], commits: { total: 0, list: [] } })) });
     ok('when everything is current it says so twice and offers no steps', (await text('imageState')).includes('지금 설치본이 가장 새 것') && (await text('upstreamState')).includes('새 버전이 없습니다')
         && !(await has('#image ol')) && !(await has('#upstream ol')) && !(await has('#stale')));

@@ -6,6 +6,7 @@ import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedSt
 import { isNodeServer } from '../platform'
 import { startStartupWatch } from './startupWatch'
 import { cleanHelperId, cleanHelperPlaces, type HelperPlace } from './helperModel'
+import { applyLightMode } from './lightMode'
 
 // 방주: 들어갈 때 얼마나 받았는지 보여 준다(지켜보기만 한다: startupWatch.ts). 이 파일은 앱의 코드가 처음 실행될 때
 // 함께 실행되므로(App.svelte가 불러온다), 앱이 저장 자료를 읽기 시작하기 전에 켜진다.
@@ -69,6 +70,8 @@ export interface EasyPrefs {
     sideTab: SideTab
     /** 방주(g42): how wide the panel stands beside the screen, in pixels, as it was dragged. 0: by the window's width. */
     sideWidth: number
+    /** 방주(g44): 저사양 모드 — no blur, no soft movements, no shadows on this device. See lightMode.ts. */
+    light: boolean
     /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
     helperModel: string
     /**
@@ -91,6 +94,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     sideOpen: false,
     sideTab: 'modules',
     sideWidth: 0,
+    light: false,
     helperModel: '',
     helperAt: { persona: '', lore: '', firstMessage: '', loreAnalysis: '' },
 }
@@ -122,6 +126,7 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             sideOpen: value.sideOpen === true,
             sideTab: value.sideTab === 'chat' || value.sideTab === 'work' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
             sideWidth: typeof value.sideWidth === 'number' && value.sideWidth >= SIDE_MIN && value.sideWidth <= SIDE_MOST ? Math.round(value.sideWidth) : 0,
+            light: value.light === true,
             helperModel: cleanHelperId(value.helperModel),
             helperAt: cleanHelperPlaces(value.helperAt),
         }
@@ -151,6 +156,13 @@ export function urlModeOverride(search: string): boolean | null {
 }
 
 export const easyPrefs = $state<EasyPrefs>(readPrefs())
+// (g44) before anything is drawn, on the classic screens too
+applyLightMode(easyPrefs.light)
+export function setLightMode(on: boolean): void {
+    easyPrefs.light = on
+    saveEasyPrefs()
+    applyLightMode(on)
+}
 
 /** 방주: the model chosen on the spot for the AI helper ('' = follow the default). Lasts until the app is opened anew. */
 export const easyHelper = $state({ here: '' })
@@ -210,6 +222,8 @@ export const easyAddons = $state({
     outside: false,
     /** "작품": the part of the work's settings that is open (CharConfig's sub-menu number). */
     work: 0,
+    /** "작품" (g44): the additional assets are shown in the place of the settings. */
+    assets: false,
     /** Counts the presses on the tabs: a press on the tab that is already open brings its list back to the start. */
     turn: 0,
     /** Asked for by the opener: show the kept (archived) list of the tab. The panel takes it and sets it back. */

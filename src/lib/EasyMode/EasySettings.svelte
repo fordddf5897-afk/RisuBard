@@ -1,7 +1,7 @@
 <script lang="ts">
     import { ArchiveRestoreIcon, CheckIcon, ChevronRightIcon, DownloadIcon, ImageIcon, PlugIcon, PuzzleIcon, RefreshCwIcon, SettingsIcon, SparklesIcon, UploadIcon } from '@lucide/svelte'
     import { DBState, OtherBotsSubmenuIndex } from 'src/ts/stores.svelte'
-    import { UPDATE_PATH, archiveAvailable, easyPrefs, openUpdateCheck, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'
+    import { UPDATE_PATH, archiveAvailable, easyPrefs, openUpdateCheck, saveEasyPrefs, setLightMode } from 'src/ts/easyMode/state.svelte'
     import { importAppSkinFile, installAppSkinFromText, isAppSkinSuppressed, listAppSkins, selectAppSkin } from 'src/ts/gui/appSkinRuntime'
     import { appSkinSwatch, defaultAppSkinSwatch } from 'src/ts/gui/appSkinSwatch'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
@@ -193,6 +193,15 @@
             기존 화면의 사이드바 메뉴나 설정 화면의 '간편 모드로 전환'으로 다시 올 수 있어요.
             주소 끝에 <code>?classic</code>을 붙이면 이번만 기존 화면으로 열려요.
         </p>
+
+        <!-- 방주(g44): 저사양 모드. 이 기기에만 듣는다. -->
+        <div class="mt-5" data-easy-light>
+            <div class="flex items-center gap-3 rounded-xl border border-darkborderc bg-darkbg p-3">
+                <span class="min-w-0 flex-1 text-sm font-semibold">저사양 모드</span>
+                <ShSwitch checked={easyPrefs.light} ariaLabel="저사양 모드" onCheckedChange={setLightMode} />
+            </div>
+            <p class="mt-1 text-sm text-textcolor2">휴대폰처럼 느린 기기에서 켜 보세요. 뒤가 흐려 보이는 효과, 부드럽게 움직이는 효과, 그림자를 꺼서 화면이 덜 버벅여요. 이 기기에만 듣고, 대화나 저장 자료는 그대로예요.</p>
+        </div>
 
         <!-- 방주: 윗줄 버튼 자리. 오른쪽 위에 표시를 띄우는 플러그인이 버튼을 가릴 때 왼쪽으로 옮긴다. -->
         <div class="mt-5" data-easy-top-buttons>
