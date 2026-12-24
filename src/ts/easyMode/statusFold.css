@@ -1,0 +1,63 @@
+/* 방주(g50): 대화 안의 상태창을 한 줄로 접기(작품마다 켠다). 표시(data-bangju-fold)는 statusWatch.svelte.ts가 단다.
+   글의 DOM에는 아무것도 넣거나 빼지 않는다: RisuBard가 글을 고쳐 그릴 때 제 것과 견주기 때문이다. 표시와 이 꾸밈만으로 접는다. */
+[data-easy-chat] .chattext [data-bangju-fold='closed'] {
+    position: relative !important;
+    display: block !important;
+    float: none !important;
+    box-sizing: border-box !important;
+    width: auto !important;
+    max-width: 100% !important;
+    height: 2.25rem !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0.6rem 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    border: 1px dashed var(--color-darkborderc) !important;
+    border-radius: var(--risu-radius-lg) !important;
+    background: none !important;
+    box-shadow: 0 0 0 0 transparent !important;
+    transform: none !important;
+    animation: none !important;
+    color: transparent !important;
+    font-size: 0 !important;
+    line-height: 0 !important;
+    opacity: 1 !important;
+    cursor: pointer !important;
+}
+[data-easy-chat] .chattext [data-bangju-fold='closed'] > *,
+[data-easy-chat] .chattext [data-bangju-fold='closed']::after,
+[data-easy-chat] .chattext [data-bangju-fold='gone'] {
+    display: none !important;
+}
+[data-easy-chat] .chattext [data-bangju-fold='closed']::before {
+    content: '상태창 접어 둠 · 펼치기 ▾' !important;
+    position: absolute !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    width: auto !important;
+    height: auto !important;
+    padding: 0 0.8rem !important;
+    border: 0 !important;
+    background: none !important;
+    color: var(--color-textcolor2) !important;
+    font: 400 0.8125rem/1 var(--risu-font-ui) !important;
+    letter-spacing: 0 !important;
+    text-align: start !important;
+    text-indent: 0 !important;
+    white-space: nowrap !important;
+}
+[data-easy-chat] .chattext [data-bangju-fold='closed']:hover,
+[data-easy-chat] .chattext [data-bangju-fold='closed']:focus-visible {
+    border-color: var(--color-borderc) !important;
+}
+/* 펼친 것을 다시 접는 줄: 그 답의 글 맨 아래 */
+[data-easy-chat] .chattext[data-bangju-fold-open]::after {
+    content: '상태창 접기 ▴';
+    display: block;
+    height: 1.75rem;
+    color: var(--color-textcolor2);
+    font: 400 0.8125rem/1.75rem var(--risu-font-ui);
+    cursor: pointer;
+}
