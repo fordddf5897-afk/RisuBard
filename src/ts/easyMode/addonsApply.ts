@@ -14,7 +14,9 @@ import { customV3ProviderMetaStore } from 'src/ts/plugins/apiV3/v3.svelte'
 import { notePluginModels } from './pluginModelsSeen.svelte'
 import { removeModules } from 'src/ts/process/moduleRemoval'
 import { assignItemsToFolder, createCollectionFolder, normalizeCollectionOrganizerState, type CollectionOrganizerState } from 'src/ts/collectionOrganizer'
+import { get } from 'svelte/store'
 import { v4 } from 'uuid'
+import { doingChat } from 'src/ts/process/generationState'
 import { goneTies, toggleId, withIds } from './addons'
 
 function changed() {
@@ -64,6 +66,20 @@ export function togglePlugin(index: number): boolean {
     void loadPlugins()
     void requestImmediateSave()
     return true
+}
+
+/**
+ * Starts the plugins that are on again (the app's own way: it unloads and loads them all), once no answer is being made:
+ * a plugin that gives the model must not be taken away in the middle of one. Several calls in a row make one start.
+ */
+let restartTimer = 0
+export function restartPlugins(): void {
+    window.clearTimeout(restartTimer)
+    const start = () => {
+        if (get(doingChat)) { restartTimer = window.setTimeout(start, 1000); return }
+        void loadPlugins()
+    }
+    restartTimer = window.setTimeout(start, 700)
 }
 
 /** A new module made out of this bot (the bot stays as it is). The new module is off. */

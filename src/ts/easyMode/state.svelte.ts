@@ -279,10 +279,18 @@ export function openChatBeside(): boolean {
     return true
 }
 
-/** The module being edited in the popup ('' = the popup is shut). */
-export const easyModuleEdit = $state({ id: '' })
+/** The module being edited ('' = none): in the side panel, or (`wide`, g47) in the big window over the screen. */
+export const easyModuleEdit = $state({ id: '', wide: false })
 export function openEasyModuleEdit(id: string): void {
+    easyPluginEdit.name = ''
+    easyModuleEdit.wide = false
     easyModuleEdit.id = id
+}
+/** 방주(g47): the plugin whose settings and permissions are open in the side panel ('' = none). */
+export const easyPluginEdit = $state({ name: '' })
+export function openEasyPluginEdit(name: string): void {
+    easyModuleEdit.id = ''
+    easyPluginEdit.name = name
 }
 
 // The classic layout gets a way back through the same extension points plugins

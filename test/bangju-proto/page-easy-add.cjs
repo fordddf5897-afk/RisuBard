@@ -68,8 +68,8 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await until(async () => (await dialog()).includes('새 모듈의 이름'), 5000);
     await page.type('[role="alertdialog"] input, [role="dialog"] input', '내가 만든 모듈'); await page.keyboard.press('Enter');
     const editor = await until(() => page.$('[data-easy-module-edit]'), 8000);
-    ok('a new one: it asks for the name and opens the editing window at once', Boolean(editor) && (await app.text('[data-easy-module-edit-title]')).includes('내가 만든 모듈'));
-    await press('[data-easy-module-edit-window] header button'); await sleep(500);
+    ok('a new one: it asks for the name and opens its editor at once, in the panel', Boolean(editor) && !(await page.$('[data-easy-module-edit-window]')) && (await app.text('[data-easy-module-edit-title]')).includes('내가 만든 모듈'));
+    await press('[data-easy-panel-back]'); await sleep(500);
     ok('it is in the list and in the saved data, off', (await rows())[0].includes('내가 만든 모듈') && await until(async () => { const kept = await db(); const made = kept.modules.find(item => item.name === '내가 만든 모듈'); return made && !(kept.enabledModules || []).includes(made.id); }, 15000), (await rows())[0]);
 
     // ---- 플러그인

@@ -58,7 +58,7 @@ const FACES = ['웃음', '울음', 'arms crossed', '화남', 'surprised'];
     ok('a module turned on brings its pictures, turned off it takes them away', on === '모듈 옷장 모듈 2,모듈 꺼진 모듈 1' && (await sources()).join() === '모듈 옷장 모듈 2', `${on} → ${await sources()}`);
     await press('[data-easy-asset-module-edit]');
     ok('the pencil beside a module opens that module', Boolean(await until(() => page.$('[data-easy-module-edit]'), 8000)) && (await app.text('[data-easy-module-edit-title]')).includes('옷장 모듈'));
-    await press('[data-easy-module-edit-window] header button'); await sleep(400);
+    await press('[data-easy-panel-back]'); await sleep(400);
     await choosePlace('extra');
 
     const kinds = await page.$$eval('[data-easy-assets-kind]', list => list.map(item => item.textContent.trim()).join());

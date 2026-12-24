@@ -297,7 +297,7 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     ok('"영구 삭제" asks first and then both the kept record and the shell in the app are gone; the other modules stay', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('껍데기도 같이 지웁니다') && !!purged
         && purged.modules.map(module => module.id).join() === 'm-world,m-big' && (await archive('modules')).length === 0 && (await until(async () => (await keptRows()) === '', 6000)) !== false, purgeAsk);
 
-    // --- 모듈 수정 팝업: 앱의 편집 화면 그대로, 고치는 대로 저장
+    // --- 모듈 수정(옆 창 안에서, g47): 앱의 편집 화면 그대로, 고치는 대로 저장
     await showKept(false);
     await press(`${row('m-big')} [data-easy-module-open]`);
     await sleep(250);
@@ -313,13 +313,13 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     await inputs[1].click();
     await page.keyboard.type('직접 적은 소개글');
     const edited = await until(async () => { const now = await db(); const module = now.modules.find(item => item.id === 'm-big'); return module.name === '그림 많은 모듈 (고침)' && module.description === '직접 적은 소개글' ? module : null; }, 20000);
-    ok('"수정" opens the app\'s own module editor in a popup with the module\'s name and description; what is typed is saved on the server as it is typed, and nothing else of the module changes',
+    ok('"수정" opens the app\'s own module editor in the panel with the module\'s name and description; what is typed is saved on the server as it is typed, and nothing else of the module changes',
         editTitle === '모듈 수정: 그림 많은 모듈' && fields[0] === '그림 많은 모듈' && fields[1] === '' && !!edited && ['id', 'lorebook', 'regex', 'trigger', 'assets', 'customModuleToggle'].every(key => same(edited[key], original('m-big')[key])),
         `${editTitle} / ${JSON.stringify(fields.slice(0, 2))} / ${edited ? 'saved; other fields that differ: ' + [...new Set([...Object.keys(edited), ...Object.keys(original('m-big'))])].filter(key => !same(edited[key], original('m-big')[key])).map(key => `${key}=${JSON.stringify(edited[key])}`).join(' ') : 'not saved'}`);
     await page.keyboard.press('Escape');
     const popupShut = await until(async () => !(await page.$('[data-easy-module-edit]')), 6000);
     await sleep(300);
-    ok('Esc shuts the popup only: the panel stays open, and the row shows the new name', popupShut && !!(await page.$('[data-easy-addons]'))
+    ok('Esc goes back to the list: the panel stays open, and the row shows the new name', popupShut && !!(await page.$('[data-easy-addons]'))
         && (await page.$eval(`${row('m-big')}`, item => item.textContent)).includes('그림 많은 모듈 (고침)'));
     // (put back as it was, the same way, so that the rest of the checks see the module they know)
     await press('[data-easy-module-edit-open]');

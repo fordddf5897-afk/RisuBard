@@ -1,6 +1,7 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginProviderOwners, pluginV2, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { upsertProviderModel, withProviderName } from "../providerRegistry";
 import { notePluginModels } from "../../easyMode/pluginModelsSeen.svelte"; // bangju
+import { askPermission, forgetChoices, modelRefusedWords, permitted } from "../../easyMode/pluginPermissionsKept.svelte"; // bangju
 import { SandboxHost } from "./factory";
 import { getDatabase, normalizeChat } from "src/ts/storage/database.svelte";
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
@@ -610,11 +611,12 @@ const pluginPermissionGate = createPluginPermissionGate({
     write: (state) => writePersistentJson(pluginPermissionStateKey, state),
     remove: () => removePersistentKey(pluginPermissionStateKey),
     confirm: (pluginName, permission) =>
-        withPluginFramesBehindDialog(() => alertConfirm(pluginPermissionConsent(permission).replace("{}", pluginName))),
+        withPluginFramesBehindDialog(() => askPermission(pluginName, permission, pluginPermissionConsent(permission).replace("{}", pluginName))), // bangju: 묻는 창에 "계속 허용"도 넣는다
 });
 
 export async function resetAllPluginPermissions() {
     await pluginPermissionGate.resetAll()
+    await forgetChoices() // bangju
 }
 
 export async function resetPluginPermission(pluginName: string) {
@@ -623,6 +625,7 @@ export async function resetPluginPermission(pluginName: string) {
     if (plugin?.script) {
         await pluginPermissionGate.resetScript(await hasher(new TextEncoder().encode(plugin.script)))
     }
+    await forgetChoices(pluginName) // bangju
 }
 
 type PluginV3ProviderOptions = PluginV2ProviderOptions & {
@@ -648,7 +651,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     const oldApis = getV2PluginAPIs(plugin.name);
     const getPluginScriptHash = createPluginScriptHashGetter(plugin.script, hasher)
     const getPermission = async (permissionDesc: PluginPermission, reconfirm: boolean|'periodically' = false) => {
-        return pluginPermissionGate.request(plugin.name, await getPluginScriptHash(), permissionDesc, reconfirm)
+        const scriptHash = await getPluginScriptHash()
+        // bangju: 사용자가 정해 둔 것(허용·막기)이 있으면 그대로, 없으면 RisuBard의 원래 길로
+        return permitted(plugin.name, scriptHash, permissionDesc, (anew) => pluginPermissionGate.request(plugin.name, scriptHash, permissionDesc, anew || reconfirm))
     }
     const createBardWikiAuth = () => forageStorage.createAuth()
     const warnBardWikiCompatibilityFailure = (error: unknown) => {
@@ -740,7 +745,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             console.warn(`[WARN] addProvider is a powerful API that can potentially be unsafe if used incorrectly. addProvider's functionality might be limited or changed in future updates to ensure security. please use other APIs if possible.`);
             const provs = withProviderName(get(customProviderStore), name)
             pluginV2.providers.set(name, async (arg, abortSignal) => {
-               await getPermission('provider', 'periodically');
+               if (!await getPermission('provider', 'periodically')) return { success: false, content: modelRefusedWords(plugin.displayName || plugin.name) } // bangju: 막으면 정말 부르지 않는다
                //mode is overridden to v3, due to vulnerabilities using mode.
                //Alternative to mode will be added in future
                arg.mode = 'v3'

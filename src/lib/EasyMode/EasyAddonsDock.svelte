@@ -14,7 +14,7 @@
     import type { character } from 'src/ts/storage/database.svelte'
     import { isKeptShell } from 'src/ts/easyMode/addons'
     import {
-        addonsDockWidth, chooseSideTab, clampHandleY, closeSide, easyAddons, easyPrefs, easyView, isChatTab, openSide, saveEasyPrefs, sideShown, sideTabNow, type SideTab,
+        addonsDockWidth, chooseSideTab, clampHandleY, closeSide, easyAddons, easyModuleEdit, easyPluginEdit, easyPrefs, easyView, isChatTab, openSide, saveEasyPrefs, sideShown, sideTabNow, type SideTab,
     } from 'src/ts/easyMode/state.svelte'
     import SideChatList from '../SideBars/SideChatList.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
@@ -22,6 +22,7 @@
     import EasySideWork from './EasySideWork.svelte'
     import EasySideAssets from './EasySideAssets.svelte'
     import EasyModuleEdit from './EasyModuleEdit.svelte'
+    import EasyPluginEdit from './EasyPluginEdit.svelte'
 
     interface Props {
         /** The big "작품 설정" window is open. */
@@ -109,6 +110,8 @@
         reset: () => { stopDragging(); easyPrefs.sideWidth = 0; saveEasyPrefs() },
     }
     onDestroy(() => { easyAddons.dockWidth = 0 })
+    // what was open inside the panel is shut with it
+    $effect(() => { if (!shown) untrack(() => { if (!easyModuleEdit.wide) easyModuleEdit.id = ''; easyPluginEdit.name = '' }) })
     // (g42) 독자 게시판은 앱이 화면 오른쪽 끝에 세운다. 옆 창이 오른쪽에 서 있으면 그만큼 비켜 선다(이 파일 아래쪽의 꾸밈 규칙이 읽는다. 안 그러면 창 뒤에 가려진다).
     $effect(() => {
         const root = document.documentElement
@@ -225,6 +228,9 @@
                     <EasyAddons {tab} turn={easyAddons.turn} {chaId} {inChat} onClose={closeSide} onFilled={() => { filled = true }} />
                 {/key}
             {/if}
+            <!-- (g47) 목록 위에 한 겹으로 열린다. 목록은 그 아래에 그대로 있어서, 돌아오면 보던 자리다. -->
+            <EasyModuleEdit inPanel />
+            <EasyPluginEdit />
         {/if}
     </EasySidePanel>
 {/if}

@@ -38,7 +38,7 @@
         purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin, storedOfPlugins,
         type KeptModule, type KeptPlugin, type PreviousPlugin,
     } from 'src/ts/easyMode/addonArchive'
-    import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
+    import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, openEasyPluginEdit, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
     import { askModuleIntro } from 'src/ts/easyMode/moduleIntroAsk'
     import EasyHelperModel from './EasyHelperModel.svelte'
     import { helperNow } from 'src/ts/easyMode/helperModelNow'
@@ -1021,7 +1021,7 @@
                         </div>
                     {/if}
                     <div class="mt-2 flex flex-wrap items-center gap-2">
-                        <button type="button" class="easy-addon-action" title="이름, 설명, 로어북, 정규식, 트리거, 그림을 팝업에서 고칩니다" data-easy-module-edit-open onclick={() => openEasyModuleEdit(row.module.id)}>수정</button>
+                        <button type="button" class="easy-addon-action" title="이름, 설명, 로어북, 정규식, 트리거, 그림을 이 자리에서 고칩니다" data-easy-module-edit-open onclick={() => openEasyModuleEdit(row.module.id)}>수정</button>
                         <button type="button" class="easy-addon-action" disabled={Boolean(intro?.busy)} aria-expanded={intro?.id === row.module.id}
                             title="AI 소개글 상자를 엽니다. 여기서는 아무것도 보내지 않습니다 — 상자 안에서 모델을 고르고 '시작'을 눌러야 고른 모델(AI 도우미 모델)로 나갑니다. 답은 먼저 보여 드리고, 넣겠다고 하실 때만 설명 칸에 넣습니다"
                             data-easy-module-intro onclick={() => openIntro(row.module.id)}>AI 소개글</button>
@@ -1106,6 +1106,7 @@
             {#if opened === `plugin:${key}`}
                 <div class="easy-addon-more" data-easy-addon-more data-easy-plugin-more>
                     <p class="break-words text-xs text-textcolor2">이름: {row.plugin.name}</p>
+                    <div class="mt-2"><button type="button" class="easy-addon-action" title="설정값과, 묻지 않고 허용하거나 막을 권한을 이 자리에서 정합니다" data-easy-plugin-edit-open onclick={() => openEasyPluginEdit(key)}>설정 · 권한</button></div>
                     {#if mine && (mine.home.length || mine.settings.length)}
                         <p class="mt-2 text-xs text-textcolor2">홈에서 쓰는 버튼입니다(기존 화면의 옆 메뉴나 설정 메뉴에 들어가는 것). 여기서 누를 수 있습니다.</p>
                         <div class="mt-1 flex flex-wrap gap-2">

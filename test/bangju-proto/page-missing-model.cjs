@@ -34,10 +34,10 @@ const plugin = (late, enabled = true) => ({
     const send = async words => { await page.$eval('[data-easy-chat] textarea.text-input-area', box => box.focus()); await page.keyboard.type(words); await page.keyboard.press('Enter'); };
     // (the first use of a plugin's model asks for leave: yes)
     const words = async (pattern, ms = 40000) => until(async () => {
-        await app.answer(/^(허용|allow|yes|예|네)/);
+        await app.answer(/^(허용|3일 동안 허용|allow|yes|예|네)/);
         return page.evaluate(source => [...document.querySelectorAll('[data-sonner-toast], [role="alertdialog"], [role="dialog"]')].map(item => item.innerText.replace(/\s+/g, ' ')).find(line => new RegExp(source).test(line)) || '', pattern.source);
     }, ms);
-    const replies = async count => until(async () => { await app.answer(/^(허용|allow|yes|예|네)/); return (await page.$$eval('[data-easy-chat] .chattext', list => list.filter(item => item.innerText.includes('주 모델의 답이에요.')).length)) >= count; }, 30000);
+    const replies = async count => until(async () => { await app.answer(/^(허용|3일 동안 허용|allow|yes|예|네)/); return (await page.$$eval('[data-easy-chat] .chattext', list => list.filter(item => item.innerText.includes('주 모델의 답이에요.')).length)) >= count; }, 30000);
 
     const status = await patch([
         { op: 'add', path: '/plugins', value: [plugin(9000)] }, { op: 'add', path: '/language', value: 'ko' }, { op: 'add', path: '/maxContext', value: 200000 }, { op: 'add', path: '/openAIKey', value: '' },

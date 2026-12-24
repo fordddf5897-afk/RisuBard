@@ -68,6 +68,9 @@ const MANY = 80;
         if (!(await page.$('[data-easy-module-edit-open]'))) { await press('[data-easy-module="m-pics"] [data-easy-module-open]'); await sleep(250); }
         await press('[data-easy-module-edit-open]');
         await until(() => page.$('[data-easy-module-edit]'), 8000);
+        // (g47: it opens in the panel; here the big window is looked at. The panel: page-easy-panel-edit.cjs)
+        await press('[data-easy-module-edit-wide]');
+        await until(() => page.$('[data-easy-module-edit-window]'), 8000);
         await sleep(300);
         // the fifth tab of the app's editor: the pictures ("Additional Assets" / "추가 에셋")
         return page.evaluate(() => { const tab = [...document.querySelectorAll('[data-easy-module-edit] button')].find(button => /additional assets|추가 에셋/i.test(button.textContent)); if (tab) tab.click(); return Boolean(tab); });

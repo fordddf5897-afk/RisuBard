@@ -32,13 +32,26 @@
     $effect(() => {
         const note = (event: KeyboardEvent) => {
             // (in front of this panel: one of the app's dialogs or the picture viewer, or the module window this panel opened)
-            if (event.key === 'Escape') inFrontAtKey = modalInFront() || Boolean(document.querySelector('[data-easy-module-edit]'))
+            if (event.key === 'Escape') inFrontAtKey = modalInFront() || Boolean(document.querySelector('[data-easy-module-edit-window]'))
         }
         window.addEventListener('keydown', note, true)
         return () => window.removeEventListener('keydown', note, true)
     })
+    // (g47) 폰에서는 옆 창이 화면 위에 덮인다. RisuBard의 로어북 편집기는 대화 칸에 붙어서 뜨므로([data-lorebook-dock]) 그 뒤에 가려진다:
+    // 편집기가 떠 있는 동안 이 창을 숨긴다(없애지 않는다: 편집기를 연 쪽이 이 안에 살아 있어야 한다). EasySheet가 하는 것과 같다.
+    let over: HTMLElement | null = $state(null)
+    let behindEditor = $state(false)
+    $effect(() => {
+        const node = over
+        if (!node) { behindEditor = false; return }
+        const look = () => { const editor = document.querySelector('[data-lorebook-dock]'); behindEditor = Boolean(editor && !node.contains(editor)) }
+        const watcher = new MutationObserver(look)
+        watcher.observe(document.body, { childList: true, subtree: true })
+        look()
+        return () => watcher.disconnect()
+    })
     function onKeydown(event: KeyboardEvent) {
-        if (event.key === 'Escape' && !inFrontAtKey && !(stays && docked > 0)) onClose()
+        if (event.key === 'Escape' && !inFrontAtKey && !behindEditor && !(stays && docked > 0)) onClose()
     }
 </script>
 
@@ -62,7 +75,7 @@
         </nav>
     </div>
 {:else}
-    <div class="fixed inset-0 z-40 flex bg-overlay/60" class:justify-end={!left} class:justify-start={left} role="presentation" data-easy-side={left ? 'left' : 'right'}>
+    <div class="fixed inset-0 z-40 flex bg-overlay/60" class:hidden={behindEditor} bind:this={over} class:justify-end={!left} class:justify-start={left} role="presentation" data-easy-side={left ? 'left' : 'right'}>
         <button type="button" class="absolute inset-0 cursor-default" aria-label="닫기" onclick={onClose}></button>
         <nav
             class="easy-side-nav relative flex h-full flex-col overflow-hidden border-darkborderc bg-bgcolor text-textcolor shadow-xl"
