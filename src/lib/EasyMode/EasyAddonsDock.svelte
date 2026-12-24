@@ -23,6 +23,7 @@
     import EasySideAssets from './EasySideAssets.svelte'
     import EasyModuleEdit from './EasyModuleEdit.svelte'
     import EasyPluginEdit from './EasyPluginEdit.svelte'
+    import EasyPluginPermissions from './EasyPluginPermissions.svelte'
 
     interface Props {
         /** The big "작품 설정" window is open. */
@@ -111,7 +112,7 @@
     }
     onDestroy(() => { easyAddons.dockWidth = 0 })
     // what was open inside the panel is shut with it
-    $effect(() => { if (!shown) untrack(() => { if (!easyModuleEdit.wide) easyModuleEdit.id = ''; easyPluginEdit.name = '' }) })
+    $effect(() => { if (!shown) untrack(() => { if (!easyModuleEdit.wide) easyModuleEdit.id = ''; easyPluginEdit.name = ''; easyPluginEdit.many = [] }) })
     // (g42) 독자 게시판은 앱이 화면 오른쪽 끝에 세운다. 옆 창이 오른쪽에 서 있으면 그만큼 비켜 선다(이 파일 아래쪽의 꾸밈 규칙이 읽는다. 안 그러면 창 뒤에 가려진다).
     $effect(() => {
         const root = document.documentElement
@@ -231,6 +232,7 @@
             <!-- (g47) 목록 위에 한 겹으로 열린다. 목록은 그 아래에 그대로 있어서, 돌아오면 보던 자리다. -->
             <EasyModuleEdit inPanel />
             <EasyPluginEdit />
+            <EasyPluginPermissions />
         {/if}
     </EasySidePanel>
 {/if}

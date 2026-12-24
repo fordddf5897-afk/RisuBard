@@ -48,7 +48,7 @@
     <EasySheet title="프리셋 노트" onClose={() => { open = false }}>
         <div class="mx-auto flex max-w-2xl flex-col gap-3 p-4" data-easy-notes>
             <p class="text-sm text-textcolor2">켜 둔 노트의 내용이 다음 답부터 AI에게 전달됩니다. 이 채팅에만 적용되고, 다른 채팅은 그대로입니다.</p>
-            {#each notes as note, at (note.id)}
+            {#each notes as note, at}
                 <div class="flex items-start gap-3 rounded-xl border border-darkborderc bg-darkbg p-3" data-easy-note={note.id}>
                     <div class="min-w-0 flex-1">
                         <p class="text-sm font-semibold" data-easy-note-name>{note.name}</p>

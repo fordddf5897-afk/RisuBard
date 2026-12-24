@@ -7,6 +7,7 @@
 //   - "ready"인 그림만 주소를 넣어 받는다(이미 만들어져 있어 바로 온다).
 //   - "making"인 그림은 빈 칸으로 두고 잠시 뒤에 다시 묻는다. 서버는 뒤에서 한 장씩 만든다.
 //   - "failed"인 그림(서버가 줄일 수 없는 것)과 서버 저장 그림이 아닌 것은 원본을 그대로 보여 준다(RisuBard의 원래 모습).
+//   - 로그인 쿠키가 다 되어(7일) 서버가 거절하면(401) 쿠키를 새로 받아 한 번 더 묻는다(g48). 그림은 그 쿠키로만 받을 수 있어서, 안 그러면 모두 깨져 보인다.
 //   - 스크롤해서 지나가거나 화면을 나가면 그 그림은 더 묻지 않는다. 서버는 묻지 않는 그림을 만들지 않는다.
 // 남은 장수와 한 장에 걸리는 시간을 화면 아래에 작게 보여 준다.
 // 서버가 이 물음을 모르거나(옛 서버) 답하지 못하면 예전 방식으로 돌아간다(작은 그림 주소를 바로 넣는다).
@@ -54,6 +55,8 @@ let again = false
 /** The server cannot be asked: the old way (the small picture's address is put in directly). */
 let plain = false
 let hadWanted = false
+/** The sign-in cookie was asked for anew at this time (it lives seven days; a tab can stay open longer). */
+let renewedAt = 0
 let info = { perPictureMs: 0, where: '' }
 
 function newTicket(): string {
@@ -120,6 +123,16 @@ function wantedKeys(): string[] {
     return keys
 }
 
+/** The pictures come by the sign-in cookie alone. When it is gone (it lives seven days), the app's own sign-in gets a new one, as it does when it is opened. */
+async function renewSession(): Promise<boolean> {
+    if (Date.now() - renewedAt < 60_000) return false
+    renewedAt = Date.now()
+    try {
+        const { forageStorage } = await import('../globalApi.svelte')
+        return (await fetch('/api/session', { method: 'POST', credentials: 'same-origin', headers: { 'risu-auth': await forageStorage.createAuth() } })).ok
+    } catch { return false }
+}
+
 async function sync() {
     if (plain) { for (const [node, entry] of entries) show(node, entry); showBadge(0); return }
     if (asking) { again = true; return }
@@ -130,7 +143,9 @@ async function sync() {
     ticket ||= newTicket()
     let left = 0
     try {
-        const response = await fetch(ASK_PATH, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ side: PREVIEW_SIDE, ticket, keys: wanted }) })
+        const ask = () => fetch(ASK_PATH, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ side: PREVIEW_SIDE, ticket, keys: wanted }) })
+        let response = await ask()
+        if (response.status === 401 && await renewSession()) response = await ask()
         if (!response.ok) throw new Error(String(response.status))
         const answer = await response.json() as { states?: Record<string, string>; perPictureMs?: number; where?: string }
         for (const key of wanted) {

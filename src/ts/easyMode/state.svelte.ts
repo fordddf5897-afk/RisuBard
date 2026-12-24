@@ -283,14 +283,22 @@ export function openChatBeside(): boolean {
 export const easyModuleEdit = $state({ id: '', wide: false })
 export function openEasyModuleEdit(id: string): void {
     easyPluginEdit.name = ''
+    easyPluginEdit.many = []
     easyModuleEdit.wide = false
     easyModuleEdit.id = id
 }
 /** 방주(g47): the plugin whose settings and permissions are open in the side panel ('' = none). */
-export const easyPluginEdit = $state({ name: '' })
+export const easyPluginEdit = $state({ name: '', many: [] as string[] })
 export function openEasyPluginEdit(name: string): void {
     easyModuleEdit.id = ''
+    easyPluginEdit.many = []
     easyPluginEdit.name = name
+}
+/** (g48) The permissions of several plugins at once. */
+export function openEasyPluginPermissions(names: readonly string[]): void {
+    easyModuleEdit.id = ''
+    easyPluginEdit.name = ''
+    easyPluginEdit.many = [...names]
 }
 
 // The classic layout gets a way back through the same extension points plugins

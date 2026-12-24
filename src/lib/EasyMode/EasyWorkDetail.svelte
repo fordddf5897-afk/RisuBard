@@ -689,7 +689,7 @@
                     </div>
                     {#if personas.length}
                         <div class="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:px-0" role="radiogroup" aria-labelledby="easy-persona-title">
-                            {#each personas as persona (persona.id)}
+                            {#each personas as persona}
                                 {@const checked = persona.id === activePersona}
                                 <button type="button" role="radio" aria-checked={checked} class="flex w-20 shrink-0 flex-col items-center gap-1.5 rounded-xl border p-2" class:border-primary={checked} class:bg-selected={checked} class:border-transparent={!checked} onclick={() => { selectedPersona = persona.id }}>
                                     <EasyImage src={persona.icon} alt="" fallback={persona.name} className="h-12 w-12 rounded-full object-cover text-lg" />

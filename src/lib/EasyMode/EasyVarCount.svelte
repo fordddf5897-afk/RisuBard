@@ -159,7 +159,7 @@
             <div data-easy-var-count-list>
                 <h3 class="mb-2 text-sm font-semibold">변수를 쓰는 작품 {withVars.length}개</h3>
                 <ul class="divide-y divide-darkborderc rounded-xl border border-darkborderc">
-                    {#each withVars.slice(0, shown) as work (work.chaId)}
+                    {#each withVars.slice(0, shown) as work}
                         {@const names = work.kind === 'live' ? work.live : work.writes}
                         <li class="px-3 py-2.5" data-easy-var-count-work={work.chaId} data-kind={work.kind}>
                             <div class="flex flex-wrap items-baseline gap-x-2">

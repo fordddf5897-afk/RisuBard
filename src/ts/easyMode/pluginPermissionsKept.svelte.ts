@@ -59,9 +59,13 @@ const keyOf = (plugin: string, kind: string, code: string) => `${plugin}\n${kind
 
 /** Chosen by hand on the screen. "묻기" also ends a yes that was given before. */
 export async function choosePermission(plugin: string, kind: PluginPermission, choice: PermissionChoice, code: string): Promise<void> {
-    permissionChoices.refused = permissionChoices.refused.filter((item) => !item.startsWith(`${plugin}\n${kind}\n`))
-    const next: KeptChoice = choice === 'allow' ? { choice, code } : { choice }
-    await keep((kept) => withChoice(kept, plugin, kind, next))
+    await choosePermissions([{ plugin, kind, code }], choice)
+}
+/** The same for several at once: put down in one go. */
+export async function choosePermissions(items: readonly { plugin: string; kind: PluginPermission; code: string }[], choice: PermissionChoice): Promise<void> {
+    if (!items.length) return
+    permissionChoices.refused = permissionChoices.refused.filter((refused) => !items.some((item) => refused.startsWith(`${item.plugin}\n${item.kind}\n`)))
+    await keep((kept) => items.reduce((all, { plugin, kind, code }) => withChoice(all, plugin, kind, (choice === 'allow' ? { choice, code } : { choice }) satisfies KeptChoice), kept))
 }
 /** The app's own "권한 응답 초기화" clears these too. Without a name: all plugins. */
 export async function forgetChoices(plugin?: string): Promise<void> {

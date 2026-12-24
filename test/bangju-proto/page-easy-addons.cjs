@@ -325,7 +325,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await press('[data-easy-addons-unpick]');
     await flip('[data-easy-plugin="test-plugin-b"] [data-easy-plugin-switch]');
     const backToOne = await until(async () => { const now = await db(); return now.plugins.map(item => Boolean(item.enabled)).join() === 'true,false' ? now : null; }, 15000);
-    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 보관함으로 | 폴더로 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
+    ok('picked plugins are switched off and on in one go', pluginBar === '2개 고름 / 켜기 | 끄기 | 권한 | 보관함으로 | 폴더로 | 지우기' && !!bothOff && !!bothOn && !!backToOne, pluginBar);
     await press('[data-easy-addons-manage]');
     const manage = await until(async () => !(await page.$('[data-easy-shell]')) && !!(await page.$('.settings-page')), 10000);
     ok('"자세한 관리 열기" goes to the app\'s own management screen', manage === true);
@@ -644,7 +644,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     await answerYes();
     const archived = await until(async () => { const now = await db(); return now.plugins.length === 1 && now.plugins[0].name === 'test-plugin-b' ? now : null; }, 20000);
     const keptOnServer = await api.get('/api/bangju/addons?kind=plugins');
-    ok('"보관함으로" asks first; then the plugin leaves the app (saved on the server) and is kept in the archive, with its state', barWithArchive === '1개 고름 / 켜기 | 끄기 | 보관함으로 | 폴더로 | 지우기' && archiveAsk.includes('플러그인 1개를 보관함으로 옮깁니다') && archiveAsk.includes('1개는 지금 켜져 있습니다')
+    ok('"보관함으로" asks first; then the plugin leaves the app (saved on the server) and is kept in the archive, with its state', barWithArchive === '1개 고름 / 켜기 | 끄기 | 권한 | 보관함으로 | 폴더로 | 지우기' && archiveAsk.includes('플러그인 1개를 보관함으로 옮깁니다') && archiveAsk.includes('1개는 지금 켜져 있습니다')
         && !!archived && keptOnServer.json.items.length === 1 && keptOnServer.json.items[0].name === 'test-plugin-a' && keptOnServer.json.items[0].enabled === true, `${barWithArchive} / ${archiveAsk.replace(/\s+/g, ' ').slice(0, 120)} / ${keptOnServer.text.slice(0, 160)}`);
     const toggleAfter = await until(async () => ((await keptToggle()) === '보관함 1' ? '보관함 1' : ''), 8000);
     await press('[data-easy-addons-kept-toggle]');

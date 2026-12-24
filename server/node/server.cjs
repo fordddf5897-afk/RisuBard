@@ -1998,7 +1998,10 @@ function saveSessions() {
 
 loadSessions()
 
+const { cookieNameFor, ownSessionToken } = require('./bangju/session-cookie.cjs') // bangju: 같은 주소의 다른 포트와 쿠키가 겹치지 않게
 function parseSessionCookie(req) {
+    const own = ownSessionToken(req) // bangju
+    if (own && sessions.has(own)) return own // bangju
     const cookieHeader = req.headers.cookie || ''
     for (const part of cookieHeader.split(';')) {
         const eq = part.indexOf('=')
@@ -4014,7 +4017,7 @@ app.post('/api/session', async (req, res) => {
     }
     saveSessions()
     const maxAge = 7 * 24 * 60 * 60 // seconds
-    res.setHeader('Set-Cookie', `risu-session=${token}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}; Path=/`)
+    res.setHeader('Set-Cookie', `${cookieNameFor(req)}=${token}; HttpOnly; SameSite=Strict; Max-Age=${maxAge}; Path=/`) // bangju: 이름에 포트
     res.json({ ok: true })
 })
 

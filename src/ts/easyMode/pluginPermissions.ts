@@ -97,6 +97,36 @@ export function kindsUsed(script: string, known: readonly PluginPermission[]): {
     return { used: PERMISSION_KINDS.filter(uses), others: PERMISSION_KINDS.filter((item) => !uses(item)) }
 }
 
+// ---- 여러 플러그인을 한꺼번에(g48) ----
+export interface PickedPlugin {
+    name: string
+    label: string
+    script: string
+}
+/** One permission, and those of the picked plugins whose code uses it. `now`: what is chosen, when it is the same for all of them. */
+export interface SharedPermission {
+    item: PermissionKind
+    who: { name: string; label: string; choice: PermissionChoice }[]
+    now: PermissionChoice | 'mixed'
+}
+/** Only what each plugin's own code uses: a permission no picked plugin uses is not offered, and one that a plugin does not use is not given to it. */
+export function sharedPermissions(plugins: readonly PickedPlugin[], kept: KeptChoices): SharedPermission[] {
+    const uses = plugins.map((plugin) => ({ plugin, used: kindsUsed(plugin.script, Object.keys(Object.hasOwn(kept, plugin.name) ? kept[plugin.name] : {}) as PluginPermission[]).used }))
+    return PERMISSION_KINDS.flatMap((item) => {
+        const who = uses.filter(({ used }) => used.includes(item)).map(({ plugin }) => ({ name: plugin.name, label: plugin.label, choice: choiceAt(kept, plugin.name, item.kind)?.choice ?? 'ask' as const }))
+        return who.length ? [{ item, who, now: who.every((one) => one.choice === who[0].choice) ? who[0].choice : 'mixed' as const }] : []
+    })
+}
+export const CHOICE_NAMES: Record<PermissionChoice, string> = { allow: '허용', ask: '묻기', block: '막기' }
+/** Who is named under a permission; with what each has, when they differ. */
+export function whoLine(shared: SharedPermission): string {
+    return shared.who.map((one) => (shared.now === 'mixed' ? `${one.label}(${CHOICE_NAMES[one.choice]})` : one.label)).join(', ')
+}
+/** Asked before everything is allowed at once: all of it is named. */
+export function allowAllQuestion(shared: readonly SharedPermission[], plugins: number): string {
+    return `플러그인 ${plugins}개에 아래 권한을 한꺼번에 허용합니다.\n\n${shared.map((one) => `· ${one.item.name}: ${one.who.map((who) => who.label).join(', ')}`).join('\n')}\n\n묻지 않고 쓰게 됩니다. 만든 사람을 믿을 수 있는 플러그인만 골랐는지 봐 주세요.${shared.some((one) => one.item.kind === 'provider' || one.item.kind === 'sendChat') ? ' 요금이 나갈 수 있는 권한이 들어 있습니다.' : ''}\n플러그인이 업데이트되면 한 번은 다시 묻습니다.\n\n허용할까요?`
+}
+
 /** The words under a permission: how it stands now. `app`: what the app itself remembers of a question. */
 export function standing(choice: KeptChoice | undefined, code: string, now: number, app: { granted?: boolean; until?: number } | undefined, refused: boolean): string {
     const until = (at: number) => { const day = new Date(at); return `${day.getMonth() + 1}월 ${day.getDate()}일 ${String(day.getHours()).padStart(2, '0')}:${String(day.getMinutes()).padStart(2, '0')}` }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { afterYes, choiceAt, cleanChoices, kindsUsed, NO_END, PERIOD_MS, PERMISSION_KINDS, standing, verdict, withChoice, type KeptChoices } from './pluginPermissions'
+import { afterYes, allowAllQuestion, choiceAt, cleanChoices, kindsUsed, NO_END, PERIOD_MS, PERMISSION_KINDS, sharedPermissions, standing, verdict, whoLine, withChoice, type KeptChoices } from './pluginPermissions'
 
 const held = vi.hoisted(() => ({ file: null as unknown, etag: 0, answers: [] as string[], asked: [] as string[], refuse: 0, broken: false }))
 vi.mock('../storage/persistentKv', () => ({
@@ -155,6 +155,22 @@ describe('plugin permissions: asking and keeping (g47)', () => {
         expect(held.file).toEqual({ pm: { db: { choice: 'allow', code: 'c1' }, provider: { choice: 'allow', code: 'c1' } }, other: { db: { choice: 'block' } } })
     })
 
+    it('several at once are put down in one write, and a no given before is forgotten for each', async () => {
+        const kept = await start(); const ask = gate(kept)
+        held.answers = ['2']
+        expect(await kept.permitted('b', 'c2', 'provider', ask('b', 'provider'))).toBe(false)
+        const before = held.etag
+        await kept.choosePermissions([{ plugin: 'pm', kind: 'db', code: 'c1' }, { plugin: 'pm', kind: 'provider', code: 'c1' }, { plugin: 'b', kind: 'provider', code: 'c2' }], 'allow')
+        expect(held.etag - before).toBe(1)
+        expect(held.file).toMatchObject({ pm: { db: { choice: 'allow', code: 'c1' }, provider: { choice: 'allow', code: 'c1' } }, b: { provider: { choice: 'allow', code: 'c2' } } })
+        expect(await kept.permitted('b', 'c2', 'provider', ask('b', 'provider'))).toBe(true)
+        await kept.choosePermissions([{ plugin: 'pm', kind: 'db', code: 'c1' }, { plugin: 'b', kind: 'provider', code: 'c2' }], 'block')
+        expect(await kept.permitted('pm', 'c1', 'db', ask('pm', 'db'))).toBe(false)
+        expect(await kept.permitted('pm', 'c1', 'provider', ask('pm', 'provider'))).toBe(true)
+        await kept.choosePermissions([], 'allow')
+        expect(held.etag - before).toBe(2)
+    })
+
     it('the app\'s own reset clears them too, and when nothing can be read the app asks', async () => {
         const kept = await start(); const ask = gate(kept)
         await kept.choosePermission('pm', 'db', 'allow', 'c1'); await kept.choosePermission('b', 'db', 'allow', 'c1')
@@ -170,6 +186,32 @@ describe('plugin permissions: asking and keeping (g47)', () => {
     })
 })
 
+describe('several plugins at once', () => {
+    const plugins = [
+        { name: 'pm', label: 'PM', script: 'risuai.addProvider(); risuai.getDatabase()' },
+        { name: 'b', label: '둘째', script: 'risuai.getDatabase()' },
+        { name: 'quiet', label: '조용한 것', script: 'console.log(1)' },
+    ]
+    it('a permission is offered only for those whose code uses it, and says whether they all stand the same', () => {
+        const none = sharedPermissions(plugins, {})
+        expect(none.map((one) => [one.item.kind, one.now, one.who.map((who) => who.name).join()])).toEqual([['provider', 'ask', 'pm'], ['db', 'ask', 'pm,b']])
+        const mixed = sharedPermissions(plugins, { pm: { db: { choice: 'allow', code: 'x' } } })
+        expect(mixed[1].now).toBe('mixed')
+        expect(whoLine(mixed[1])).toBe('PM(허용), 둘째(묻기)')
+        expect(whoLine(mixed[0])).toBe('PM')
+        expect(sharedPermissions(plugins, { pm: { db: { choice: 'block' } }, b: { db: { choice: 'block' } } })[1].now).toBe('block')
+        expect(sharedPermissions([plugins[2]], {})).toEqual([])
+        // (a name that is also the name of something every object has)
+        expect(sharedPermissions([{ name: 'constructor', label: 'c', script: 'getDatabase()' }], {})[0].now).toBe('ask')
+    })
+    it('before everything is allowed, all of it is named, and money is mentioned when it can cost any', () => {
+        const words = allowAllQuestion(sharedPermissions(plugins, {}), 2)
+        expect(words).toContain('· 모델 부르기: PM\n· 저장 자료 읽기: PM, 둘째')
+        expect(words).toContain('요금이 나갈 수 있는 권한')
+        expect(allowAllQuestion(sharedPermissions([plugins[1]], {}), 1)).not.toContain('요금')
+    })
+})
+
 describe('the lines in RisuBard\'s file', () => {
     const source = readFileSync('src/ts/plugins/apiV3/v3.svelte.ts', 'utf8')
     it('every permission goes past what was chosen, and a plugin that may not call models does not', () => {
@@ -178,5 +220,9 @@ describe('the lines in RisuBard\'s file', () => {
         expect(source).toContain("if (!await getPermission('provider', 'periodically')) return { success: false")
         expect(source).toContain('askPermission(pluginName, permission,')
         expect(source.match(/await forgetChoices\(/g)?.length).toBe(2)
+    })
+    it('all running plugins are stopped before they are started again (each takes itself out of the list while it is gone through)', () => {
+        expect(source).toContain('await Promise.all([...v3PluginInstances].map(async (instance) => {')
+        expect(source).not.toContain('await Promise.all(v3PluginInstances.map(')
     })
 })

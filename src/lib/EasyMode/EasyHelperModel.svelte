@@ -38,7 +38,7 @@
         <select class="min-w-[min(9rem,100%)] max-w-full flex-1 rounded-md border border-darkborderc bg-bgcolor px-2 py-1.5 text-xs text-textcolor" data-easy-helper-select
             value={shown} onchange={(event) => choose(event.currentTarget.value === '__gone__' ? '' : event.currentTarget.value)}>
             {#if shown === '__gone__'}<option value="__gone__">(없어진 모델 프리셋)</option>{/if}
-            {#each options as option (option.value)}
+            {#each options as option}
                 <option value={option.value}>{option.label}</option>
             {/each}
         </select>

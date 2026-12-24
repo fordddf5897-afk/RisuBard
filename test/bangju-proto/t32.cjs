@@ -7,6 +7,8 @@
 //   node t32.cjs <base>
 const { client } = require('./h.cjs');
 const [base] = process.argv.slice(2);
+// (g48) the browser keeps cookies by address and not by port: the port is in the name, so that two servers on one address do not wipe out each other's sign-in
+const NAME = `risu-session-${new URL(base).port}`;
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 const testAuth = async cookie => (await fetch(`${base}/api/test_auth`, { headers: cookie ? { cookie } : {} })).json();
 const forget = async (cookie, extra = {}) => {
@@ -35,7 +37,7 @@ const forget = async (cookie, extra = {}) => {
     const remembered = await testAuth(cookieA);
     const works = remembered.token ? await fetch(`${base}/api/bangju/update/info`, { headers: { 'risu-auth': remembered.token } }) : null;
     ok('a browser that kept the cookie after signing in ("이 기기 기억하기") is given a token without the password, and the token works', remembered.status === 'success' && typeof remembered.token === 'string'
-        && works?.status === 200 && /HttpOnly/.test(cookieA) === false && cookieA.startsWith('risu-session='), `${remembered.status} ${works?.status}`);
+        && works?.status === 200 && /HttpOnly/.test(cookieA) === false && cookieA.startsWith(`${NAME}=`), `${remembered.status} ${works?.status}`);
 
     // a request from another site is refused and changes nothing
     const crossSite = await forget(cookieA, { 'sec-fetch-site': 'cross-site' });
@@ -46,7 +48,7 @@ const forget = async (cookie, extra = {}) => {
     const afterA = await testAuth(cookieA);
     const assetA = await fetch(`${base}/api/bangju/cover/${Buffer.from('assets/none.png').toString('hex')}`, { headers: { cookie: cookieA } });
     ok('"기억 지우기" makes that cookie worthless on the server and tells the browser to drop it', forgotten.status === 200 && forgotten.json?.forgotten === true && forgotten.json?.known === true
-        && /risu-session=;/.test(forgotten.setCookie) && /Max-Age=0/.test(forgotten.setCookie) && /HttpOnly/.test(forgotten.setCookie) && /SameSite=Strict/.test(forgotten.setCookie)
+        && forgotten.setCookie.startsWith(`${NAME}=;`) && !/risu-session=;/.test(forgotten.setCookie) && /Max-Age=0/.test(forgotten.setCookie) && /HttpOnly/.test(forgotten.setCookie) && /SameSite=Strict/.test(forgotten.setCookie)
         && afterA.status === 'incorrect' && !afterA.token && assetA.status === 401, `${forgotten.status} ${forgotten.setCookie} / ${afterA.status} / ${assetA.status}`);
 
     const stillB = await testAuth(cookieB);
@@ -55,6 +57,16 @@ const forget = async (cookie, extra = {}) => {
     const again = await forget(cookieA);
     const none = await forget('');
     ok('forgetting twice, or with no cookie at all, does nothing and says so', again.status === 200 && again.json?.known === false && none.status === 200 && none.json?.known === false && (await testAuth(cookieB)).status === 'success', `${again.status} ${none.status}`);
+
+    // ---- 같은 주소의 다른 포트(원본과 복사본)
+    const third = await client(base).login();
+    const token = third.sessionCookie().split('=')[1];
+    const other = 'risu-session=' + 'e'.repeat(64) + '; risu-session-1=' + 'd'.repeat(64);
+    ok('cookies of other servers on the same address do not get in the way of this one\'s', (await testAuth(`${other}; ${third.sessionCookie()}`)).status === 'success' && (await testAuth(`${third.sessionCookie()}; ${other}`)).status === 'success' && (await testAuth(other)).status === 'incorrect');
+    ok('one kept from before under the old name goes on working, also beside a worthless one under the new name', (await testAuth(`risu-session=${token}`)).status === 'success' && (await testAuth(`${NAME}=${'c'.repeat(64)}; risu-session=${token}`)).status === 'success');
+    const leftAlone = await forget(`${other}; ${NAME}=${'c'.repeat(64)}`);
+    const oldToo = await forget(`risu-session=${token}`);
+    ok('"기억 지우기" leaves the other server\'s cookie alone, and drops an old one that is this server\'s', leftAlone.json?.known === false && !/risu-session=;/.test(leftAlone.setCookie) && oldToo.json?.known === true && /risu-session=;/.test(oldToo.setCookie) && (await testAuth(`risu-session=${token}`)).status === 'incorrect', `${leftAlone.setCookie} / ${oldToo.setCookie}`);
 
     // a token alone (no cookie) still works for its five minutes, and the password still signs in: nothing else about signing in changed
     const fresh = await client(base).login();

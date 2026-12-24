@@ -38,10 +38,11 @@
         purgeKeptModule, purgeKeptPlugin, putPluginBack, restoreModule, restorePlugin, rollbackPlugin, storedOfPlugins,
         type KeptModule, type KeptPlugin, type PreviousPlugin,
     } from 'src/ts/easyMode/addonArchive'
-    import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, openEasyPluginEdit, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
+    import { archiveAvailable, easyAddons, easyIntro, openEasyModuleEdit, openEasyPluginEdit, openEasyPluginPermissions, setIntroNamesOnly } from 'src/ts/easyMode/state.svelte'
     import { askModuleIntro } from 'src/ts/easyMode/moduleIntroAsk'
     import EasyHelperModel from './EasyHelperModel.svelte'
     import { helperNow } from 'src/ts/easyMode/helperModelNow'
+    import { rowKeys } from 'src/ts/easyMode/rowKeys'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
@@ -235,6 +236,8 @@
         if (chosen === 'size' && rows.some((row) => sizeKnown(`p:${row.plugin.name}`) === undefined)) return addedFirst(rows, (row) => row.plugin.name)
         return addedFirst(untrack(() => orderRows(rows, chosen, (row) => row.plugin.displayName || row.plugin.name || '', (row) => sizeKnown(`p:${row.plugin.name}`) ?? 0, turned)), (row) => row.plugin.name)
     })
+    const moduleKeys = $derived(rowKeys(listModules, (row) => row.module.id))
+    const pluginKeys = $derived(rowKeys(listPlugins, (row) => row.plugin.name))
     const sizeKeys = $derived(order !== 'size' ? '' : (tab === 'modules' ? moduleRows.map((row) => row.module.id) : pluginRows.map((row) => row.plugin.name)).join('\n'))
     $effect(() => {
         if (!sizeKeys) return
@@ -333,14 +336,14 @@
         if (!pickedNow.length || event.detail === 0 || dragJustEnded) return
         const target = event.target as Element | null
         if (!target?.closest) return
-        if (target.closest('[data-easy-addon-key], [data-easy-addons-bulk], [data-easy-addon-more], [role="alertdialog"], [role="dialog"], .alert-overlay')) return
+        if (target.closest('[data-easy-addon-key], [data-easy-addons-bulk], [data-easy-panel-page], [data-easy-addon-more], [role="alertdialog"], [role="dialog"], .alert-overlay')) return
         if (target.closest('[data-easy-side]') && target.closest('button, input, select, label, a')) return
         unpick()
     }
     // Esc first lets go of what was picked; the next Esc closes the panel (that one is the panel's own).
     $effect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape' || !untrack(() => pickedNow.length) || document.querySelector('.risu-modal-overlay')) return
+            if (event.key !== 'Escape' || !untrack(() => pickedNow.length) || document.querySelector('.risu-modal-overlay, [data-easy-panel-page]')) return
             event.stopPropagation()
             unpick()
         }
@@ -650,6 +653,7 @@
         }
         return rows
     })
+    const keptModuleKeys = $derived(rowKeys(keptModuleRows, (row) => row.item.id))
     function keptModuleFacts(item: KeptModule): string {
         const parts: string[] = []
         if (item.lore) parts.push(`로어북 ${item.lore}`)
@@ -899,7 +903,7 @@
         {#if archiveAvailable && keptModules === null}
             <p class="border-b border-darkborderc px-3 py-2 text-xs text-textcolor2" data-easy-kept-failed>보관함을 읽지 못했습니다. 잠시 뒤에 다시 열어 주세요.</p>
         {/if}
-        {#each keptModuleRows as row (row.item.id)}
+        {#each keptModuleRows as row, at (keptModuleKeys[at])}
             {@const note = keptModuleNote(row)}
             <div class="easy-addon" data-easy-kept-module={row.item.id} data-easy-kept-state={row.missing || row.state}>
                 <span class="min-w-0 flex-1">
@@ -917,7 +921,7 @@
             <p class="p-3 text-xs text-textcolor2" data-easy-kept-broken>읽을 수 없는 파일 {keptModulesBroken}개가 보관함 폴더에 있습니다. 그대로 두었습니다.</p>
         {/if}
     {:else if tab === 'modules'}
-        {#each listModules.slice(0, rowsMade) as row (row.module.id)}
+        {#each listModules.slice(0, rowsMade) as row, at (moduleKeys[at])}
             {@const name = row.module.name || '(이름 없음)'}
             {@const inside = folderOf(row.module.id)}
             <div class="easy-addon" class:is-picked={isPicked(row.module.id)} data-easy-addon-key={row.module.id} data-easy-module={row.module.id} data-easy-module-on={row.ways.length > 0} data-easy-addon-picked={isPicked(row.module.id)}>
@@ -1072,7 +1076,7 @@
             {/if}
         {/if}
     {:else}
-        {#each listPlugins.slice(0, rowsMade) as row (row.plugin.name)}
+        {#each listPlugins.slice(0, rowsMade) as row, at (pluginKeys[at])}
             {@const key = row.plugin.name}
             {@const name = row.plugin.displayName || row.plugin.name || '(이름 없음)'}
             {@const inside = folderOf(key)}
@@ -1110,7 +1114,7 @@
                     {#if mine && (mine.home.length || mine.settings.length)}
                         <p class="mt-2 text-xs text-textcolor2">홈에서 쓰는 버튼입니다(기존 화면의 옆 메뉴나 설정 메뉴에 들어가는 것). 여기서 누를 수 있습니다.</p>
                         <div class="mt-1 flex flex-wrap gap-2">
-                            {#each [...mine.home, ...mine.settings] as menu (menu.id)}
+                            {#each [...mine.home, ...mine.settings] as menu}
                                 <button type="button" class="easy-addon-action" data-easy-plugin-run={menu.id} onclick={() => run(menu)}>{menu.name}</button>
                             {/each}
                         </div>
@@ -1178,6 +1182,7 @@
             {:else}
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-on" onclick={() => bulkPlugins(true)}>켜기</button>
                 <button type="button" class="easy-addon-action" data-easy-bulk="plugins-off" onclick={() => bulkPlugins(false)}>끄기</button>
+                <button type="button" class="easy-addon-action" title="고른 플러그인의 권한을 한 화면에서 같이 정합니다" data-easy-bulk="permissions" onclick={() => openEasyPluginPermissions(pickedNow)}>권한</button>
             {/if}
             {#if archiveAvailable}
                 <button type="button" class="easy-addon-action" disabled={archiving} data-easy-bulk="archive" onclick={bulkArchive}>

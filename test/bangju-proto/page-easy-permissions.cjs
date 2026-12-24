@@ -1,5 +1,6 @@
 'use strict';
 // 플러그인의 설정 · 권한(g47)을 실제 앱에서 본다: 옆 창 안에서 열리는지, 묻는 창의 "계속 허용", 다시 열어도·나흘이 지나도 묻지 않는지,
+// 여러 플러그인의 권한을 한꺼번에 정하기(g48), 같은 id의 버튼을 둘 넣는 플러그인(g48: 전에는 옆 창이 each_key_duplicate로 멈췄다),
 // 아니오가 앱을 다시 열 때까지 듣는지, 막으면 정말 못 쓰는지(모델, 앱 화면), 묻기로 돌리면 다시 묻는지, 업데이트되면 한 번 다시 묻는지, 설정값 고치기, 폰.
 // 플러그인은 시험용 가짜다(실제 모델에는 아무것도 가지 않는다).
 // 사용: node page-easy-permissions.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
@@ -12,6 +13,10 @@ const plugin = version => ({
     argMeta: { api_key: { name: '열쇠 이름', description: '시험용 값' }, loud: { checkbox: '크게 말하기' } }, version: '3.0', customLink: [], enabled: true, versionOfPlugin: `1.0.${version}`, updateURL: '',
     script: `//@name pm\n//@display-name 가짜 PM\n//@api 3.0\n//@version 1.0.${version}\n(async () => { for (const name of ['main', 'sub']) await risuai.addProvider('[PM] ' + name, async () => { console.log('PMCALL ' + name); return { success: true, content: name === 'main' ? '주 모델의 답이에요.' : 'NONE' } }, { model: { name: '[PM] ' + name, shortName: '[PM] ' + name, fullName: '[PM] ' + name } }); const root = await risuai.getRootDocument(); console.log('PMROOT ' + (root ? 'yes' : 'no')); })();\n`,
 });
+// puts a button into the settings menu and one into the side menu under one id, as some plugins do
+const twice = { name: 'twice', displayName: '두 버튼', arguments: {}, realArg: {}, argMeta: {}, version: '3.0', customLink: [], enabled: true, versionOfPlugin: '1', updateURL: '',
+    script: `//@name twice\n//@api 3.0\n(async () => { await risuai.registerSetting('설정에서 열기', () => {}, '', 'none', 'same'); await risuai.registerButton({ name: '메뉴에서 열기', icon: '', iconType: 'none', location: 'hamburger', id: 'same' }, () => {}); globalThis.later = async () => { await risuai.getDatabase(); await risuai.getRootDocument(); }; })();\n` };
+const older = { name: 'older', displayName: '구형', arguments: {}, realArg: {}, argMeta: {}, version: '2.1', customLink: [], enabled: false, script: '' };
 const STATE = 'cache/plugin-permissions/state.json';
 
 (async () => {
@@ -38,7 +43,7 @@ const STATE = 'cache/plugin-permissions/state.json';
     const chatError = pattern => until(() => page.evaluate(source => [...document.querySelectorAll('[data-sonner-toast], [role="alertdialog"], [role="dialog"], .chattext')].map(item => item.innerText.replace(/\s+/g, ' ')).find(line => new RegExp(source).test(line)) || '', pattern), 12000);
     const clear = async () => { for (let i = 0; i < 4; i++) { if (!(await page.$('[role="alertdialog"], [role="dialog"]'))) return; await app.answer(/^(확인|ok|닫기)$/); await sleep(300); } };
 
-    const status = await patch([{ op: 'add', path: '/plugins', value: [plugin(0)] }, { op: 'add', path: '/language', value: 'ko' }, { op: 'add', path: '/maxContext', value: 200000 },
+    const status = await patch([{ op: 'add', path: '/plugins', value: [plugin(0), twice, older] }, { op: 'add', path: '/language', value: 'ko' }, { op: 'add', path: '/maxContext', value: 200000 },
         { op: 'add', path: '/aiModel', value: 'pluginmodel:::[PM] main' }, { op: 'add', path: '/subModel', value: 'pluginmodel:::[PM] sub' }, { op: 'add', path: '/risuBardAnalysisTurnInterval', value: 1 }]);
     ok('the app opens', status === 200 && await app.open());
 
@@ -110,9 +115,44 @@ const STATE = 'cache/plugin-permissions/state.json';
     await page.keyboard.press('Escape'); await sleep(300);
     ok('Esc goes back to the list, and the panel stays', !(await page.$('[data-easy-panel-page]')) && Boolean(await page.$('[data-easy-plugin="pm"]')));
 
+    // ---- 같은 id의 버튼 둘
+    await press('[data-easy-plugin="twice"] [data-easy-plugin-open]'); await sleep(500);
+    const runs = await page.$$eval('[data-easy-plugin-run]', list => list.map(item => item.textContent.trim()).join());
+    ok('a plugin with two buttons under one id: both are there, and the panel does not break', runs === '메뉴에서 열기,설정에서 열기' && errors.length === 0, `${runs} ${errors.join(' | ')}`);
+
+    // ---- 여러 플러그인을 한꺼번에
+    const together = kind => page.$eval(`[data-easy-plugin-permissions] [data-easy-permission="${kind}"]`, item => `${item.getAttribute('data-easy-permission-now')}: ${item.querySelector('[data-easy-permission-who]').innerText.trim()}`);
+    const keptNow = async () => { const all = await readKept('cache/bangju-plugin-permissions.json'); return Object.fromEntries(Object.entries(all ?? {}).map(([name, own]) => [name, Object.entries(own).map(([kind, one]) => `${kind}=${one.choice}`).sort().join()])); };
+    for (const name of ['pm', 'twice', 'older']) await press(`[data-easy-plugin="${name}"] [data-easy-addon-box]`);
+    await until(() => page.$('[data-easy-bulk="permissions"]'), 5000); await press('[data-easy-bulk="permissions"]');
+    await until(() => page.$('[data-easy-plugin-permissions] [data-easy-permission-all="allow"]:not([disabled])'), 8000);
+    const offered = await page.$$eval('[data-easy-plugin-permissions] [data-easy-permission]', list => list.map(item => item.getAttribute('data-easy-permission')).join());
+    ok('several picked: one line for each permission their code uses, with who uses it; an older plugin is named apart', offered === 'provider,db,mainDom' && await together('provider') === 'allow: 쓰는 플러그인 1개: 가짜 PM' && await together('mainDom') === 'ask: 쓰는 플러그인 2개: 가짜 PM, 두 버튼' && /구형$/.test(await app.text('[data-easy-permission-older]')), `${offered} | ${await together('provider')} | ${await together('mainDom')}`);
+    if (process.env.SHOT_MANY) await page.screenshot({ path: process.env.SHOT_MANY });
+    await press('[data-easy-permission="db"] [data-easy-permission-choice="block"]');
+    ok('one line changes only those who use it', await until(async () => { const now = await keptNow(); return now.twice === 'db=block' && !/db=/.test(now.pm); }, 8000), JSON.stringify(await keptNow()));
+    await press('[data-easy-permission-all="allow"]');
+    const allWords = await app.asked(); await app.answerNo(); await app.noQuestion();
+    ok('아래를 모두 허용 names every one of them first, and 아니오 changes nothing', /모델 부르기: 가짜 PM/.test(allWords) && /저장 자료 읽기: 두 버튼/.test(allWords) && /앱 화면 만지기: 가짜 PM, 두 버튼/.test(allWords) && /요금/.test(allWords) && (await keptNow()).twice === 'db=block', allWords.replace(/\s+/g, ' ').slice(0, 300));
+    if (process.env.SHOT_ASK) { await press('[data-easy-permission-all="allow"]'); await app.asked(); await page.screenshot({ path: process.env.SHOT_ASK }); await app.answerNo(); await app.noQuestion(); }
+    await press('[data-easy-permission-all="allow"]'); await app.asked(); await app.answerYes(); await app.noQuestion();
+    ok('예: all of them, each for what it uses and nothing more', await until(async () => { const now = await keptNow(); return now.pm === 'mainDom=allow,provider=allow' && now.twice === 'db=allow,mainDom=allow' && !now.older; }, 8000) && /^allow/.test(await together('mainDom')), JSON.stringify(await keptNow()));
+    ok('and nothing is asked when the plugins are started again', (await answering({ provider: NO, mainDom: NO }, 4000)).length === 0);
+    await press('[data-easy-permission-all="ask"]');
+    ok('모두 묻기로 takes it all back', await until(async () => { const now = await keptNow(); return now.pm === 'mainDom=ask,provider=ask' && now.twice === 'db=ask,mainDom=ask'; }, 8000), JSON.stringify(await keptNow()));
+    await answering({ provider: YES, mainDom: YES }, 6000, asked => asked.includes('mainDom'));
+    await page.keyboard.press('Escape'); await sleep(300);
+    ok('Esc goes back to the list with the picks still there', !(await page.$('[data-easy-panel-page]')) && (await page.$$('[data-easy-addon-picked="true"]')).length === 3, String((await page.$$('[data-easy-addon-picked="true"]')).length));
+    // (an off plugin used to go on running when others ran beside it: every other one was passed over)
+    await press('[data-easy-plugin="twice"] [data-easy-plugin-switch] button');
+    if (!(await page.$('[data-easy-plugin-run]'))) await press('[data-easy-plugin="twice"] [data-easy-plugin-open]');
+    await answering({ provider: YES, mainDom: YES }, 5000);
+    ok('a plugin that is turned off really stops: its buttons are gone', await until(async () => !(await page.$('[data-easy-plugin-run]')), 6000) && await page.$eval('[data-easy-plugin="twice"]', item => item.getAttribute('data-easy-plugin-on')) === 'false');
+    await openPlugin(); await pick('provider', 'allow'); await page.keyboard.press('Escape'); await sleep(300);
+
     // ---- 업데이트
     await app.shut(); await sleep(1500);
-    await patch([{ op: 'replace', path: '/plugins', value: [plugin(1)] }]);
+    await patch([{ op: 'replace', path: '/plugins', value: [plugin(1), twice, older] }]);
     await app.open();
     const atStart = await answering({ provider: DAYS, mainDom: YES }, 8000, asked => asked.includes('mainDom'));
     await openChat(); await send('일곱째 말');

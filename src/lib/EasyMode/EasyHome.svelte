@@ -19,6 +19,7 @@
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
     import { loadTranslatedNames, translatedNames, withTranslatedNames } from 'src/ts/easyMode/translatedNames'
     import { toast } from 'svelte-sonner'
+    import { rowKeys } from 'src/ts/easyMode/rowKeys'
 
     interface Props {
         onOpenWork: (chaId: string) => void
@@ -40,6 +41,7 @@
     })
     const tags = $derived(popularTags(works, 24))
     const recent = $derived(recentlyPlayed(works, 12))
+    const recentKeys = $derived(rowKeys(recent, (work) => work.chaId))
 
     // Folders are RisuAI's own (db.characterOrder), so the classic sidebar shows the same ones.
     const folders = $derived(listFolders(DBState.db.characterOrder, works))
@@ -90,6 +92,7 @@
     // Only the first cards are drawn; more are drawn as the end of the grid comes into view.
     let limit = $state(LIST_PAGE)
     const drawn = $derived(shown.slice(0, limit))
+    const drawnKeys = $derived(rowKeys(drawn, (work) => work.chaId))
     $effect(() => {
         // A new search, tag, folder or order starts from the top again.
         void query; void activeTag; void activeFolder; void easyPrefs.homeSort; void easyPrefs.homeFlip; void siteOnly
@@ -342,7 +345,7 @@
             <section class="mt-5" aria-labelledby="easy-recent-title">
                 <h2 id="easy-recent-title" class="mb-3 text-base font-bold">이어서 대화하기</h2>
                 <div class="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 pb-1">
-                    {#each recent as work (work.chaId)}
+                    {#each recent as work, at (recentKeys[at])}
                         <button type="button" class="flex w-64 shrink-0 items-center gap-3 rounded-xl border border-darkborderc bg-darkbg p-2.5 text-start hover:border-borderc" onclick={() => onContinue(work.chaId)}>
                             <EasyImage src={work.image} alt="" fallback={work.name} className="h-14 w-14 shrink-0 rounded-lg object-cover text-xl" />
                             <span class="min-w-0 flex-1">
@@ -370,7 +373,7 @@
 
             {#if shown.length}
                 <div class="grid {gridClass}" data-easy-grid data-easy-grid-size={easyPrefs.homeCardSize}>
-                    {#each drawn as work (work.chaId)}
+                    {#each drawn as work, at (drawnKeys[at])}
                         <EasyWorkCard {work} onOpen={openWork} size={easyPrefs.homeCardSize} {picking} picked={pickedSet.has(work.chaId)} />
                     {/each}
                 </div>

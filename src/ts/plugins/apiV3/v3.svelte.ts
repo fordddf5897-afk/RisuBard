@@ -1638,7 +1638,7 @@ type V3PluginInstance = {
 const v3PluginInstances: V3PluginInstance[] = [];
 
 export async function loadV3Plugins(plugins:RisuPlugin[]){
-    await Promise.all(v3PluginInstances.map(async (instance) => {
+    await Promise.all([...v3PluginInstances].map(async (instance) => { // bangju: 끄면서 목록에서 빠지므로 사본을 돈다(안 그러면 하나 걸러 하나가 꺼지지 않고 그대로 돌았다)
         await unloadV3Plugin(instance.name);
     }));
 

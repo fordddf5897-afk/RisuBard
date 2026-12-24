@@ -136,7 +136,7 @@
                 </span>
                 <span class="flex items-center gap-1 text-sm">{#if !activeSkin}<CheckIcon size={14} />{/if}기본</span>
             </button>
-            {#each skins as entry (entry.skin.id)}
+            {#each skins as entry}
                 {@const swatch = appSkinSwatch(entry.skin)}
                 <button type="button" class="easy-skin" class:is-active={activeSkin === entry.skin.id} onclick={() => selectAppSkin(entry.skin.id)}>
                     <span class="easy-swatch" style:background={swatch.ground} style:border-color={swatch.border}>

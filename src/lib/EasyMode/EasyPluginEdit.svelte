@@ -2,8 +2,8 @@
     // 방주(g47): 플러그인의 설정 · 권한(옆 창 안에서 열린다).
     //   권한: RisuBard가 플러그인에게 묻는 여덟 가지를 하나씩 "허용 · 묻기 · 막기"로 정해 둔다(pluginPermissions.ts).
     //   설정값: RisuBard의 플러그인 설정(PluginSettings)에 있는 칸들과 같은 값을 같은 모양으로 고친다. 고치는 대로 앱이 저장한다.
-    import { onMount } from 'svelte'
     import EasyPanelPage from './EasyPanelPage.svelte'
+    import EasyPermissionRow from './EasyPermissionRow.svelte'
     import CheckInput from 'src/lib/UI/GUI/CheckInput.svelte'
     import NumberInput from 'src/lib/UI/GUI/NumberInput.svelte'
     import OptionInput from 'src/lib/UI/GUI/OptionInput.svelte'
@@ -18,7 +18,7 @@
     import { DBState } from 'src/ts/stores.svelte'
     import { restartPlugins } from 'src/ts/easyMode/addonsApply'
     import { choiceAt, kindOf, kindsUsed, PERIOD_MS, standing, type PermissionChoice, type PermissionKind } from 'src/ts/easyMode/pluginPermissions'
-    import { choosePermission, loadChoices, permissionChoices } from 'src/ts/easyMode/pluginPermissionsKept.svelte'
+    import { choosePermissions, loadChoices, permissionChoices } from 'src/ts/easyMode/pluginPermissionsKept.svelte'
     import { easyPluginEdit } from 'src/ts/easyMode/state.svelte'
 
     const index = $derived((DBState.db.plugins ?? []).findIndex((item) => item.name === easyPluginEdit.name))
@@ -43,7 +43,10 @@
         void hasher(new TextEncoder().encode(script)).then((hash) => { if (on) code = hash })
         return () => { on = false }
     })
-    onMount(() => {
+    // (this component is there as long as the side panel is: only while a plugin is really open here is anything read)
+    const open = $derived(Boolean(plugin))
+    $effect(() => {
+        if (!open) return
         void loadChoices(true)
         void look()
         // (a question may be answered while this is open)
@@ -62,13 +65,12 @@
     async function choose(items: readonly PermissionKind[], choice: PermissionChoice) {
         if (!plugin || !code) return
         const name = plugin.name
-        try { for (const item of items) await choosePermission(name, item.kind, choice, code) }
+        try { await choosePermissions(items.map((item) => ({ plugin: name, kind: item.kind, code })), choice) }
         catch { notifyError('권한을 적지 못했습니다. 앱을 다시 열기 전까지만 듣습니다.') }
         // 한 번 건네받아 계속 쥐고 있는 것(앱 화면, 주고받는 글)은 플러그인을 다시 띄워야 정말 거두거나 줄 수 있다
         if (plugin?.enabled && items.some((item) => item.held)) restartPlugins()
         clock = Date.now()
     }
-    const CHOICES: { value: PermissionChoice; name: string }[] = [{ value: 'allow', name: '허용' }, { value: 'ask', name: '묻기' }, { value: 'block', name: '막기' }]
 
     // ---- 설정값 ----
     const settings = $derived(Object.keys(plugin?.arguments ?? {}).filter((name) => !name.startsWith('hidden_')))
@@ -76,19 +78,9 @@
 </script>
 
 {#snippet permission(item: PermissionKind)}
-    <li class="border-b border-darkborderc py-2.5 last:border-b-0" data-easy-permission={item.kind} data-easy-permission-now={chosen(item.kind)}>
-        <div class="flex items-center gap-2">
-            <span class="min-w-0 flex-1 text-sm font-semibold">{item.name}</span>
-            <div class="flex shrink-0 rounded-full bg-darkbg p-0.5 text-xs" role="group" aria-label={item.name}>
-                {#each CHOICES as choice (choice.value)}
-                    <button type="button" class="rounded-full px-2.5 py-1" class:is-block={choice.value === 'block'} class:is-picked={chosen(item.kind) === choice.value} aria-pressed={chosen(item.kind) === choice.value}
-                        disabled={!code} data-easy-permission-choice={choice.value} onclick={() => choose([item], choice.value)}>{choice.name}</button>
-                {/each}
-            </div>
-        </div>
-        <p class="mt-1 text-xs leading-relaxed text-textcolor2">{item.what}</p>
+    <EasyPermissionRow {item} now={chosen(item.kind)} disabled={!code} onChoose={(choice) => choose([item], choice)}>
         <p class="mt-0.5 text-xs leading-relaxed" data-easy-permission-standing>{standing(choiceAt(permissionChoices.all, plugin?.name ?? '', item.kind), code, clock, appMemory(item.kind), refused(item.kind))}</p>
-    </li>
+    </EasyPermissionRow>
 {/snippet}
 
 {#if plugin}
@@ -104,6 +96,7 @@
                     <div class="mt-2 flex flex-wrap gap-2">
                         <button type="button" class="easy-plugin-all" disabled={!code || !kinds.used.length} data-easy-permission-all="allow" onclick={() => choose(kinds.used, 'allow')}>아래를 모두 허용</button>
                         <button type="button" class="easy-plugin-all" disabled={!code || !kinds.used.length} data-easy-permission-all="ask" onclick={() => choose(kinds.used, 'ask')}>모두 묻기로</button>
+                        <button type="button" class="easy-plugin-all" disabled={!code || !kinds.used.length} data-easy-permission-all="block" onclick={() => choose(kinds.used, 'block')}>모두 막기</button>
                     </div>
                     {#if kinds.used.length}
                         <ul class="mt-2">{#each kinds.used as item (item.kind)}{@render permission(item)}{/each}</ul>
@@ -136,10 +129,10 @@
                                 {#if meta?.description}<p class="mt-0.5 text-xs leading-relaxed break-words text-textcolor2">{meta.description}</p>{/if}
                                 {#if Array.isArray(type)}
                                     <SelectInput className="mt-1.5 min-w-0 w-full max-w-full" bind:value={DBState.db.plugins[index].realArg[name] as string}>
-                                        {#each type as item (item)}<OptionInput value={item}>{item}</OptionInput>{/each}
+                                        {#each type as item}<OptionInput value={item}>{item}</OptionInput>{/each}
                                     </SelectInput>
                                 {:else if meta?.radio}
-                                    {#each options(meta.radio) as item (item.value)}
+                                    {#each options(meta.radio) as item}
                                         {@const value = type === 'int' ? parseInt(item.value) : item.value}
                                         <CheckInput className="min-w-0 w-full max-w-full" margin={false} name={item.name} check={DBState.db.plugins[index].realArg[name] === value}
                                             onChange={(on) => { if (on) DBState.db.plugins[index].realArg[name] = value }} />
@@ -166,15 +159,6 @@
 {/if}
 
 <style>
-    .is-picked {
-        background: var(--color-primary);
-        color: var(--color-accenttext);
-        font-weight: 600;
-    }
-    .is-picked.is-block {
-        background: var(--color-danger-bg);
-        color: var(--color-draculared);
-    }
     .easy-plugin-all {
         border: 1px solid var(--color-darkborderc);
         border-radius: 999px;

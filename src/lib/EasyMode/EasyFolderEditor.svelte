@@ -10,6 +10,7 @@
     import { NO_FOLDER, deleteFolder, folderNameProblem, folderOfWorks, listFolders, moveWorkToFolder, renameFolder } from 'src/ts/easyMode/folders'
     import { PICKER_VIEWS, defaultView, pickerCounts, pickerRows, takeSnapshot, tapTarget, type PickerSnapshot, type PickerView } from 'src/ts/easyMode/folderPicker'
     import { LIST_PAGE, nextLimit, onVisible } from 'src/ts/easyMode/visible'
+    import { rowKeys } from 'src/ts/easyMode/rowKeys'
 
     interface Props {
         folderId: string
@@ -56,6 +57,7 @@
 
     const rows = $derived(orderWorks(pickerRows(works, snapshot, where, folderId, view).filter((work) => matchesQuery(work, query)), sort, { flipped }).works)
     const drawn = $derived(rows.slice(0, limit))
+    const drawnKeys = $derived(rowKeys(drawn, (work) => work.chaId))
 
     function resetList() {
         limit = LIST_PAGE
@@ -175,7 +177,7 @@
             </div>
 
             <div class="mt-3 flex flex-col overflow-hidden rounded-xl border border-darkborderc bg-darkbg">
-                {#each drawn as work (work.chaId)}
+                {#each drawn as work, at (drawnKeys[at])}
                     {@const inside = where.get(work.chaId) === folderId}
                     {@const note = rowNote(work.chaId, inside)}
                     <button type="button" role="checkbox" aria-checked={inside} class="easy-folder-row" data-easy-folder-work={work.chaId} onclick={() => toggle(work.chaId)}>

@@ -13,6 +13,7 @@
     import { completeTag, parseTagInput, planTags, suggestTags, typingFragment, type TagMode } from 'src/ts/easyMode/tagEdit'
     import EasySortBar from './EasySortBar.svelte'
     import { applyTags, undoTags, type TagUndo } from 'src/ts/easyMode/tagApply'
+    import { rowKeys } from 'src/ts/easyMode/rowKeys'
 
     interface Props {
         /** chaId: edit just this work's tags. */
@@ -73,6 +74,7 @@
     ), order, { flipped, sizes: sizes ?? undefined }))
     const rows = $derived(ordered.works)
     const drawn = $derived(rows.slice(0, limit))
+    const drawnKeys = $derived(rowKeys(drawn, (work) => work.chaId))
     const groupSizes = $derived(ordered.lead ? groupCounts(rows, ordered.lead) : null)
     // Only works that still exist count (one may have been removed while the screen was open).
     const chosenIds = $derived(works.filter((work) => chosen.has(work.chaId)).map((work) => work.chaId))
@@ -248,7 +250,7 @@
             </div>
 
             <div class="mt-3 flex flex-col overflow-hidden rounded-xl border border-darkborderc bg-darkbg">
-                {#each drawn as work, at (work.chaId)}
+                {#each drawn as work, at (drawnKeys[at])}
                     {@const on = chosen.has(work.chaId)}
                     {@const group = ordered.lead ? (ordered.lead.get(work.chaId) ?? '') : null}
                     {#if group !== null && (at === 0 || group !== (ordered.lead?.get(drawn[at - 1].chaId) ?? ''))}
