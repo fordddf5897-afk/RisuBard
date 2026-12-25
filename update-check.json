@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-25T23:29:10.223Z",
+  "repository": "fordddf5897-afk/RisuBard",
+  "base": {
+    "sha": "ef50cedaf3f2f12ef79a62cd02e68f9698080628",
+    "version": "1.1.10"
+  },
+  "upstream": {
+    "url": "https://github.com/rpaddict/RisuBard",
+    "branch": "main",
+    "sha": "c6faf3b3fe07f42780a190886f3216bdf8f4ed90",
+    "version": "1.1.12"
+  },
+  "status": "conflict",
+  "commits": {
+    "total": 3,
+    "list": [
+      {
+        "sha": "c6faf3b3",
+        "date": "2026-12-25T18:14:29+09:00",
+        "title": "release: 1.1.12 (sidebar chat share flyout menu, mobile Firefox trigger touch fix)"
+      },
+      {
+        "sha": "d3d68353",
+        "date": "2026-12-24T21:45:59+09:00",
+        "title": "fix: constrain plugin trust CheckInput width in PluginSettings"
+      },
+      {
+        "sha": "cf1b7ae6",
+        "date": "2026-12-24T21:41:16+09:00",
+        "title": "release: 1.1.11 (Unix self-update process manager compatibility, plugin permission UX, Realm module .charx, compact page/turn popover)"
+      }
+    ]
+  },
+  "files": {
+    "total": 41,
+    "storage": [
+      "server/node/portable-update.cjs",
+      "server/node/server.cjs"
+    ],
+    "dependencies": [],
+    "overlap": [
+      "server/node/server.cjs",
+      "src/lib/SideBars/CharConfig.svelte",
+      "src/ts/plugins/apiV3/v3.svelte.ts"
+    ],
+    "workflows": []
+  },
+  "conflicts": [
+    "src/ts/plugins/apiV3/v3.svelte.ts"
+  ],
+  "checks": {
+    "easy": "skipped",
+    "bangju": "skipped"
+  },
+  "mergeByButton": true,
+  "risk": "high",
+  "reasons": [
+    "합칠 때 파일 1개가 부딪칩니다: src/ts/plugins/apiV3/v3.svelte.ts"
+  ],
+  "runUrl": "https://github.com/fordddf5897-afk/RisuBard/actions/runs/51864294958"
+}
