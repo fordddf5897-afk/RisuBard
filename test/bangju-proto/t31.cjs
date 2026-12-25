@@ -28,6 +28,7 @@ const small = (name, side = PREVIEW_SIDE) => `/api/bangju/cover/${hex(name)}?sid
     const expected = (buffer, side = PREVIEW_SIDE) => { const image = vips.Image.thumbnailBuffer(buffer, side, { height: side, size: 'down' }); try { return Buffer.from(image.writeToBuffer('.webp', { Q: 78 })); } finally { image.delete(); } };
 
     const api = await client(base).login();
+    await api.readDb(); // (as the app does: a page takes the list before it saves anything, and one that has not may not save)
     const ask = async (names, ticket, { side = PREVIEW_SIDE, cookie = api.sessionCookie(), raw = null } = {}) => {
         const started = Date.now();
         const response = await fetch(`${base}/api/bangju/cover/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(raw || { side, ticket, keys: names.map(name => hex(name)) }) });

@@ -22,6 +22,7 @@ const cover = name => `/api/bangju/cover/${hex(name)}`;
     const tiny = picture(200, 120);
 
     const api = await client(base).login();
+    await api.readDb(); // (as the app does: a page takes the list before it saves anything, and one that has not may not save)
     await api.writeKey('assets/tall-cover.png', tall);
     await api.writeKey('assets/tiny-cover.png', tiny);
     await api.writeKey('assets/broken-cover.png', Buffer.from('89504e470d0a1a0a' + '00'.repeat(64), 'hex'));

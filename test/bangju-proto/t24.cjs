@@ -25,6 +25,7 @@ function snapshot(folder) {
     const picture = (width, height) => { const image = vips.Image.gaussnoise(width, height, { mean: 128, sigma: 60 }).cast('uchar'); try { return Buffer.from(image.writeToBuffer('.png')); } finally { image.delete(); } };
     const sizeOf = buffer => { const image = vips.Image.newFromBuffer(Buffer.from(buffer)); try { return { width: image.width, height: image.height }; } finally { image.delete(); } };
     const tab = await client(base).login();
+    await tab.readDb(); // (as the app does: a page takes the list before it saves anything, and one that has not may not save)
     // seed2 gives every third bot a cover that is not a real picture. Bot 0003 and Bot 0006 get real ones; Bot 0009 keeps the unreadable one.
     await tab.writeKey('assets/bot3.png', picture(900, 1200));
     await tab.writeKey('assets/bot6.png', picture(640, 640));

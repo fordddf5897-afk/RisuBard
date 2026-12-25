@@ -85,6 +85,7 @@ async function until(check, ms = 20000) { const end = Date.now() + ms; for (;;) 
     const bigCover = Buffer.from(noise.writeToBuffer('.png'));
     noise.delete();
     const coverApi = await client(base).login();
+    await coverApi.readDb(); // (as the app does: a page takes the list before it saves anything, and one that has not may not save)
     await coverApi.writeKey('assets/bot3.png', bigCover);
 
     ok('the app opens on the easy-mode home', await open());
