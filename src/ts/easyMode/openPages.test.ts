@@ -16,7 +16,7 @@ interface Lock {
 const require = createRequire(import.meta.url)
 const { createSessionLock } = require('../../../server/node/session-lock.cjs') as { createSessionLock: (options: { now: () => number }) => Lock }
 const { guardOpenPages, MAX_PAGES } = require('../../../server/node/bangju/open-pages.cjs') as {
-    guardOpenPages: (lock: Lock, options: { dataRoot: string; now: () => number }) => Lock & { loaded: (id: unknown) => void }
+    guardOpenPages: (lock: Lock, options: { dataRoot: string; now: () => number }) => Lock & { asking: () => number; loaded: (id: unknown, askedAt?: number) => void }
     MAX_PAGES: number
 }
 
@@ -26,7 +26,7 @@ const now = () => ++time
 const file = () => join(root, 'bangju', 'open-pages.json')
 // Starting the server: the lock forgets, the record does not.
 const start = () => guardOpenPages(createSessionLock({ now }), { dataRoot: root, now })
-const open = (server: ReturnType<typeof start>, id: string) => { server.register(id); server.loaded(id) }
+const open = (server: ReturnType<typeof start>, id: string) => { server.register(id); server.loaded(id, server.asking()) }
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'open-pages-')) })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
@@ -50,10 +50,30 @@ describe('the pages that may save', () => {
         expect(server.checkWrite('old', true).ok).toBe(true)
     })
 
+    test('a page does not count as up to date when another one saved while it waited for the list', () => {
+        const server = start()
+        server.revokeAll()
+        open(server, 'pc')
+        server.checkWrite('pc', true)
+        server.register('phone')
+        const askedAt = server.asking()
+        expect(server.checkWrite('pc', true).ok).toBe(true)
+        server.loaded('phone', askedAt)
+        expect(server.peek('phone')).toBe('stale')
+        expect(server.checkWrite('phone', true).ok).toBe(false)
+        open(server, 'phone')
+        expect(server.checkWrite('phone', true)).toMatchObject({ ok: true, tookOver: true })
+        // its own saves do not count against a page (it reads the list again after some conflicts), an earlier one by another does not either
+        const again = server.asking()
+        server.checkWrite('phone', true)
+        server.loaded('phone', again)
+        expect(server.checkWrite('phone', true).ok).toBe(true)
+    })
+
     test('registering does not hand the lock to a stale page after a restart', () => {
         const before = start()
         before.revokeAll()
-        before.loaded('new')
+        before.loaded('new', before.asking())
         const server = start()
         server.register('old')
         expect(server.activeId()).toBe(null)
@@ -81,7 +101,7 @@ describe('the pages that may save', () => {
     test('a missing or damaged record means that every page has to load once', () => {
         const first = start()
         first.revokeAll()
-        first.loaded('page')
+        first.loaded('page', first.asking())
         for (const spoil of [() => rmSync(file()), () => writeFileSync(file(), '{"schemaVersion":1,"chan'), () => writeFileSync(file(), '{"schemaVersion":2,"changedAt":1,"pages":[]}'), () => writeFileSync(file(), '{"schemaVersion":1,"changedAt":-1,"pages":[]}')]) {
             spoil()
             const server = start()
@@ -125,7 +145,7 @@ describe('the pages that may save', () => {
     test('only so many pages are remembered; the ones that loaded first are forgotten first', () => {
         const server = start()
         server.revokeAll()
-        for (let at = 0; at <= MAX_PAGES; at++) server.loaded(`page-${at}`)
+        for (let at = 0; at <= MAX_PAGES; at++) server.loaded(`page-${at}`, server.asking())
         const { pages } = JSON.parse(readFileSync(file(), 'utf8')) as { pages: string[] }
         expect(pages).toHaveLength(MAX_PAGES)
         expect([pages[0], pages.at(-1)]).toEqual(['page-1', `page-${MAX_PAGES}`])
@@ -139,7 +159,7 @@ describe("the lines in RisuBard's server.cjs", () => {
     const server = readFileSync(join(__dirname, '../../../server/node/server.cjs'), 'utf8')
     test('the lock is the guarded one, and the list is noted where it is read, inside the storage queue', () => {
         expect(server).toContain("const sessionLock = require('./bangju/open-pages.cjs').guardOpenPages(createSessionLock(), { dataRoot: savePath, logger });")
-        expect(server).toMatch(/prepared = await queueStorageOperation\(async \(\) => \{\s+const read = await prepareDatabaseRead\(filePath, key, \{ flush: true \}\);\s+sessionLock\.loaded\(req\.headers\['x-session-id'\]\);.*\n\s+return read;/)
+        expect(server).toMatch(/const askedAt = sessionLock\.asking\(\);.*\n\s+prepared = await queueStorageOperation\(async \(\) => \{\s+const read = await prepareDatabaseRead\(filePath, key, \{ flush: true \}\);\s+sessionLock\.loaded\(req\.headers\['x-session-id'\], askedAt\);.*\n\s+return read;/)
         // (whoever gives the app the whole list has to note it: there is one such place)
         expect(server.match(/await prepareDatabaseRead\(/g)).toHaveLength(1)
         expect(server).toContain('revokeSessions: options => sessionLock.revokeAll(options),')

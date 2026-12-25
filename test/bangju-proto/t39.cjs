@@ -2,7 +2,8 @@
 // 낡은 화면의 저장(g52, server/node/bangju/open-pages.cjs): 방주가 앱 밖에서 목록을 바꾼 뒤에는, 그 전에 열려 있던 화면이 무엇을 해도
 // (다시 등록하기, 서버 다시 켜기) 저장할 수 없고, 목록을 새로 받아 간 화면은 서버를 다시 켜도 계속 저장할 수 있는지.
 //   봇 옮기기(양쪽), 옮기는 도중에 서버가 강제로 꺼진 경우, 앱의 폴더 고치기, 서버가 목록을 못 읽어 되돌린 경우,
-//   기록 파일이 없거나 깨진 경우, 기록을 적지 못하는 경우(옮기지 않는다).
+//   기록 파일이 없거나 깨진 경우, 기록을 적지 못하는 경우(옮기지 않는다),
+//   화면이 목록을 받으려고 기다리는 사이에 다른 화면이 저장한 경우(그 저장이 빠진 목록을 들고 최신으로 치이면 안 된다).
 // 사용: node t39.cjs <base> <root> <port> <log>   (seed2.cjs로 봇 60개. 서버는 이 시험이 스스로 껐다 켠다)
 const fs = require('node:fs');
 const path = require('node:path');
@@ -199,6 +200,36 @@ const again = async env => { stop(); await start(env); };
     const then = await saves(page);
     ok('the folders are put back even when the record cannot be written, and the pages are refused, also after a restart', inUse(other.id) && !kept(other.id) && refused(answer) && refused(then), `${answer.how}; ${then.how}`);
     await open();
+
+    // ---- 6-2. a page asks for the list while the server is busy, and another page saves meanwhile: the list it is given lacks that save
+    const many = (await list()).active.slice(8, 48).map(item => item.id);
+    await move(many, 'archive');
+    let writer = null, waiting = null, held = null, lacks = false;
+    for (let attempt = 0; attempt < 6 && !lacks; attempt++) {
+        writer = await open();
+        await saves(writer);
+        waiting = pageOf();
+        await waiting.register();
+        await sleep(5);
+        // (tags of archived bots: work that holds the storage queue for a moment, like any slow write on a NAS)
+        const busy = admin.post('/api/bangju/archive/tags/edit', { ids: many, mode: 'add', tags: [`t${attempt}`] });
+        await sleep(12);
+        const reading = waiting.readDb();
+        await sleep(12);
+        held = await writer.patchDb([{ op: 'replace', path: '/username', value: `held ${attempt}` }], serverHash(writer.has.db));
+        waiting.has = await reading;
+        await busy;
+        lacks = held.status === 200 && waiting.has.db.username !== `held ${attempt}`;
+        if (lacks) {
+            answer = await saves(waiting);
+            now = await pageOf('').readDb();
+            ok('a page that was given a list without a save accepted meanwhile is refused, and that save stays', refused(answer) && now.db.username === `held ${attempt}`, `${answer.how}; ${now.db.username}`);
+            waiting = await open(waiting.id);
+            ok('… and can save after loading again', waiting.has.db.username === `held ${attempt}` && (await saves(waiting)).accepted);
+        }
+    }
+    ok('setup: that did happen (a save accepted while the other page waited for the list)', lacks);
+    await move(many, 'restore');
 
     // ---- 7. the server is killed in the middle of a move
     const everyone = (await list()).active.map(item => item.id);

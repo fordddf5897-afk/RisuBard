@@ -4357,9 +4357,10 @@ app.get('/api/read', async (req, res, next) => {
         // Adopt canonical edits and capture the matching compatibility bytes
         // and cache state under one writer queue operation.
         if (key === 'database/database.bin') {
+            const askedAt = sessionLock.asking(); // bangju: 기다리는 사이에 다른 화면이 저장했는지 아래에서 본다
             prepared = await queueStorageOperation(async () => {
                 const read = await prepareDatabaseRead(filePath, key, { flush: true });
-                sessionLock.loaded(req.headers['x-session-id']); // bangju: 이 화면은 지금 목록을 받아 간다(저장 대기줄 안에서 적는다)
+                sessionLock.loaded(req.headers['x-session-id'], askedAt); // bangju: 이 화면은 지금 목록을 받아 간다(저장 대기줄 안에서 적는다)
                 return read;
             });
             value = prepared.value;
