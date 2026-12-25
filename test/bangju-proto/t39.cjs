@@ -3,6 +3,7 @@
 // (다시 등록하기, 서버 다시 켜기) 저장할 수 없고, 목록을 새로 받아 간 화면은 서버를 다시 켜도 계속 저장할 수 있는지.
 //   봇 옮기기(양쪽), 옮기는 도중에 서버가 강제로 꺼진 경우, 앱의 폴더 고치기, 서버가 목록을 못 읽어 되돌린 경우,
 //   기록 파일이 없거나 깨진 경우, 기록을 적지 못하는 경우(옮기지 않는다),
+//   보관함과 상관없이 두 기기를 같이 쓸 때(다른 기기에서 저장한 뒤의 낡은 화면도 같이 막히고, 쓰고 있는 화면은 막히지 않는지),
 //   화면이 목록을 받으려고 기다리는 사이에 다른 화면이 저장한 경우(그 저장이 빠진 목록을 들고 최신으로 치이면 안 된다).
 // 사용: node t39.cjs <base> <root> <port> <log>   (seed2.cjs로 봇 60개. 서버는 이 시험이 스스로 껐다 켠다)
 const fs = require('node:fs');
@@ -53,6 +54,8 @@ const again = async env => { stop(); await start(env); };
             },
             patchDb: (patch, expectedHash) => send('/api/patch', { method: 'POST', headers: headers({ 'file-path': own.hex(own.DB_KEY), 'content-type': 'application/json' }), body: JSON.stringify({ patch, expectedHash }) }),
             writeDb: (db, etag) => send('/api/write', { method: 'POST', headers: headers({ 'file-path': own.hex(own.DB_KEY), 'content-type': 'application/octet-stream', ...(etag ? { 'x-if-match': etag } : {}) }), body: own.encodeRisuSaveLegacyBuffer(db) }),
+            // a save the app makes without the user having done anything (no x-user-active)
+            saveByItself: (patch, expectedHash) => send('/api/patch', { method: 'POST', headers: { ...headers({ 'file-path': own.hex(own.DB_KEY), 'content-type': 'application/json' }), 'x-user-active': '0' }, body: JSON.stringify({ patch, expectedHash }) }),
             state: async () => (await send('/api/session/lock-status', { headers: headers() })).json?.state,
             sync: () => send('/api/live-files/sync', { method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: '{}' }),
         });
@@ -201,6 +204,54 @@ const again = async env => { stop(); await start(env); };
     ok('the folders are put back even when the record cannot be written, and the pages are refused, also after a restart', inUse(other.id) && !kept(other.id) && refused(answer) && refused(then), `${answer.how}; ${then.how}`);
     await open();
 
+    // ---- 6-1. two devices, nothing to do with the archive: what one of them did is not undone by the page that was open before
+    const pc = await open();
+    await saves(pc);
+    const phone = await open();
+    const changes = async page => {
+        const { db } = page.has;
+        const at = db.characters.findIndex(item => item.name === 'Bot 0007');
+        const done = await page.patchDb([
+            { op: 'replace', path: `/characters/${at}/desc`, value: '휴대폰에서 고친 설명' },
+            { op: 'add', path: `/characters/${at}/chats/-`, value: { id: 'made-on-the-phone', name: '휴대폰에서 만든 대화', note: '', localLore: [], message: [{ role: 'user', data: '휴대폰에서 쓴 말', time: 1 }] } },
+            { op: 'replace', path: '/username', value: '휴대폰에서 고친 이름' },
+        ], serverHash(db));
+        page.has = await page.readDb();
+        return done.status;
+    };
+    const stays = async () => {
+        const { db } = await pageOf('').readDb();
+        const its = db.characters.find(item => item.name === 'Bot 0007');
+        return its.desc === '휴대폰에서 고친 설명' && its.chats.some(chat => chat.id === 'made-on-the-phone') && db.username === '휴대폰에서 고친 이름';
+    };
+    const phoned = await changes(phone);
+    await written();
+    ok('setup: a card, a setting and a new chat are changed on the phone', phoned === 200 && await stays(), String(phoned));
+    const tries = [];
+    const again1 = async how => { const got = await saves(pc); tries.push([how, refused(got), await pc.state() === 'stale', await stays()]); };
+    await again1('right away');
+    await pc.register(); await sleep(5);
+    await again1('after it registers again');
+    await again();
+    await again1('after a restart');
+    await pc.register(); await sleep(5);
+    await again1('after a restart and registering again');
+    ok('the page that was open on the PC cannot undo that', tries.every(([, ...good]) => good.every(Boolean)), JSON.stringify(tries));
+    answer = await saves(phone);
+    ok('the phone goes on saving after the restart', answer.accepted, answer.how);
+    await again();
+    const tablet = await open();
+    const quiet = Object.assign(pageOf(tablet.id), { has: tablet.has });
+    const itself = await quiet.saveByItself([{ op: 'replace', path: '/username', value: '스스로 한 저장' }], serverHash(tablet.has.db));
+    const states = [await phone.state(), await tablet.state()];
+    phone.has = await pageOf('').readDb();
+    answer = await saves(phone);
+    ok('after a restart, a third device that is only opened does not push the phone aside', itself.status === 200 && states.join() === 'active,fresh' && answer.accepted, `${itself.status} ${states} ${answer.how}`);
+    answer = await saves(tablet);
+    ok('… and is itself refused once the phone has saved', refused(answer), answer.how);
+    const back = await open(pc.id);
+    ok('the PC can save again after loading', (await saves(back)).accepted);
+
     // ---- 6-2. a page asks for the list while the server is busy, and another page saves meanwhile: the list it is given lacks that save
     const many = (await list()).active.slice(8, 48).map(item => item.id);
     await move(many, 'archive');
@@ -259,5 +310,5 @@ const again = async env => { stop(); await start(env); };
     ok('every bot is in one place only, and the app\'s list fits', everyone.every(id => inUse(id) !== kept(id)) && now.has.db.characters.length === everyone.length - moved, `${now.has.db.characters.length} in the app, ${moved} in the archive`);
     ok('a page opened now can save', (await saves(now)).accepted);
     const text = fs.readFileSync(RECORD, 'utf8');
-    ok('the record holds page numbers and a time, nothing else', JSON.stringify(Object.keys(JSON.parse(text)).sort()) === '["changedAt","pages","schemaVersion"]' && JSON.parse(text).pages.every(id => /^[0-9a-f-]{36}$/.test(id)), text.slice(0, 120));
+    ok('the record holds page numbers and a time, nothing else', JSON.stringify(Object.keys(JSON.parse(text)).sort()) === '["changedAt","holder","pages","schemaVersion"]' && [JSON.parse(text).holder || JSON.parse(text).pages[0], ...JSON.parse(text).pages].every(id => /^[0-9a-f-]{36}$/.test(id)), text.slice(0, 120));
 })().catch(error => { console.error('TEST CRASHED', error); process.exit(1); });

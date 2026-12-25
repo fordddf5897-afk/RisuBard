@@ -77,7 +77,7 @@ describe('the pages that may save', () => {
         const server = start()
         server.register('old')
         expect(server.activeId()).toBe(null)
-        expect(server.checkWrite('new', false).ok).toBe(true)
+        expect(server.checkWrite('new', true).ok).toBe(true)
         expect(server.activeId()).toBe('new')
     })
 
@@ -102,7 +102,7 @@ describe('the pages that may save', () => {
         const first = start()
         first.revokeAll()
         first.loaded('page', first.asking())
-        for (const spoil of [() => rmSync(file()), () => writeFileSync(file(), '{"schemaVersion":1,"chan'), () => writeFileSync(file(), '{"schemaVersion":2,"changedAt":1,"pages":[]}'), () => writeFileSync(file(), '{"schemaVersion":1,"changedAt":-1,"pages":[]}')]) {
+        for (const spoil of [() => rmSync(file()), () => writeFileSync(file(), '{"schemaVersion":1,"chan'), () => writeFileSync(file(), '{"schemaVersion":2,"changedAt":1,"holder":"","pages":["page"]}'), () => writeFileSync(file(), '{"schemaVersion":1,"changedAt":-1,"holder":"","pages":["page"]}'), () => writeFileSync(file(), '{"schemaVersion":1,"changedAt":1,"pages":["page"]}')]) {
             spoil()
             const server = start()
             expect(server.peek('page')).toBe('stale')
@@ -140,6 +140,70 @@ describe('the pages that may save', () => {
         expect(server.checkWrite('pc', true)).toEqual({ ok: false })
         expect(server.checkWrite('', true)).toEqual({ ok: true })
         expect(server.checkWrite(undefined, true)).toEqual({ ok: true })
+    })
+
+    test('a page that was open while another one saved cannot save, also after it registers again or the server starts again', () => {
+        let server = start()
+        open(server, 'pc')
+        expect(server.checkWrite('pc', true).ok).toBe(true)
+        open(server, 'phone')
+        expect(server.checkWrite('phone', true).ok).toBe(true)
+        for (let round = 0; round < 2; round++) {
+            server.register('pc')
+            expect(server.peek('pc')).toBe('stale')
+            expect(server.checkWrite('pc', true)).toEqual({ ok: false })
+            expect(server.checkWrite('phone', true).ok).toBe(true)
+            server = start()
+        }
+        open(server, 'pc')
+        expect(server.checkWrite('pc', true).ok).toBe(true)
+        expect(server.checkWrite('phone', true).ok).toBe(false)
+    })
+
+    test('after a restart, a page that is only opened does not push the page in use aside', () => {
+        const before = start()
+        open(before, 'pc')
+        before.checkWrite('pc', true)
+        const server = start()
+        open(server, 'phone')
+        // what the app does by itself when it opens
+        expect(server.checkWrite('phone', false)).toEqual({ ok: true, passive: true })
+        expect(server.peek('pc')).toBe('active')
+        expect(server.checkWrite('pc', false).ok).toBe(true)
+        expect(server.checkWrite('phone', true).ok).toBe(false)
+    })
+
+    // The whole of it in one sentence: with the record, the lock answers as if the server had never been restarted
+    // and as if a page that only registers again had not said anything.
+    test('it answers like a lock that never forgets', () => {
+        let seed = 7
+        const pick = (count: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * count) }
+        const seen = { ok: 0, refused: 0, passive: 0, tookOver: 0, restarts: 0 }
+        for (let round = 0; round < 60; round++) {
+            rmSync(join(root, 'bangju'), { recursive: true, force: true })
+            let server = start()
+            const never = createSessionLock({ now })
+            const ids = ['a', 'b', 'c', 'd', 'e'].map((name) => `${name}${round}`)
+            // (the app has been opened once: before that there is nothing to remember)
+            open(server, ids[0]); never.register(ids[0])
+            server.checkWrite(ids[0], true); never.checkWrite(ids[0], true)
+            for (let step = 0; step < 60; step++) {
+                const id = ids[pick(ids.length)]
+                const what = pick(12)
+                if (what < 3) { open(server, id); never.register(id) }
+                else if (what === 3) server.register(id)
+                else if (what === 4) { server = start(); seen.restarts++ }
+                else if (what === 5 && pick(4) === 0) { server.revokeAll(); never.revokeAll() }
+                else {
+                    const active = pick(3) > 0
+                    const answer = server.checkWrite(id, active)
+                    expect([round, step, id, active, answer]).toEqual([round, step, id, active, never.checkWrite(id, active)])
+                    seen[!answer.ok ? 'refused' : answer.passive ? 'passive' : answer.tookOver ? 'tookOver' : 'ok']++
+                }
+                for (const each of ids) expect([round, step, each, server.peek(each)]).toEqual([round, step, each, never.peek(each)])
+            }
+        }
+        for (const count of Object.values(seen)) expect(count).toBeGreaterThan(50)
     })
 
     test('only so many pages are remembered; the ones that loaded first are forgotten first', () => {
