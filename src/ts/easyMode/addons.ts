@@ -421,7 +421,7 @@ export function archiveModulesQuestion(names: readonly string[], use: { on: numb
     const lines = [
         `모듈 ${names.length}개를 보관함으로 옮깁니다: ${namesLine(names)}`,
         '',
-        '내용(로어북, 정규식, 트리거)은 NAS의 보관함에 맡기고, 앱에는 이름과 그림 이름표만 든 껍데기를 남깁니다. 그림 파일은 그 자리에 그대로 있고, 껍데기가 있는 동안 지워지지 않습니다.',
+        '내용(로어북, 정규식, 트리거)은 NAS의 보관함에 맡기고, 앱에는 이름과 그림 목록만 든 빈 모듈을 남깁니다. 그림 파일은 그 자리에 그대로 있고, 빈 모듈이 있는 동안 지워지지 않습니다.',
         '켜 둔 것, 작품이나 채팅에 묶어 둔 것, 폴더는 그대로 남습니다. 다만 불러올 때까지는 작동하지 않습니다.',
     ]
     if (use.on) lines.push(`이 가운데 ${use.on}개는 지금 "전체"로 켜져 있습니다.`)
@@ -433,7 +433,7 @@ export function archiveModulesQuestion(names: readonly string[], use: { on: numb
 /** Asked when the kept record would not simply go back into an untouched shell. */
 export function restoreModuleQuestion(name: string, state: KeptModuleState): string {
     const shown = name || '(이름 없음)'
-    if (state === 'gone') return `앱에 "${shown}"의 껍데기가 없습니다(지워졌습니다).\n\n불러오면 모듈 목록 맨 뒤에 새로 들어갑니다. 켜 둔 것과 묶어 둔 것은 앱에서 지워졌을 수 있고, 그 사이에 파일 정리를 했다면 그림이 없을 수 있습니다.\n\n그래도 불러올까요?`
+    if (state === 'gone') return `앱에 "${shown}"의 빈 모듈이 없습니다(지워졌습니다).\n\n불러오면 모듈 목록 맨 뒤에 새로 들어갑니다. 켜 둔 것과 묶어 둔 것은 앱에서 지워졌을 수 있고, 그 사이에 파일 정리를 했다면 그림이 없을 수 있습니다.\n\n그래도 불러올까요?`
     return `앱에 있는 "${shown}"이(가) 보관한 뒤에 바뀌었습니다(내용이 들어 있습니다).\n\n불러오면 앱에 있는 것을 보관함의 내용으로 덮어씁니다. 앱에 있는 내용은 남지 않습니다.\n\n덮어쓸까요?`
 }
 
@@ -441,7 +441,7 @@ export function restoreModuleQuestion(name: string, state: KeptModuleState): str
 export function purgeModuleQuestion(name: string, state: KeptModuleState, use: { on: number; tiedBots: number }): string {
     const shown = name || '(이름 없음)'
     const lines = [`보관함의 모듈 "${shown}"을(를) 영구히 지웁니다.`, '', '되돌릴 수 없습니다. 보관함의 내용이 지워집니다.']
-    if (state === 'shell') lines.push('앱에 남아 있는 껍데기도 같이 지웁니다(앱의 지우기와 같습니다).')
+    if (state === 'shell') lines.push('앱에 남아 있는 빈 모듈도 같이 지웁니다(앱의 지우기와 같습니다).')
     else if (state === 'changed' || state === 'whole') lines.push('앱에 있는 모듈은 보관한 뒤에 바뀌었으므로 그대로 둡니다.')
     if (state === 'shell' && use.on) lines.push('이 모듈은 지금 "전체"로 켜져 있습니다.')
     if (state === 'shell' && use.tiedBots) lines.push(`이 모듈을 묶어 둔 작품이 ${use.tiedBots}개 있습니다.`)

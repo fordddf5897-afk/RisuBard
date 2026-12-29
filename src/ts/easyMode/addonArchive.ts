@@ -409,7 +409,7 @@ export async function purgeKeptModule(key: string, id: string): Promise<{ ok: bo
         const inApp = (DBState.db.modules ?? []).find((item) => item.id === id) as unknown as Plain | undefined
         if (keptModuleState(inApp) === 'shell') {
             deleteModules([id])
-            return { ok: true, message: key ? '보관함에서 지우고, 앱의 껍데기도 지웠습니다.' : '앱의 껍데기를 지웠습니다.' }
+            return { ok: true, message: key ? '보관함에서 지우고, 앱의 빈 모듈도 지웠습니다.' : '앱의 빈 모듈을 지웠습니다.' }
         }
         return { ok: true, message: inApp ? '보관함에서 지웠습니다. 앱에 있는 모듈은 그대로 두었습니다.' : '보관함에서 지웠습니다.' }
     } catch (error) {

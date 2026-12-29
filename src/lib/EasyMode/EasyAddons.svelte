@@ -669,10 +669,10 @@
         if (row.missing === 'offline') return '보관함은 NAS(서버)로 쓸 때만 열 수 있습니다. 내용은 보관함에 있습니다.'
         if (row.missing === 'loading') return '보관함을 읽는 중입니다.'
         if (row.missing === 'unread') return '보관함을 읽지 못해서 지금은 불러올 수 없습니다.'
-        if (row.missing === 'lost') return '보관함에 이 모듈의 내용이 없습니다(파일이 없습니다). 앱에는 껍데기만 남아 있습니다.'
-        if (row.state === 'changed') return '앱의 껍데기에 내용이 들어 있습니다. 불러올 때 덮어쓸지 묻습니다.'
+        if (row.missing === 'lost') return '보관함에 이 모듈의 내용이 없습니다(파일이 없습니다). 앱에는 빈 모듈만 남아 있습니다.'
+        if (row.state === 'changed') return '앱에 남겨 둔 빈 모듈에 새 내용이 들어 있습니다. 불러올 때 덮어쓸지 묻습니다.'
         if (row.state === 'whole') return '앱에 온전한 모듈이 이미 있습니다. 불러올 때 어떻게 할지 알려 드립니다.'
-        if (row.state === 'gone') return '앱에 껍데기가 없습니다(지워졌습니다). 불러올 때 묻습니다.'
+        if (row.state === 'gone') return '앱에 빈 모듈이 없습니다(지워졌습니다). 불러올 때 묻습니다.'
         const use = moduleUse([row.item.id])
         const leaning = [use.on ? '전체로 켜 둠' : '', use.tiedBots ? `작품 ${use.tiedBots}개에 묶임` : ''].filter(Boolean)
         return leaning.length ? `${leaning.join(' · ')} (불러올 때까지 작동하지 않습니다)` : ''
@@ -870,7 +870,7 @@
             </span>
             {#if archiveAvailable || shells.length}
                 <button type="button" class="inline-flex shrink-0 items-center gap-1 rounded-full border border-darkborderc px-2 py-0.5 hover:border-borderc hover:text-textcolor" class:is-kept-open={showKept} aria-pressed={showKept}
-                    title="속을 NAS에 맡겨 두고 앱에는 껍데기만 남긴 모듈" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
+                    title="속을 NAS에 맡겨 두고 앱에는 빈 모듈만 남긴 것" data-easy-addons-kept-toggle onclick={() => { showKept = !showKept; unpick(); opened = '' }}>
                     <ArchiveIcon size={12} />{showKept ? '목록으로' : `보관함 ${archiveAvailable && keptModulesAsked && keptModules === null ? '?' : keptModuleRows.length}`}
                 </button>
             {/if}
@@ -898,7 +898,7 @@
     {/if}
     {#if tab === 'modules' && showKept}
         <p class="border-b border-darkborderc bg-darkbg px-3 py-2 text-xs leading-relaxed text-textcolor2" data-easy-kept-note>
-            보관함의 모듈은 내용이 NAS에 있고 앱에는 껍데기만 있어서 작동하지 않습니다. 그림 파일은 그 자리에 그대로 있습니다. 불러오면 내용이 그대로 돌아오고, 켜 둔 것과 묶어 둔 것도 그대로입니다.
+            보관함의 모듈은 내용이 NAS에 있고 앱에는 빈 모듈만 있어서 작동하지 않습니다. 그림 파일은 그 자리에 그대로 있습니다. 불러오면 내용이 그대로 돌아오고, 켜 둔 것과 묶어 둔 것도 그대로입니다.
         </p>
         {#if archiveAvailable && keptModules === null}
             <p class="border-b border-darkborderc px-3 py-2 text-xs text-textcolor2" data-easy-kept-failed>보관함을 읽지 못했습니다. 잠시 뒤에 다시 열어 주세요.</p>
