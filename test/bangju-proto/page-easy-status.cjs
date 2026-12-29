@@ -3,7 +3,7 @@
 //   · 정규식이 꾸민 상태창, 글 상자(코드)로 온 상태창을 찾아 대화에 그려진 모양 그대로 세워 두는지, 새 답이 오면 바뀌는지, 앞 턴을 넘겨 보는지(화면에 없는 먼 턴도)
 //   · 상태창이 없는 대화에는 탭도 줄도 나오지 않는지
 //   · 대화에서는 접기: 처음에는 그대로, 켜면 한 줄로, 눌러 펼치고 다시 접기, 새 답도 접혀서 나오는지. 작품마다인지. 대화의 글과 저장 자료는 그대로인지
-//   · 다른 것 고르기, 이 작품에서는 보지 않기, 저절로 찾기로 되돌리기
+//   · 다른 것 고르기, 이 작품에서는 보지 않기, 자동으로 찾기로 되돌리기
 //   · 작품이 넣은 버튼과 고르는 칸이 여기서도 듣는지, 모델에 보내는 글이 상태 탭이 있든 없든 같은지
 // 사용: node page-easy-status.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
 const { client, serverHash } = require('./h.cjs');
@@ -131,7 +131,7 @@ const message = (role, data, at) => ({ role, data, chatId: `m-${role}-${at}`, ti
     await press('[data-easy-status-choose]'); await sleep(200); await press('[data-easy-status-off]'); await sleep(500);
     ok('이 작품에서는 보지 않기: it is gone', !(await page.$('[data-easy-side-status] [data-easy-status-box]')) && /보지 않기로/.test(await app.text('[data-easy-status-none]')));
     await press('[data-easy-status-choose]'); await sleep(200); await press('[data-easy-status-auto]');
-    ok('저절로 찾기: as at first', await until(async () => /학교 · 낮/.test(await box()), 5000) && await until(async () => !(await readKept())?.[d.chaId], 5000), `${await box()} ${JSON.stringify(await readKept())}`);
+    ok('자동으로 찾기: as at first', await until(async () => /학교 · 낮/.test(await box()), 5000) && await until(async () => !(await readKept())?.[d.chaId], 5000), `${await box()} ${JSON.stringify(await readKept())}`);
 
     // ---- 폰
     await app.shut();

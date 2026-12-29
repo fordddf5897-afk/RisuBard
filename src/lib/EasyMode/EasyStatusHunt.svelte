@@ -36,7 +36,7 @@
 </script>
 
 <div class="space-y-4 p-4" data-easy-status-hunt>
-    <p class="text-sm leading-relaxed text-textcolor2">상태창이 있는 작품, 보관함의 봇, 모듈, 플러그인을 가려냅니다. 읽기만 합니다: 보관함에서 꺼내지 않고, 모델을 부르지 않고, 아무것도 바꾸지 않습니다.</p>
+    <p class="text-sm leading-relaxed text-textcolor2">상태창이 있는 작품, 보관함의 봇, 모듈, 플러그인을 찾아 줍니다. 읽기만 합니다: 보관함에서 꺼내지 않고, 모델을 부르지 않고, 아무것도 바꾸지 않습니다.</p>
     <div class="flex flex-wrap items-center gap-2">
         <button type="button" class="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-accenttext" data-easy-status-hunt-start onclick={() => { if (easyHunt.running) stopHunt(); else { copied = null; limit = STEP; void runHunt() } }}>
             {easyHunt.running ? '멈추기' : easyHunt.rows ? '다시 찾기' : '찾기'}
@@ -52,7 +52,7 @@
     </div>
     {#if copied}
         <div data-easy-status-hunt-copied>
-            <p class="text-xs leading-relaxed text-textcolor2">{copied.done ? '복사했습니다.' : '이 브라우저에서는 저절로 복사하지 못했습니다. 아래 글을 직접 골라 복사해 주세요.'} 이름과 이름표(장소, 호감도 …)만 들어 있고, 대화의 내용은 들어 있지 않습니다.</p>
+            <p class="text-xs leading-relaxed text-textcolor2">{copied.done ? '복사했습니다.' : '이 브라우저에서는 자동으로 복사하지 못했습니다. 아래 글을 직접 선택해서 복사해 주세요.'} 이름과 항목 이름(장소, 호감도 …)만 들어 있고, 대화의 내용은 들어 있지 않습니다.</p>
             <textarea class="mt-2 h-32 w-full rounded-md border border-darkborderc bg-bgcolor p-2 text-xs leading-relaxed" readonly onfocus={(event) => { event.currentTarget.select() }}>{copied.text}</textarea>
         </div>
     {/if}

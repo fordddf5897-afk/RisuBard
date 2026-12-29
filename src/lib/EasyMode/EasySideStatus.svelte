@@ -24,7 +24,7 @@
 
     async function choose(change: StatusChoice) {
         try { await chooseStatus(chaId, change) }
-        catch { notifyError('정한 것을 적지 못했습니다. 앱을 다시 열기 전까지만 듣습니다.') }
+        catch { notifyError('선택한 내용을 저장하지 못했습니다. 앱을 다시 열면 이전 상태로 돌아갑니다.') }
     }
     function pick(change: StatusChoice) {
         // (turned off for this work: the tab would go away under the finger)
@@ -42,18 +42,18 @@
             <h3 class="min-w-0 flex-1 text-sm font-bold">상태창 고르기</h3>
             <button type="button" class="easy-status-act" data-easy-status-cancel onclick={() => { candidates = null }}>그만두기</button>
         </div>
-        <p class="mt-1 text-xs leading-relaxed text-textcolor2">마지막 답들과 대화 배경, 플러그인의 칸에서 찾은 덩어리입니다. 상태창인 것을 골라 주세요. 이 작품에서는 다음부터 그것을 찾습니다.</p>
+        <p class="mt-1 text-xs leading-relaxed text-textcolor2">마지막 답과 대화 배경, 플러그인 칸에서 찾은 것입니다. 이 중에서 상태창을 골라 주세요. 이 작품에서는 다음부터 고른 것을 상태창으로 보여 줍니다.</p>
         <div class="mt-2 flex flex-wrap gap-2">
-            <button type="button" class="easy-status-act" class:is-on={!choice.pick && !choice.off} data-easy-status-auto onclick={() => pick({ pick: undefined, off: undefined })}>저절로 찾기</button>
+            <button type="button" class="easy-status-act" class:is-on={!choice.pick && !choice.off} data-easy-status-auto onclick={() => pick({ pick: undefined, off: undefined })}>자동으로 찾기</button>
             <button type="button" class="easy-status-act" class:is-on={choice.off} data-easy-status-off onclick={() => pick({ pick: undefined, off: true })}>이 작품에서는 보지 않기</button>
         </div>
         {#each candidates ?? [] as candidate}
             <div class="mt-3 rounded-lg border border-darkborderc p-2" data-easy-status-candidate>
                 <div class="easy-status-small"><EasyStatusBox html={candidate.html} /></div>
-                <button type="button" class="easy-status-act mt-2" class:is-on={choice.pick && sameSign(choice.pick, candidate.sign)} data-easy-status-pick onclick={() => pick({ pick: candidate.sign, off: undefined })}>이것이 상태창</button>
+                <button type="button" class="easy-status-act mt-2" class:is-on={choice.pick && sameSign(choice.pick, candidate.sign)} data-easy-status-pick onclick={() => pick({ pick: candidate.sign, off: undefined })}>상태창으로 선택</button>
             </div>
         {:else}
-            <p class="mt-4 text-sm text-textcolor2" data-easy-status-nothing>상태창으로 볼 만한 덩어리가 없습니다.</p>
+            <p class="mt-4 text-sm text-textcolor2" data-easy-status-nothing>상태창으로 볼 만한 것이 없습니다.</p>
         {/each}
     {:else}
         {#if easyStatus.now}
@@ -71,7 +71,7 @@
         {/if}
         <button type="button" class="easy-status-act mt-3" data-easy-status-choose onclick={() => { candidates = statusCandidates() }}>{easyStatus.now ? '다른 것 고르기' : '직접 고르기'}</button>
         {#if narrow}<div class="mt-4 flex items-center gap-3 border-t border-darkborderc pt-3" data-easy-status-strip-switch>
-            <span class="min-w-0 flex-1 text-sm">대화 위에 한 줄로 보이기<span class="block text-xs text-textcolor2">이 기기에만 듣습니다.</span></span>
+            <span class="min-w-0 flex-1 text-sm">대화 위에 한 줄로 보이기<span class="block text-xs text-textcolor2">이 기기에만 적용됩니다.</span></span>
             <ShSwitch size="sm" checked={easyPrefs.statusLine} ariaLabel="대화 위에 한 줄로 보이기" onCheckedChange={(on) => { easyPrefs.statusLine = on; saveEasyPrefs() }} />
         </div>{/if}
     {/if}
