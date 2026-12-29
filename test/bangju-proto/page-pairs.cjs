@@ -236,7 +236,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await write(third, 'community', '영희');
     await sleep(250);
     const hopeful = [await cellState(third, 'community'), await cellState(third, 'realm')];
-    await done('적지 못했습니다');
+    await done('저장하지 못했습니다');
     await sleep(300);
     ok('when the save fails, the cell written and the cell filled beside it both go back to what they were, and the page says so', hopeful.join(' | ') === '영희 (saving) | lee (saving)'
         && (await cellState(third, 'community')) === '- (failed)' && (await cellState(third, 'realm')) === '-' && makers(third) === '-/-' && (await text('editNote')).includes('같이 채워 보였던 옆 칸도 원래대로 돌렸습니다'),

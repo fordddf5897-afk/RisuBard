@@ -107,7 +107,7 @@
     // app is open. The remembered order is shown at once, and is put right afterwards where something has changed since.
     let sizesSeen = $state(0)
     const sizeKnown = (key: string): number | undefined => { void sizesSeen; return sizes.get(key) }
-    const sizeWords = (key: string): string => { const bytes = sizeKnown(key); return bytes === undefined ? '재는 중' : formatBytes(bytes) }
+    const sizeWords = (key: string): string => { const bytes = sizeKnown(key); return bytes === undefined ? '계산 중' : formatBytes(bytes) }
     // A module's picture files are stored apart from the save file. Their sizes are asked of the server once, when the modules
     // are put in order of size, and written next to the size of the text (null: not known — not asked yet, or no server to ask).
     let pictureBytes = $state<Record<string, number> | null>(null)
@@ -123,7 +123,7 @@
         pictureTrouble = 'asking'
         void pictureSizes([...names]).then((got) => {
             pictureBytes = got.sizes
-            pictureTrouble = got.sizes ? '' : (got.error || '까닭을 알 수 없습니다')
+            pictureTrouble = got.sizes ? '' : (got.error || '이유를 알 수 없습니다')
         })
     })
 

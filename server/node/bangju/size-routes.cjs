@@ -60,7 +60,7 @@ function registerBangjuSizeRoutes(app, { auth, queue, repository, isBlocked, act
             res.set('Cache-Control', 'no-store').json(result);
         } catch (error) {
             logger?.error?.('[Bangju size] Measuring failed', error);
-            res.status(500).set('Cache-Control', 'no-store').json({ error: '재는 중에 오류가 났습니다.' });
+            res.status(500).set('Cache-Control', 'no-store').json({ error: '크기를 계산하는 중에 오류가 났습니다.' });
         }
     });
 }

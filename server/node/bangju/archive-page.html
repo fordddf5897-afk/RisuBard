@@ -1533,7 +1533,7 @@
       for (const key of shownKeys) if ((cellShown.get(key) || {}).token === token) cellShown.delete(key);
       // 그 사이에 표를 다시 그렸을 수 있다: 지금 화면에 있는 그 칸을 찾아 맞춘다.
       const cell = cellOf(id, kind);
-      if (failure) { $('editNote').textContent = '적지 못했습니다: ' + failure + (shownKeys.length > 1 ? ' (같이 채워 보였던 옆 칸도 원래대로 돌렸습니다.)' : ''); count(); }
+      if (failure) { $('editNote').textContent = '저장하지 못했습니다: ' + failure + (shownKeys.length > 1 ? ' (같이 채워 보였던 옆 칸도 원래대로 돌렸습니다.)' : ''); count(); }
       // (같은 칸을 이어서 또 적어 그 저장이 기다리는 중이면, 그 값이 보이고 있으니 건드리지 않는다)
       if (cell && !cellShown.has(id + ':' + kind)) {
         cell.classList.remove('saving');
@@ -1886,7 +1886,7 @@
     everything.className = 'tile-all';
     everything.id = 'allTile';
     everything.textContent = '전체 보기 · 모든 폴더의 봇 ' + here().length + '개';
-    everything.title = '폴더와 상관없이 이 탭의 봇을 전부 한 목록으로 봅니다. 전체를 훑거나 겹치는 봇을 가려낼 때 씁니다.';
+    everything.title = '폴더와 상관없이 이 탭의 봇을 전부 한 목록으로 봅니다. 전체를 살펴보거나 겹치는 봇을 찾을 때 씁니다.';
     everything.addEventListener('click', () => visit(() => { $('folder').value = EVERYTHING; window.scrollTo(0, 0); render(); }, true));
     box.append(everything, add);
     for (const folder of foldersHere()) {
@@ -2613,7 +2613,7 @@
     if (run.failed.length) {
       // 옮기지 못한 봇과 그 까닭. 어느 경우에도 덮어쓰거나 지우지 않고 건너뛴 것이다.
       lines.push('옮기지 못한 것 ' + run.failed.length + '개 (건너뛰었고, 아무것도 덮어쓰지 않았습니다):');
-      for (const item of run.failed.slice(0, 10)) lines.push('  ' + nameOfBot(item.id) + ': ' + (FAIL_REASONS[item.error] || item.error || '알 수 없는 까닭'));
+      for (const item of run.failed.slice(0, 10)) lines.push('  ' + nameOfBot(item.id) + ': ' + (FAIL_REASONS[item.error] || item.error || '알 수 없는 이유'));
       if (run.failed.length > 10) lines.push('  … 그 밖에 ' + (run.failed.length - 10) + '개');
     }
     if (run.settle === 'pending') lines.push('목록 정리는 서버가 뒤에서 합니다. 앱을 열어도 됩니다.');
@@ -3335,7 +3335,7 @@
         cell.classList.toggle('failed', Boolean(failure));
         if (document.activeElement !== cell || failure) cell.value = aliases[id] || '';
       }
-      noteEdit(failure ? '번역 이름을 적지 못했습니다: ' + failure : nameOfBot(id) + ' — 번역 이름' + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다. 봇의 원래 이름과 봇 파일은 그대로입니다.');
+      noteEdit(failure ? '번역 이름을 저장하지 못했습니다: ' + failure : nameOfBot(id) + ' — 번역 이름' + (value ? ' "' + value + '"' : ' 비움') + ': 적었습니다. 봇의 원래 이름과 봇 파일은 그대로입니다.');
     });
   }
   async function undoAliases() {
@@ -3520,7 +3520,7 @@
       sayTranslate(reason === 'NO_APP' ? '번역해 줄 앱을 찾지 못했습니다. 이 브라우저의 다른 탭에 앱(RisuBard)을 열고, 앱이 다 뜬 뒤에 다시 눌러 주세요. (위의 "앱 열기"로 열 수 있습니다. 구글 번역은 앱 없이도 됩니다.)'
         : reason === 'NO_CHANNEL' ? '이 브라우저는 다른 탭의 앱과 이야기하는 기능(BroadcastChannel)이 없어 AI 번역을 쓸 수 없습니다. 구글 번역을 쓰거나 다른 브라우저에서 해 주세요.'
         : reason === 'APP_SILENT' ? '앱이 3분 동안 답하지 않아 그만두었습니다. 앱 탭이 열려 있는지 보고 다시 눌러 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
-        : reason.startsWith('APP:') ? '앱이 번역하지 못했습니다: ' + (reason.slice(4) || '까닭을 알 수 없습니다') + ' — 앱의 간편 설정에서 AI 도우미 모델을 골랐는지와, 그 모델의 키를 확인해 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
+        : reason.startsWith('APP:') ? '앱이 번역하지 못했습니다: ' + (reason.slice(4) || '이유를 알 수 없습니다') + ' — 앱의 간편 설정에서 AI 도우미 모델을 골랐는지와, 그 모델의 키를 확인해 주세요. 그때까지 채워진 칸은 그대로 있습니다.'
         : reason === 'BANGJU_GOOGLE_UNREACHABLE' ? 'NAS에서 구글 번역에 닿지 못했습니다. 잠시 뒤에 다시 하거나 AI 번역을 써 주세요.'
         : '번역하지 못했습니다: ' + (EDIT_ERRORS[reason] || reason));
     } finally {
@@ -3549,7 +3549,7 @@
     } catch (error) {
       job.working = false;
       drawTranslateButtons();
-      sayTranslate('적지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message));
+      sayTranslate('저장하지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message));
     }
   }
   function closeTranslate() {
@@ -3895,10 +3895,10 @@
     if (lookRun !== run + 1 || !$('lookDialog').open) return;   // 그 사이에 다른 것을 넣었다
     // 얼마나 걸렸고 무엇을 받았는지 적어 둔다(느릴 때 어디가 느린지 알 수 있게).
     const sized = bytes => bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + 'KB' : mb(bytes);
-    const lines = ['받는 데 ' + fetched + '(' + (got.by === 'server' ? '서버가 받음' : '이 브라우저가 직접 받음') + ', ' + sized(got.size) + ') · 견주는 데 ' + seconds(compare) + '.'];
+    const lines = ['받는 데 ' + fetched + '(' + (got.by === 'server' ? '서버가 받음' : '이 브라우저가 직접 받음') + ', ' + sized(got.size) + ') · 비교하는 데 ' + seconds(compare) + '.'];
     if (got.cut) lines.push('파일이 커서' + (got.total ? '(전체 ' + mb(got.total) + ')' : '') + (got.text
       ? ' 그림과 카드 글만 받았습니다(에셋은 받지 않음).'
-      : ' 그림 부분만 받았습니다. 카드 글은 받지 못해 그림만 견주었습니다(글까지 견주려면 파일을 내려받아 넣어 주세요).'));
+      : ' 그림 부분만 받았습니다. 카드 글은 받지 못해 그림만 비교했습니다(글까지 비교하려면 파일을 내려받아 넣어 주세요).'));
     $('lookTook').textContent = lines.join(' ');
   }
   // 넣은 파일들(여러 개도 된다)과 같은 봇을 찾는다.
@@ -3950,7 +3950,7 @@
       if (answer.pending) waiting.push('표지 ' + answer.pending + '개를 아직 읽는 중입니다');
       if (answer.reading && texts) waiting.push('봇 ' + answer.reading + '개의 글을 아직 읽는 중입니다');
       $('lookWait').textContent = waiting.length
-        ? waiting.join(', ') + '. 지금까지 읽은 것에서 찾은 결과를 먼저 보여 줍니다(다 읽으면 저절로 더해집니다). 처음 한 번만 걸리고, 이 창을 닫아도 서버는 계속 읽습니다.' : '';
+        ? waiting.join(', ') + '. 지금까지 읽은 것에서 찾은 결과를 먼저 보여 줍니다(다 읽으면 자동으로 추가됩니다). 처음 한 번만 걸리고, 이 창을 닫아도 서버는 계속 읽습니다.' : '';
       const key = JSON.stringify(answer.answers) + (waiting.length ? '…' : '');
       if (key !== drawn) { drawn = key; drawLooks(things, asked, answer, extra, !waiting.length); }
       if (!waiting.length) return;

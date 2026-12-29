@@ -66,7 +66,7 @@
         if (!plugin || !code) return
         const name = plugin.name
         try { await choosePermissions(items.map((item) => ({ plugin: name, kind: item.kind, code })), choice) }
-        catch { notifyError('권한을 적지 못했습니다. 앱을 다시 열기 전까지만 듣습니다.') }
+        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만, 앱을 다시 열면 이전 상태로 돌아갑니다.') }
         // 한 번 건네받아 계속 쥐고 있는 것(앱 화면, 주고받는 글)은 플러그인을 다시 띄워야 정말 거두거나 줄 수 있다
         if (plugin?.enabled && items.some((item) => item.held)) restartPlugins()
         clock = Date.now()
@@ -110,7 +110,7 @@
                         </details>
                     {/if}
                 {:else}
-                    <p class="mt-1 text-xs leading-relaxed text-textcolor2" data-easy-permission-none>구형 플러그인(API V{plugin.version})이라 권한을 나눠 묻지 않습니다. 켜져 있는 동안 앱의 모든 것을 쓸 수 있으니, 거두려면 플러그인을 꺼야 합니다.</p>
+                    <p class="mt-1 text-xs leading-relaxed text-textcolor2" data-easy-permission-none>구형 플러그인(API V{plugin.version})이라 권한을 나눠 묻지 않습니다. 켜져 있는 동안 앱의 모든 것을 쓸 수 있으니, 권한을 취소하려면 플러그인을 꺼야 합니다.</p>
                 {/if}
             </section>
 

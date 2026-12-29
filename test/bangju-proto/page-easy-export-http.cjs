@@ -232,7 +232,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     await press('[data-easy-work-export]');
     await until(() => page.$('[data-easy-work-export-box]'), 6000);
     const maybe = await until(() => text('[data-easy-work-export-json-says]'), 8000);
-    ok('(g36) big, but of a kind that gets smaller on the way in: JSON is not refused, and it says that only trying will tell and that CHARX is the sure way', maybe === '이 작품의 에셋 4개(400.0MB)가 글자로 바뀌어 들어갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 까닭을 알려 드립니다. 확실한 것은 CHARX입니다.'
+    ok('(g36) big, but of a kind that gets smaller on the way in: JSON is not refused, and it says that only trying will tell and that CHARX is the sure way', maybe === '이 작품의 에셋 4개(400.0MB)가 글자로 바뀌어 들어갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 이유를 알려 드립니다. 확실한 것은 CHARX입니다.'
         && (await page.$eval('[data-easy-work-export-kind="json"]', item => item.disabled)) === false && !(await page.$eval('[data-easy-work-export-json-says]', item => item.className.includes('text-draculared'))), maybe);
     await press('[data-easy-work-export-close]');
     await sleep(300);

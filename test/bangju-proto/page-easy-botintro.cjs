@@ -424,7 +424,7 @@ const ONLY_THOUGHTS = '모델이 생각만 보내고 답은 쓰지 않았습니�
     const offForCast = `${await disabledNow()} / ${await startNote()}`;
     await pickKind('line');
     ok('with names only there is nothing to send for the cast of such a work: "시작" is off and says why; for the one-line introduction it is on', plainNames.includes('로어북이 없는 작품이라 이름만으로는 찾을 수 없습니다')
-        && offForCast === 'true / 보낼 것이 없어 시작할 수 없습니다(까닭은 바로 위 줄에).' && (await disabledNow()) === 'false', `${plainNames} / ${offForCast}`);
+        && offForCast === 'true / 보낼 것이 없어 시작할 수 없습니다(이유는 바로 위 줄에 있습니다).' && (await disabledNow()) === 'false', `${plainNames} / ${offForCast}`);
 
     // 8. the default: chosen in the easy-mode settings, kept on this device; what was chosen on the spot is forgotten when the app is opened anew
     await press('button[aria-label="뒤로"]');

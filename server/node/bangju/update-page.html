@@ -203,7 +203,7 @@
       if (info.build && info.build.tag === tag) body += '<p class="line" id="imageState"><span class="badge low">최신</span> 지금 설치본이 가장 새 것입니다.</p>';
       else if (info.build && info.build.kind && info.build.kind !== 'main') {
         // 시험용 설치본이 돌고 있는 곳(보통 복사본)에서는 '갱신하라'고 하지 않는다.
-        body += '<p class="line" id="imageState"><span class="badge plain">견주지 않음</span> 지금 돌고 있는 것은 시험용 설치본이라, 본 코드의 설치본과 견주지 않습니다.</p>'
+        body += '<p class="line" id="imageState"><span class="badge plain">비교하지 않음</span> 지금 돌고 있는 것은 시험용 설치본이라, 본 코드의 설치본과 비교하지 않습니다.</p>'
           + '<details><summary>본 코드의 설치본으로 바꾸는 순서 보기</summary>' + steps + '</details>';
       } else {
         body += '<p class="line" id="imageState"><span class="badge medium">갱신할 것 있음</span> 지금 설치본과 다릅니다. NAS에서 아래 순서로 바꿉니다.</p>'

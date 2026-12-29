@@ -299,7 +299,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await until(async () => (await text('lookStatus')).startsWith('"closed.jpg" (그림)와 같거나'));
     ok('a picture dragged from a web page is fetched (through the server when its site does not let the browser read it) and looked for; the found bot is picked', accepted === true
         && (await text('lookStatus')) === '"closed.jpg" (그림)와 같거나 비슷한 봇 1개.' && (await found()).join(' | ') === 'Bot 0003 @ 보관함 — 그림이 거의 같음' && (await pickedNow()) === 'Bot 0003'
-        && asked.includes('/closed.jpg?a=1&b=2') && /^받는 데 \d+\.\d초\(서버가 받음, \d+KB\) · 견주는 데 \d+\.\d초\.$/.test(await took()),
+        && asked.includes('/closed.jpg?a=1&b=2') && /^받는 데 \d+\.\d초\(서버가 받음, \d+KB\) · 비교하는 데 \d+\.\d초\.$/.test(await took()),
         `${await text('lookStatus')} / ${(await found()).join(' | ')} / ${await pickedNow()} / ${asked.join(' ')} / ${await took()}`);
     await press('#lookCancel');
     await sleep(300);
@@ -348,7 +348,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await page.waitForFunction(() => document.getElementById('lookDialog').open, { timeout: 10000 });
     await until(async () => (await text('lookStatus')).startsWith('"big-open.png" (그림)와 같거나') && (await took()) !== '');
     ok('a big card that only the browser can fetch: the browser stops once the picture is in, the picture is compared, and the window says the card text was not', (await found()).join(' | ') === 'Bot 0006 @ 쓰는 것 — 그림이 거의 같음'
-        && sentOf('/big-open.png') < 3 * MB && (await took()).includes('(이 브라우저가 직접 받음, ') && (await took()).endsWith('그림 부분만 받았습니다. 카드 글은 받지 못해 그림만 견주었습니다(글까지 견주려면 파일을 내려받아 넣어 주세요).'),
+        && sentOf('/big-open.png') < 3 * MB && (await took()).includes('(이 브라우저가 직접 받음, ') && (await took()).endsWith('그림 부분만 받았습니다. 카드 글은 받지 못해 그림만 비교했습니다(글까지 비교하려면 파일을 내려받아 넣어 주세요).'),
         `${(await found()).join(' | ')} / sent ${(sentOf('/big-open.png') / MB).toFixed(2)}MB / ${await took()}`);
     await press('#lookCancel');
     await sleep(300);

@@ -147,7 +147,7 @@ export function jsonAbout(sizes: AssetSizes | null): string {
     const head = `이 작품의 에셋 ${sizes.count}개(${exportSize(sizes.total)})가 글자로 바뀌어 들어`
     const file = exportSize(Math.round(sizes.total * 4 / 3))
     if (!sizes.compression) return `${head}가 파일은 약 ${file}가 됩니다.`
-    if (sizes.total > JSON_ASSET_LIMIT) return `${head}갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 까닭을 알려 드립니다. 확실한 것은 CHARX입니다.`
+    if (sizes.total > JSON_ASSET_LIMIT) return `${head}갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 이유를 알려 드립니다. 확실한 것은 CHARX입니다.`
     return `${head}가 파일은 많아야 약 ${file}입니다(앱의 그림 압축이 켜져 있어 더 작아질 수 있습니다).`
 }
 

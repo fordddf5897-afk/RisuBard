@@ -206,7 +206,7 @@ const none = { status: 404, body: {} };
     const installs = await page.$$eval('#installs li', list => list.map(item => item.innerText.replace(/\s+/g, ' ').trim()));
     ok('the install history keeps earlier images, newest first, and marks a test image', installs.length === 2 && installs[0].startsWith('bangju-test-fffffff') && installs[0].includes('지금') && installs[0].includes('시험용')
         && installs[1].startsWith('sha-aaaaaaa') && (await text('current')).includes('시험용 설치본'), installs.join(' / '));
-    ok('a test install is not told to update: the steps are folded away', (await text('imageState')).includes('견주지 않음') && await text('latestTag') === 'sha-bbbbbbb'
+    ok('a test install is not told to update: the steps are folded away', (await text('imageState')).includes('비교하지 않음') && await text('latestTag') === 'sha-bbbbbbb'
         && await page.$eval('#image details', element => !element.open && element.textContent.includes('image: ghcr.io/someone/some-fork:sha-bbbbbbb')) && !(await text('image')).includes('갱신할 것 있음'));
     const stored = JSON.parse(fs.readFileSync(path.join(root, 'bangju/update/history.json'), 'utf8'));
     ok('restarting the same image does not add a line', (restart({ commit: 'fffffff', builtAt: '2026-11-25T05:00:00Z', repository: REPO, tag: 'bangju-test-fffffff', kind: 'test' }),
