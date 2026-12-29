@@ -56,7 +56,7 @@ function registerBangjuSizeRoutes(app, { auth, queue, repository, isBlocked, act
         try {
             running ??= measure().finally(() => { running = null; });
             const result = await running;
-            if (result.busy) return res.status(409).set('Cache-Control', 'no-store').json({ error: '지금은 다른 저장 작업 중이라 잴 수 없습니다. 잠시 뒤에 다시 눌러 주세요.' });
+            if (result.busy) return res.status(409).set('Cache-Control', 'no-store').json({ error: '지금은 다른 저장 작업 중이라 크기를 계산할 수 없습니다. 잠시 뒤에 다시 눌러 주세요.' });
             res.set('Cache-Control', 'no-store').json(result);
         } catch (error) {
             logger?.error?.('[Bangju size] Measuring failed', error);

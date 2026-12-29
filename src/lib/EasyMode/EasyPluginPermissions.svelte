@@ -40,7 +40,7 @@
         const running = new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.name))
         const again = rows.some((row) => row.item.held && row.who.some((who) => running.has(who.name)))
         try { await choosePermissions(items, choice) }
-        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만, 앱을 다시 열면 이전 상태로 돌아갑니다.') }
+        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만 곧 이전 상태로 돌아갈 수 있습니다. 잠시 뒤에 다시 눌러 주세요.') }
         if (again) restartPlugins()
     }
     async function allowAll() {

@@ -72,7 +72,7 @@ const KEY = 'bangju.startup.log';
     await until(async () => (await lines()).length === 8, 4000);
     const unfolded = await lines();
     ok('with more than five it shows the newest five and a button for all of them; a start whose amount was not seen says so, and time behind another tab is told apart',
-        folded.length === 5 && unfolded.length === 8 && (await text('[data-easy-startup-more]')) === '줄이기' && unfolded[5].includes('저장 자료를 받은 양은 재지 못함')
+        folded.length === 5 && unfolded.length === 8 && (await text('[data-easy-startup-more]')) === '줄이기' && unfolded[5].includes('저장 자료를 받은 양은 확인하지 못함')
         && unfolded[7].endsWith('탭이 뒤에 있던 1분 30초는 뺌'), `${folded.length} / ${unfolded.slice(5).join(' | ')}`);
 
     // --- clearing it

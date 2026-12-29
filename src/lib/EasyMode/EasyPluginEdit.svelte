@@ -66,7 +66,7 @@
         if (!plugin || !code) return
         const name = plugin.name
         try { await choosePermissions(items.map((item) => ({ plugin: name, kind: item.kind, code })), choice) }
-        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만, 앱을 다시 열면 이전 상태로 돌아갑니다.') }
+        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만 곧 이전 상태로 돌아갈 수 있습니다. 잠시 뒤에 다시 눌러 주세요.') }
         // 한 번 건네받아 계속 쥐고 있는 것(앱 화면, 주고받는 글)은 플러그인을 다시 띄워야 정말 거두거나 줄 수 있다
         if (plugin?.enabled && items.some((item) => item.held)) restartPlugins()
         clock = Date.now()

@@ -126,7 +126,7 @@
   async function load() {
     const answer = await fetch('/api/bangju/size', { headers: { 'risu-auth': token }, cache: 'no-store' });
     const json = await answer.json().catch(() => ({}));
-    if (!answer.ok) throw new Error(json.error || '크기를 재지 못했습니다 (' + answer.status + ').');
+    if (!answer.ok) throw new Error(json.error || '크기를 계산하지 못했습니다 (' + answer.status + ').');
     data = json;
     botLimit = BOT_PAGE;
     show();

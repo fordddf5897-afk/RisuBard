@@ -49,7 +49,7 @@ describe('startup log: what is shown', () => {
         expect(runLine(run(DAY, 4200, { bytes: 300_000 })).got).toBe('저장 자료 293KB 받음')
     })
     it('does not guess the amount when it was not seen', () => {
-        expect(runLine(run(DAY, 4200)).got).toBe('저장 자료를 받은 양은 재지 못함')
+        expect(runLine(run(DAY, 4200)).got).toBe('저장 자료를 받은 양은 확인하지 못함')
     })
     it('tells apart the time the tab was away, only when it was long enough to matter', () => {
         expect(runLine(run(DAY, 9000, { asleepMs: 4000 })).note).toBe('')
