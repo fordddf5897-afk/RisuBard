@@ -386,18 +386,23 @@ RisuBard(와 RisuAI)는 모르는 모델 이름을 "OpenAI와 같은 꼴의 모�
 - 플러그인 모델이 아닌 것은 건드리지 않습니다. 모델에 보내는 글도 바뀌지 않습니다.
 - RisuBard 원래 파일에 넣은 것: `src/ts/process/request/request.ts`의 `bangju` 줄 넷(가져오기 하나, 답하기 둘, 기다린 뒤 다시 읽기 하나).
 
-## 플러그인 권한 (방주, g47 · g48)
+## 플러그인 권한 (방주, g47 · g48 · g56)
 
 RisuBard는 권한 여덟 가지를 종류마다, 플러그인의 코드가 바뀔 때마다, 그중 넷(모델, 저장 자료, 주고받는 글, 그림)은 허용한 지 3일마다 다시 묻습니다. `아니오`는 기억하지 않아서 쓸 때마다 다시 물었고(한 번 말할 때 일곱 번까지), 모델 권한은 `아니오`여도 그대로 불렀습니다.
 
 - 권한마다 `허용` · `묻기` · `막기`를 정해 둡니다. **정하지 않은 것은 전부 RisuBard의 원래 길**입니다(기본값은 바꾸지 않았습니다).
-  - `허용`은 그 코드에만 듣습니다. 업데이트되면 한 번 묻고, 어떤 `예`든 새 코드로 이어집니다. `막기`는 코드가 바뀌어도 그대로입니다.
+  - `허용`은 그 코드에만 적용됩니다. 앱에서 업데이트하면(업데이트 주소가 같은 새 파일을 넣어도) 새 코드로 이어집니다(g56). 다른 길로 코드가 바뀌면 한 번 묻고, 어떤 `예`든 새 코드로 이어집니다. `막기`는 코드가 바뀌어도 그대로입니다.
   - `묻기`를 누르면 전에 준 허용도 끝나고, 다음에 쓸 때 묻습니다.
   - 앱 화면과 주고받는 글은 플러그인이 한 번 받아 계속 쥐고 있으므로, 바꾸면 플러그인을 다시 띄웁니다(`restartPlugins`. 답을 만드는 중이면 끝난 뒤에).
 - 묻는 창: 같은 글에 `계속 허용` · `3일 동안 허용` · `아니오`. 3일짜리가 아닌 권한은 `허용` · `아니오`. 채팅을 치다가 창이 뜨면 그 Enter가 답이 되지 않게, 커서를 버튼이 아니라 창에 둡니다(`keepEnterOut`).
 - `아니오`는 앱을 다시 열 때까지 듣고, 같은 것을 여러 번 한꺼번에 원해도 한 번만 묻습니다. 모델 권한이 없으면 보내지 않고 까닭과 바꾸는 곳을 대화에 말합니다.
 - 적는 곳: 서버의 `cache/bangju-plugin-permissions.json`(RisuBard도 권한의 답을 `cache/`에 둡니다). 앱의 저장 자료와 백업에는 들어가지 않습니다. 한 가지씩 "그 사이에 바뀌지 않았으면" 적어서 두 기기가 서로 지우지 않습니다.
 - RisuBard의 `권한 응답 초기화`를 누르면 여기서 정한 것도 지웁니다.
+- **RisuBard 1.1.11부터 바뀐 권한과 맞춘 것**(g56). RisuBard는 3일마다 묻던 것을 없애고, 여러 권한을 한 창에서 묻고, `이 플러그인 항상 신뢰`와 권한을 고르는 창(설정 → 플러그인의 방패 버튼)을 넣었습니다. 사용자가 방주 것을 남기고 좋은 점만 더하기로 정했습니다.
+  - 더한 것: 업데이트해도 허용이 이어지기(`carryChoices`. RisuBard의 `inheritPluginPermissions`가 부릅니다), 새 권한 `저장 자료 고치기`(`dbWrite`)와 `글 유사도 비교`(`embedding`).
+  - 그대로 둔 것: 묻는 창(하나씩, `계속 허용` · `3일 동안 허용` · `아니오`)과 3일. 3일은 업데이트해도 처음 허용한 때부터 셉니다(`pluginPermissionCache.ts`의 `bangju` 줄 하나).
+  - 넣지 않은 것: 한 창에서 묻기, `이 플러그인 항상 신뢰`. RisuBard의 함수(`confirmPluginPermissionsBatch`)와 창은 파일에 그대로 있고 부르지 않을 뿐입니다.
+  - 방패 버튼은 RisuBard의 창 대신 `pluginShield.ts`의 창을 엽니다: 권한을 정하는 곳을 알려 주고, `권한 응답 초기화`를 합니다. 권한을 고르는 곳이 둘이면 서로 어긋나기 때문입니다.
 - **여러 플러그인을 한꺼번에**(g48, `EasyPluginPermissions.svelte`): 플러그인 탭에서 이름 앞의 네모로 고르고 아래의 `권한`. 권한마다 한 줄이고, 그 줄은 고른 것 가운데 **코드가 그 권한을 쓰는 플러그인에만** 듣습니다. 줄마다 누가 쓰는지 이름이 나오고, `아래를 모두 허용`은 무엇을 누구에게 주는지 전부 적어 한 번 묻습니다. 업데이트 뒤에 다시 묻는 것 등은 하나씩 정한 것과 같습니다.
 - 플러그인을 다시 띄울 때 RisuBard는 돌고 있는 플러그인을 하나 걸러 하나만 껐습니다(끄면서 줄어드는 목록을 그대로 돌아서). 그래서 켜진 것이 여럿이면 **끈 플러그인이 계속 돌았고**, 막은 권한도 거둬지지 않았습니다. g48에서 `v3.svelte.ts`의 그 한 줄을 고쳤습니다(목록의 사본을 돈다).
 
@@ -415,7 +420,7 @@ RisuBard는 권한 여덟 가지를 종류마다, 플러그인의 코드가 바�
 - `restartPlugins`(`addonsApply.ts`): 방주에서 플러그인을 다시 띄우는 곳은 여기 하나입니다. 답을 만드는 중이거나 플러그인의 모델이 뒤에서 일하는 중이면(바드위키 분석 등) 끝나고 1.2초 조용해진 뒤에 띄우고, 기다린다고 알립니다. 뒤에서 하는 일이 끝나지 않으면 3분까지만 기다립니다. 연달아 누르면 한 번에 모으고, 두 번이 겹치지 않게 합니다.
 - RisuBard의 플러그인 설정 화면에서 켜고 끄면 기다리지 않고 바로 내립니다. 그때 만들던 답은 까닭과 함께 끝납니다.
 - 시험: `pluginLife.test.ts`, `page-plugin-switch.cjs`.
-- 파일: `pluginPermissions.ts`(계산), `pluginPermissionsKept.svelte.ts`(적기 · 판단 · 묻기), `EasyPluginEdit.svelte`(화면). RisuBard 쪽은 `v3.svelte.ts` 한 파일의 몇 줄입니다. 시험: `pluginPermissions.test.ts`, `page-easy-permissions.cjs`.
+- 파일: `pluginPermissions.ts`(계산), `pluginPermissionsKept.svelte.ts`(적기 · 판단 · 묻기), `EasyPluginEdit.svelte`(화면). RisuBard 쪽은 `v3.svelte.ts`의 몇 줄과 `pluginPermissionCache.ts` · `PluginSettings.svelte`의 한두 줄입니다. 시험: `pluginPermissions.test.ts`, `page-easy-permissions.cjs`.
 
 ## 대화에서 나갈 때의 순서 (방주, g42)
 
@@ -811,7 +816,8 @@ src/ts/easyMode/           로직
   startupShare.ts          그 기록을 NAS에 모으기(기기의 종류, 어느 길로 열었나. 계산만 한다) · startupSend.ts(보내기와 읽기)
   archiveMove.ts           간편 홈에서 쓰는 봇을 보관함으로 옮기기
   addons.ts                옆 창의 셈(모듈이 어느 길로 켜졌는지, 검색, 만들기 전에 묻는 글) — 화면 없이 시험
-  pluginPermissions.ts, pluginPermissionsKept.svelte.ts  플러그인 권한(계산 · 적고 묻기)
+  pluginPermissions.ts, pluginPermissionsKept.svelte.ts, pluginShield.ts  플러그인 권한(계산 · 적고 묻기 · RisuBard 설정의 방패 버튼)
+  askName.ts               이름처럼 한 줄인 것을 앱의 적는 창으로 묻기(줄바꿈은 공백으로)
   statusFind.ts, statusWatch.svelte.ts, statusChoices.svelte.ts  상태창(찾기 · 지켜보고 접기 · 작품마다 정한 것)
   pluginLife.ts            플러그인이 내려갈 때 기다리던 일을 끝낸다
   rowKeys.ts               목록의 줄마다 하나뿐인 열쇠(같은 열쇠가 둘이면 화면이 each_key_duplicate로 멈춘다)
@@ -836,7 +842,7 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 
 ## 기존 파일 연결점
 
-원본을 업데이트할 때 충돌이 날 수 있는 곳은 아래 열다섯 곳과 `server/node/server.cjs`뿐입니다(g36까지 일곱 곳, g37에서 다섯 곳, g41·g42에서 세 곳). 업데이트 화면의 `RisuBard를 직접 고친 곳`이 같은 목록을 보여 줍니다(`server/node/bangju/touched.json`. 파일에 붙은 표시와 목록이 어긋나면 `touchedFiles.test.ts`가 잡아냅니다). `easy-mode:` 또는 `bangju:` 주석이 붙어 있습니다.
+원본을 업데이트할 때 충돌이 날 수 있는 곳은 아래 열일곱 곳과 `server/node/server.cjs`뿐입니다(g36까지 일곱 곳, g37에서 다섯 곳, g41·g42에서 세 곳, g56에서 두 곳). 업데이트 화면의 `RisuBard를 직접 고친 곳`이 같은 목록을 보여 줍니다(`server/node/bangju/touched.json`. 파일에 붙은 표시와 목록이 어긋나거나, 방주의 줄이 하나라도 빠지면 `touchedFiles.test.ts`가 잡아냅니다. 줄을 더하거나 고치면 그 시험의 `LINES`에도 적습니다). `easy-mode:` 또는 `bangju:` 주석이 붙어 있습니다.
 
 | 파일 | 변경 |
 | --- | --- |
@@ -847,14 +853,16 @@ deploy/easy-sync-upstream.sh  원본 업데이트 병합 스크립트
 | `src/lib/Setting/Pages/Module/ModuleMenu.svelte` | 가져오기 한 줄, 에셋 미리보기 `<img>`의 `src`와 `onerror` (작은 그림으로. `// bangju:` 표시) |
 | `src/lib/SideBars/CharConfig.svelte` | 위와 같음(봇의 추가 에셋 미리보기) |
 | `src/lib/Others/AssetViewer.svelte` | 위와 같음(그림 뷰어의 격자. 크게 보는 그림은 그대로 원본) |
-| `src/lib/Others/PersonaBuilder.svelte` | (g37) `requestChatData`를 가져오는 줄을 방주의 것으로(이름은 그대로), 고르는 칸 가져오기 한 줄, 고르는 칸 한 줄 |
+| `src/lib/Others/PersonaBuilder.svelte` | (g37) `requestChatData`를 가져오는 줄을 방주의 것으로(이름은 그대로), 고르는 칸 가져오기 한 줄, 고르는 칸 한 줄(g56부터 위쪽 칸(`topToolbar`)의 끝) |
 | `src/lib/Others/LoreBuilder.svelte` | (g37) 위와 같음 |
 | `src/lib/FirstMessageStudio/FirstMessageStudioEditor.svelte` | (g37) 위와 같음(번역 칸 안). (g38) `편집 언어` 글자를 빼고 이름만 남김(`aria-label`, `title`), 스타일 끝부분에 좁은 창을 위한 두 줄(`/* bangju: … */`) |
 | `src/ts/lorebook/bardLoreAnalysisRunner.svelte.ts` | (g37) `requestChatData`를 그때 가져오는 줄을 방주의 것으로(이름은 그대로) |
 | `src/lib/SideBars/LoreBook/BardLoreAnalysisPanel.svelte` | (g37) 고르는 칸 가져오기 한 줄, 고르는 칸 한 줄 |
 | `src/ts/process/request/request.ts` | (g41) 고른 플러그인 모델이 없으면 까닭을 답하는 네 줄 |
 | `src/lib/UI/ModelList.svelte` | (g42) 플러그인이 모델을 늦게 알려도 이름을 다시 읽게(가져오기 한 줄, 이름을 읽는 두 줄) |
-| `src/ts/plugins/apiV3/v3.svelte.ts` | (g42) 새 모델이 들어온 것을 알리는 두 줄. (g47) 권한: 정해 둔 것을 먼저 보기, 묻는 창, 막은 모델은 부르지 않기, 초기화 — 여섯 줄 |
+| `src/ts/plugins/apiV3/v3.svelte.ts` | (g42) 새 모델이 들어온 것을 알리는 두 줄. (g47) 권한: 정해 둔 것을 먼저 보기, 묻는 창, 막은 모델은 부르지 않기, 초기화 — 여섯 줄. (g49) 플러그인이 내려갈 때 기다리던 일과 넣은 것을 거두는 줄들. (g56) 3일마다 다시 묻기, 업데이트하면 허용을 이어 주기 |
+| `src/ts/plugins/apiV3/pluginPermissionCache.ts` | (g56) 업데이트할 때 처음 허용한 때를 그대로 옮기는 한 줄(RisuBard는 3일마다 묻지 않으므로 지금으로 적음) |
+| `src/lib/Setting/Pages/PluginSettings.svelte` | (g56) 가져오기 한 줄, 방패 버튼을 눌렀을 때의 한 줄 |
 
 g37의 다섯 곳은 "RisuBard의 화면들" 절을 보세요. 합치다가 이 줄들이 빠지면 그 화면은 말없이 전처럼 주 모델로만 보냅니다 — `helperPlaces.test.ts`의 "the lines in RisuBard's files"가 빠진 줄을 잡아냅니다.
 
