@@ -6,7 +6,8 @@
 //   GET  /api/bangju/status-find              (로그인 필요)
 //     → { active: [{ id, name }], archived: [{ id, name }] }          볼 봇의 목록(휴지통의 것은 빠진다)
 //   POST /api/bangju/status-find { place: 'active' | 'archived', ids }  (한 번에 LIMIT개까지)
-//     → { bots: [{ id, chaId, group?, scripts: [{ name, in, out, type }], back, first: [...], answers: [...], code: [...], told, modules }], unread: [id] }
+//     → { bots: [{ id, chaId, group?, scripts: [{ name, in, out, type }], back, first: [...], answers: [...], code: [...], told, modules, chat, chatModules }], unread: [id] }
+//       chat: 답을 읽은 대화의 아이디(답이 있는 대화가 없으면 ''), chatModules: 그 대화에만 묶은 모듈
 //
 // 상태창인지 아닌지는 여기서 정하지 않는다. 앱의 "상태" 탭과 같은 규칙(statusFind.ts)으로 화면이 정한다(statusHunt.ts).
 // 그래서 여기서는 그 규칙이 볼 만한 것만 추린다: 꾸미는 정규식, 배경, 첫 메시지, 마지막 대화의 마지막 답들, 그리는 코드.
@@ -37,10 +38,23 @@ const listOf = value => (Array.isArray(value) ? value : []);
 const textOf = value => (typeof value === 'string' ? value : '');
 /** The two ends of a long text: a status window stands at one of them. */
 const ends = text => (text.length <= TEXT_MOST ? text : `${text.slice(0, TEXT_MOST / 3)}\n\n${text.slice(-TEXT_MOST * 2 / 3)}`);
+/** Without what stands between two marks. (a search that goes to the end of the text for each opening without a closing would keep the server busy for seconds with an odd card: after one without a closing there is none for the later ones either) */
+function cut(text, open, close) {
+    let left = '';
+    let from = 0;
+    open.lastIndex = 0;
+    for (let start = open.exec(text); start; start = open.exec(text)) {
+        close.lastIndex = open.lastIndex;
+        if (!close.exec(text)) break;
+        left += text.slice(from, start.index);
+        from = open.lastIndex = close.lastIndex;
+    }
+    return left + text.slice(from);
+}
 /** Without what only makes it heavy: styles, scripts, pictures written out as text. */
 function lighten(html) {
-    return textOf(html).replace(/data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '')
-        .replace(/<style\b[\s\S]*?<\/style\s*>/gi, '').replace(/<script\b[\s\S]*?<\/script\s*>/gi, '').replace(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
+    const text = textOf(html).replace(/data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, '');
+    return cut(cut(text, /<style\b/gi, /<\/style\s*>/gi), /<script\b/gi, /<\/script\s*>/gi).replace(/\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/gi, '');
 }
 
 /** What a card holds that could draw a status window. */
@@ -89,16 +103,25 @@ function answersIn(text, whole) {
     }
     return answers;
 }
+/** What the chat calls itself, and the modules tied to it alone. */
+async function chatOf(folder, name) {
+    try {
+        const chat = JSON.parse(await fs.promises.readFile(path.join(folder, 'chats', name, 'metadata.json'), 'utf8'));
+        return { chat: textOf(chat?.id), chatModules: listOf(chat?.modules).filter(id => typeof id === 'string') };
+    } catch { return { chat: '', chatModules: [] }; }
+}
+/** The last answers of the chat that was written in last, and which chat that is. */
 async function lastAnswers(folder) {
+    const none = { answers: [], chat: '', chatModules: [] };
     let names = [];
-    try { names = (await fs.promises.readdir(path.join(folder, 'chats'), { withFileTypes: true })).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name); } catch { return []; }
+    try { names = (await fs.promises.readdir(path.join(folder, 'chats'), { withFileTypes: true })).filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name); } catch { return none; }
     const files = [];
     for (const name of names) {
         const file = path.join(folder, 'chats', name, 'messages.jsonl');
-        try { const stat = await fs.promises.stat(file); if (stat.size > 2) files.push({ file, size: stat.size, at: stat.mtimeMs }); } catch { /* a chat without messages */ }
+        try { const stat = await fs.promises.stat(file); if (stat.size > 2) files.push({ name, file, size: stat.size, at: stat.mtimeMs }); } catch { /* a chat without messages */ }
     }
     files.sort((a, b) => b.at - a.at);
-    for (const { file, size } of files.slice(0, CHATS_TRIED)) {
+    for (const { name, file, size } of files.slice(0, CHATS_TRIED)) {
         let handle = null;
         try {
             handle = await fs.promises.open(file, 'r');
@@ -106,16 +129,16 @@ async function lastAnswers(folder) {
             const buffer = Buffer.alloc(length);
             await handle.read(buffer, 0, length, size - length);
             const answers = answersIn(buffer.toString('utf8'), length === size);
-            if (answers.length) return answers;
+            if (answers.length) return { answers, ...await chatOf(folder, name) };
         } catch { /* the next chat */ } finally { await handle?.close().catch(() => {}); }
     }
-    return [];
+    return none;
 }
 
 async function readBot(id, folder) {
     const card = JSON.parse(await fs.promises.readFile(path.join(folder, 'metadata.json'), 'utf8'));
     const material = materialOf(card);
-    return { id, ...material, answers: material.group ? [] : await lastAnswers(folder) };
+    return { id, ...material, ...(material.group ? { answers: [], chat: '', chatModules: [] } : await lastAnswers(folder)) };
 }
 
 /** folderOf(id): where that bot's files are, or '' when it is not there (any more). */

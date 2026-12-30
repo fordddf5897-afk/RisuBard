@@ -4,7 +4,7 @@ import { DBState } from 'src/ts/stores.svelte'
 import { forageStorage } from 'src/ts/globalApi.svelte'
 import { listKeptModules, listKeptPlugins } from './addonArchive'
 import { isKeptShell } from './addons'
-import { howLine, judge, judgePlugin, moduleMaterial, NOTHING, withModules, type HuntFinding, type HuntLevel, type HuntMaterial } from './statusHunt'
+import { howLine, judge, judgePlugin, moduleMaterial, NOTHING, piecesOf, withEverywhere, withModules, type HuntFinding, type HuntLevel, type HuntMaterial, type HuntPiece } from './statusHunt'
 
 export type HuntPlace = 'work' | 'archived' | 'module' | 'plugin'
 export interface HuntRow extends HuntFinding {
@@ -13,9 +13,13 @@ export interface HuntRow extends HuntFinding {
     name: string
     /** "보관함", "켜짐": where that module or plugin is now. */
     note: string
+    /** The chat that was looked at (the last one with an answer); '' when there is none. */
+    chat: string
 }
-export const easyHunt = $state<{ running: boolean; words: string; rows: HuntRow[] | null; unread: number; failed: string; stopped: boolean; place: HuntPlace; level: HuntLevel }>({
+export const easyHunt = $state<{ running: boolean; words: string; rows: HuntRow[] | null; unread: number; missed: string[]; failed: string; stopped: boolean; place: HuntPlace; level: HuntLevel }>({
     running: false, words: '', rows: null, unread: 0, failed: '', stopped: false,
+    /** Lists of the archive that could not be had ("모듈", "플러그인"): what stands in them is not among the rows. */
+    missed: [],
     /** What of it is looked at: kept, so that it is the same after a work was opened from it. */
     place: 'work', level: 'sure',
 })
@@ -47,25 +51,35 @@ function judged(material: HuntMaterial): HuntFinding {
     try { return judge(material) } catch (error) { console.warn('[Bangju] status hunt', error); return { ...NOTHING } }
 }
 
-interface Bot extends HuntMaterial { id: string; chaId: string; group?: boolean; modules: string[] }
+interface Bot extends HuntMaterial { id: string; chaId: string; group?: boolean; modules: string[]; chat?: string; chatModules?: string[] }
 interface Listed { id: string; name: string }
 
-async function huntModules(rows: HuntRow[], byId: Map<string, HuntFinding>): Promise<void> {
+/** What the archive says that it keeps. Not told, or told only in part: that is counted, so that the list does not look whole. */
+async function keptItems<T>(asked: Promise<{ items: T[]; broken: number } | null>, name: string): Promise<T[]> {
+    const list = await asked
+    if (!list) easyHunt.missed.push(name)
+    easyHunt.unread += list?.broken ?? 0
+    return list?.items ?? []
+}
+async function huntModules(rows: HuntRow[], byId: Map<string, HuntFinding>, everywhere: HuntPiece[]): Promise<void> {
     const add = (record: Record<string, unknown>, note: string) => {
-        const found = judged(moduleMaterial(record))
+        const material = moduleMaterial(record)
+        const found = judged(material)
         const id = String(record.id ?? '')
-        rows.push({ ...found, place: 'module', id, name: nameOf(record.name), note })
-        return { id, found }
+        rows.push({ ...found, place: 'module', id, name: nameOf(record.name), note, chat: '' })
+        return { id, found, material }
     }
     for (const module of DBState.db.modules ?? []) {
         if (stopAsked) return
         if (!module || isKeptShell(module)) continue
-        const { id, found } = add($state.snapshot(module) as unknown as Record<string, unknown>, (DBState.db.enabledModules ?? []).includes(module.id) ? '전체에 켜짐' : '')
+        const on = (DBState.db.enabledModules ?? []).includes(module.id)
+        const { id, found, material } = add($state.snapshot(module) as unknown as Record<string, unknown>, on ? '전체에 켜짐' : '')
+        if (on && found.how.includes('script')) everywhere.push(...piecesOf(material))
         if (id) byId.set(id, found)
         if (module.namespace) byId.set(module.namespace, found)
         await breathe()
     }
-    for (const kept of (await listKeptModules())?.items ?? []) {
+    for (const kept of await keptItems(listKeptModules(), '모듈')) {
         if (stopAsked) return
         try { add((await ask<{ record: Record<string, unknown> }>(`/api/bangju/addons/record?kind=modules&key=${kept.key}`)).record, '보관함') }
         catch { easyHunt.unread++ }
@@ -74,20 +88,20 @@ async function huntModules(rows: HuntRow[], byId: Map<string, HuntFinding>): Pro
 async function huntPlugins(rows: HuntRow[]): Promise<void> {
     const add = (record: Record<string, unknown>, note: string) => {
         const found = judgePlugin(String(record.script ?? ''), record.version)
-        rows.push({ ...found, place: 'plugin', id: String(record.name ?? ''), name: nameOf(record.displayName || record.name), note })
+        rows.push({ ...found, place: 'plugin', id: String(record.name ?? ''), name: nameOf(record.displayName || record.name), note, chat: '' })
     }
     for (const plugin of DBState.db.plugins ?? []) {
         if (stopAsked) return
         if (plugin) add(plugin as unknown as Record<string, unknown>, plugin.enabled === false ? '꺼짐' : '켜짐')
         await breathe()
     }
-    for (const kept of (await listKeptPlugins())?.items ?? []) {
+    for (const kept of await keptItems(listKeptPlugins(), '플러그인')) {
         if (stopAsked) return
         try { add((await ask<{ record: Record<string, unknown> }>(`/api/bangju/addons/record?kind=plugins&key=${kept.key}`)).record, '보관함') }
         catch { easyHunt.unread++ }
     }
 }
-async function huntBots(rows: HuntRow[], place: 'work' | 'archived', listed: readonly Listed[], modules: ReadonlyMap<string, HuntFinding>): Promise<void> {
+async function huntBots(rows: HuntRow[], place: 'work' | 'archived', listed: readonly Listed[], modules: ReadonlyMap<string, HuntFinding>, everywhere: readonly HuntPiece[]): Promise<void> {
     const works = new Map((DBState.db.characters ?? []).filter((one) => one?.chaId).map((one) => [one.chaId, one]))
     for (let at = 0; at < listed.length && !stopAsked; at += AT_ONCE) {
         easyHunt.words = `${place === 'work' ? '쓰는 작품' : '보관함의 봇'} ${at} / ${listed.length}개 보는 중…`
@@ -100,7 +114,8 @@ async function huntBots(rows: HuntRow[], place: 'work' | 'archived', listed: rea
             const own = place === 'work' ? works.get(bot.chaId) : undefined
             // (a work that was thrown away just now, or lies in the trash)
             if (place === 'work' && (!own || own.trashTime)) continue
-            rows.push({ ...withModules(judged(bot), bot.modules, modules), place, id: bot.chaId || bot.id, name: nameOf(own?.name ?? names.get(bot.id)), note: '' })
+            const found = withEverywhere(withModules(judged(bot), [...bot.modules, ...bot.chatModules ?? []], modules), bot.answers, everywhere)
+            rows.push({ ...found, place, id: bot.chaId || bot.id, name: nameOf(own?.name ?? names.get(bot.id)), note: '', chat: bot.chat ?? '' })
             await breathe()
         }
     }
@@ -109,23 +124,27 @@ async function huntBots(rows: HuntRow[], place: 'work' | 'archived', listed: rea
 /** Looks through everything once. What was found before stays on the screen until this is done. */
 export async function runHunt(): Promise<void> {
     if (easyHunt.running) return
-    Object.assign(easyHunt, { running: true, words: '모듈과 플러그인 보는 중…', failed: '', stopped: false, unread: 0 })
+    // (what is told about the list from before belongs to it: it comes back when that list stays)
+    const before = { unread: easyHunt.unread, missed: easyHunt.missed }
+    Object.assign(easyHunt, { running: true, words: '모듈과 플러그인 보는 중…', failed: '', stopped: false, unread: 0, missed: [] })
     stopAsked = false
     sliceStart = performance.now()
     const rows: HuntRow[] = []
     try {
         const modules = new Map<string, HuntFinding>()
-        await huntModules(rows, modules)
+        const everywhere: HuntPiece[] = []
+        await huntModules(rows, modules, everywhere)
         if (!stopAsked) await huntPlugins(rows)
         if (!stopAsked) {
             easyHunt.words = '봇의 목록을 받는 중…'
             const listed = await ask<{ active: Listed[]; archived: Listed[] }>('/api/bangju/status-find')
-            await huntBots(rows, 'work', listed.active, modules)
-            await huntBots(rows, 'archived', listed.archived, modules)
+            await huntBots(rows, 'work', listed.active, modules, everywhere)
+            await huntBots(rows, 'archived', listed.archived, modules, everywhere)
         }
-        if (stopAsked) easyHunt.stopped = true
+        if (stopAsked) Object.assign(easyHunt, before, { stopped: true })
         else easyHunt.rows = sortRows(rows)
     } catch (error) {
+        Object.assign(easyHunt, before)
         easyHunt.failed = error instanceof Refused ? error.message : '서버에 닿지 못했습니다'
     } finally {
         easyHunt.running = false

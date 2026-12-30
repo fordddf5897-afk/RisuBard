@@ -24,7 +24,7 @@
 
     interface Props {
         onOpenWork: (chaId: string) => void
-        onContinue: (chaId: string) => void
+        onContinue: (chaId: string, chatId?: string) => void
         onAddWork: () => void
         onOpenSettings: () => void
     }

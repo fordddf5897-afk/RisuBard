@@ -11,7 +11,8 @@
 
     interface Props {
         onOpenWork: (chaId: string) => void
-        onContinue: (chaId: string) => void
+        /** Opens a chat of the work: the one given, or (when it is not there any more) the one that was open last. */
+        onContinue: (chaId: string, chatId?: string) => void
     }
     let { onOpenWork, onContinue }: Props = $props()
 
@@ -58,6 +59,7 @@
     {/if}
 
     {#if easyHunt.rows}
+        {#if easyHunt.missed.length && !easyHunt.running}<p class="text-sm leading-relaxed text-draculared" data-easy-status-hunt-missed>보관함에 맡긴 {easyHunt.missed.join('과 ')}의 목록을 받지 못해서, 아래에 빠져 있습니다. 잠시 뒤에 다시 찾아 주세요.</p>{/if}
         <div class="flex flex-wrap gap-2" role="group" aria-label="어디에서">
             {#each HUNT_PLACES as place (place.value)}
                 <button type="button" class="hunt-chip" class:is-on={easyHunt.place === place.value} aria-pressed={easyHunt.place === place.value} data-easy-status-hunt-place={place.value} onclick={() => { easyHunt.place = place.value; limit = STEP }}>{place.label} {count((row) => row.place === place.value)}</button>
@@ -78,7 +80,7 @@
                             {#if row.how.length}<p class="mt-0.5 text-xs leading-relaxed text-textcolor2"><span data-easy-status-hunt-how>{howLine(row)}</span>{#if row.labels.length}<span class="text-textcolor">{` : ${row.labels.join(', ')}`}</span>{/if}</p>{/if}
                         </div>
                         {#if row.place === 'work'}
-                            {#if row.seen}<button type="button" class="hunt-act is-first" data-easy-status-hunt-chat onclick={() => onContinue(row.id)}>대화 열기</button>
+                            {#if row.seen}<button type="button" class="hunt-act is-first" data-easy-status-hunt-chat onclick={() => onContinue(row.id, row.chat)}>대화 열기</button>
                             {:else}<button type="button" class="hunt-act" data-easy-status-hunt-open onclick={() => onOpenWork(row.id)}>작품 보기</button>{/if}
                         {:else if row.place === 'archived' && archiveAvailable}
                             <a class="hunt-act" href={`${ARCHIVE_PATH}#find=${encodeURIComponent(row.name)}`} target="_blank" rel="noopener" data-easy-status-hunt-archive>보관함에서 보기<ExternalLinkIcon size={11} class="-mt-0.5 ml-1 inline" /></a>

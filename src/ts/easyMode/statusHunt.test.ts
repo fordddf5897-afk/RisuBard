@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { backBlocks, findBeside, panelBlock, sameSign, cleanSign } from './statusFind'
-import { codeLabels, howLine, judge, judgePlugin, moduleMaterial, NOTHING, plainPiece, plainText, TOLD, withModules, type HuntMaterial } from './statusHunt'
+import { codeLabels, cut, howLine, judge, judgePlugin, literalsOf, moduleMaterial, NOTHING, piecesOf, plainPiece, plainText, TOLD, withEverywhere, withModules, type HuntMaterial } from './statusHunt'
 
 const ROOT = join(__dirname, '../../..')
 const none: HuntMaterial = { scripts: [], back: '', first: [], answers: [], code: [], told: false }
@@ -58,6 +58,34 @@ describe('telling a status window from the files of a bot (g51)', () => {
         expect(judgePlugin(box.replace('risuai.setChatPanel(', 'document.body.append('), '2.1').how).toEqual(['draw'])
         expect(judgePlugin('risuai.setChatPanel("<div>번역</div>")', '3.0').level).toBe('none')
     })
+    it('of a chat only the words that are labels are told, never a line somebody says there (g55)', () => {
+        const box = '글.\n\n<div class="st"><div>장소: 옥상</div><div>미카의 호감도: 30</div><div>관계를 끝내고 싶다</div><div>시간이 없어서 그는 말했다: 가자</div><div>기분</div></div>'
+        const labels = judge({ ...none, answers: [box, box] }).labels
+        expect(labels).toEqual(['장소', '호감도', '시간이'])
+        expect(judge({ ...none, first: [box] }).labels).toEqual(labels)
+        // what a script of the work draws is no chat: there a label may stand over its value
+        expect(judge({ ...none, scripts: [script('<div class="st"><div>장소</div><div>$1</div><div>시간</div><div>$2</div><div>기분</div><div>$3</div></div>')] }).labels).toEqual(['장소', '시간', '기분'])
+    })
+    it('a module that is on for all works counts for the work it draws in (g55)', () => {
+        const pieces = piecesOf({ ...none, scripts: [script(card), script('<b>$1</b>', '<b>(.+)</b>'), script(card, '(.+)')] })
+        expect(pieces).toEqual([{ piece: '[상태|', level: 'sure', labels: ['장소', '시간', '호감도'] }])
+        expect(withEverywhere({ ...NOTHING }, ['비가 왔다.', '글. [상태|항구|밤]'], pieces)).toEqual({ level: 'sure', how: ['everywhere'], labels: ['장소', '시간', '호감도'], seen: true })
+        expect(withEverywhere({ ...NOTHING }, ['비가 왔다.'], pieces)).toEqual(NOTHING)
+        expect(howLine(withEverywhere({ ...NOTHING }, ['[상태|a|b]'], pieces))).toBe('전체에 켠 모듈이 꾸밈')
+    })
+    it('odd texts do not hold it up (g55)', () => {
+        const quick = (work: () => unknown) => { const start = performance.now(); work(); return performance.now() - start }
+        // tags and spaces alone, tags and marks that never close: these took many seconds
+        for (const odd of ['<b> </b>\n'.repeat(6000), '\n'.repeat(58000), '<'.repeat(58000), '<style '.repeat(8000), '<think>'.repeat(8000), '$<'.repeat(29000)]) {
+            expect(quick(() => codeLabels(`box.innerHTML = \`${odd}\``))).toBeLessThan(700)
+        }
+        expect(quick(() => codeLabels(`<div>${'[['.repeat(200000)}`))).toBeLessThan(700)
+        // and what is found is as before
+        expect(codeLabels('x = `<style>.시간{}</style>\n\n <div> 장소 </div>\n\n<p>기분: ${a}</p>`')).toEqual(['장소', '기분'])
+        expect(literalsOf('a = "x\\"y" .. [[ 장소 ]] .. [==[ ]] ]==] .. \'b\' "open\n`c\nd` [=[ never')).toEqual(['"x\\"y"', '[[ 장소 ]]', '[==[ ]] ]==]', "'b'", '`c\nd`'])
+        expect(cut('a<style>x</STYLE>b<style>c', /<style\b/, () => '</style>')).toBe('ab<style>c')
+        expect(plainText('a<think>x</think>b<thinking>c')).toBe('ab<thinking>c')
+    })
     it('the text without what is filled in, and the piece of a pattern that stands as it is', () => {
         expect(plainText('{{#if {{? {{getvar::a}} > 1}}}}HP {{getvar::hp}}{{/if}} $1 {{user}}')).toBe('HP 1 1 이름')
         expect(plainPiece('\\[상태\\|(.+?)\\|(\\d+)\\]')).toBe('[상태|')
@@ -95,5 +123,9 @@ describe('a status window beside the chat (g51)', () => {
         expect(screen.match(/<BackgroundDom \/>/g)).toHaveLength(3)
         expect(screen).toContain('data-chat-dock-workspace>')
         expect(readFileSync(join(ROOT, 'src/lib/ChatScreens/DefaultChatScreen.svelte'), 'utf8')).toContain('data-plugin-chat-panel={panel.id}')
+    })
+    it('an earlier turn is not read out of RisuBard\'s ChatBody (g55)', () => {
+        // it asks for translations, and from 1.2.5 on it first shows that it is loading: what is read then is not the message
+        expect(readFileSync(join(__dirname, 'statusWatch.svelte.ts'), 'utf8')).not.toMatch(/^import .*ChatBody/m)
     })
 })
