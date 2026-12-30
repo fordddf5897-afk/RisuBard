@@ -8,7 +8,7 @@
     import { addonsDockWidth, easyPrefs, saveEasyPrefs } from 'src/ts/easyMode/state.svelte'
     import { sameSign } from 'src/ts/easyMode/statusFind'
     import { chooseStatus, statusChoiceOf, type StatusChoice } from 'src/ts/easyMode/statusChoices.svelte'
-    import { easyStatus, statusCandidates, type StatusCandidate } from 'src/ts/easyMode/statusWatch.svelte'
+    import { easyStatus, signToFold, statusCandidates, type StatusCandidate } from 'src/ts/easyMode/statusWatch.svelte'
 
     interface Props {
         chaId: string
@@ -24,13 +24,14 @@
 
     async function choose(change: StatusChoice) {
         try { await chooseStatus(chaId, change) }
-        catch { notifyError('선택한 내용을 저장하지 못했습니다. 앱을 다시 열면 이전 상태로 돌아갑니다.') }
+        catch { notifyError('선택한 내용을 저장하지 못해서 이전 상태로 되돌렸습니다.') }
     }
     function pick(change: StatusChoice) {
         // (turned off for this work: the tab would go away under the finger)
         if (change.off) easyStatus.asked = true
         candidates = null
-        void choose(change)
+        // (what was folded until now may be another box)
+        void choose({ ...change, folds: undefined })
     }
 </script>
 
@@ -63,7 +64,7 @@
             {:else}
             <div class="mt-4 flex items-center gap-3 rounded-lg border border-darkborderc px-3 py-2" data-easy-status-fold>
                 <span class="min-w-0 flex-1 text-sm">대화에서는 접기<span class="block text-xs text-textcolor2">이 작품의 대화 안에서는 한 줄로 접습니다. 글은 그대로입니다.</span></span>
-                <ShSwitch size="sm" checked={Boolean(choice.fold)} ariaLabel="대화에서는 접기" onCheckedChange={(on) => { void choose({ fold: on || undefined }) }} />
+                <ShSwitch size="sm" checked={Boolean(choice.fold)} ariaLabel="대화에서는 접기" onCheckedChange={(on) => { void choose({ fold: on || undefined, folds: on && !choice.pick ? signToFold() : undefined }) }} />
             </div>
             {/if}
         {:else}

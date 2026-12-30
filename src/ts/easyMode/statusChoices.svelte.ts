@@ -11,6 +11,8 @@ export interface StatusChoice {
     pick?: StatusSign
     /** Folded inside the chat. */
     fold?: boolean
+    /** What is folded: the one that stood there when folding was turned on. Without it (it could not be told again in another answer, or it was turned on before this was remembered) the one found now is. */
+    folds?: StatusSign
     /** Not to be shown for this work. */
     off?: boolean
 }
@@ -22,7 +24,8 @@ export function cleanStatusChoices(raw: unknown): StatusChoices {
     for (const [chaId, own] of Object.entries(raw as Record<string, StatusChoice | null>)) {
         if (!own || typeof own !== 'object') continue
         const pick = cleanSign(own.pick)
-        const choice: StatusChoice = { ...(pick ? { pick } : {}), ...(own.fold === true ? { fold: true } : {}), ...(own.off === true ? { off: true } : {}) }
+        const folds = own.fold === true && !pick ? cleanSign(own.folds) : undefined
+        const choice: StatusChoice = { ...(pick ? { pick } : {}), ...(own.fold === true ? { fold: true } : {}), ...(folds ? { folds } : {}), ...(own.off === true ? { off: true } : {}) }
         if (Object.keys(choice).length) Object.defineProperty(kept, chaId, { value: choice, enumerable: true, configurable: true, writable: true })
     }
     return kept
@@ -35,28 +38,53 @@ export function withStatusChoice(kept: StatusChoices, chaId: string, change: Sta
 export const statusChoices = $state<{ all: StatusChoices; read: boolean }>({ all: {}, read: false })
 export const statusChoiceOf = (chaId: string): StatusChoice => (Object.hasOwn(statusChoices.all, chaId) ? statusChoices.all[chaId] : {})
 
+/** What the file held when it was last read or written, and what was chosen here since and is not in it yet. The screen shows the one with the other laid over it. */
+let inFile: StatusChoices = {}
+let chosen: { chaId: string; change: StatusChoice }[] = []
+/** How often the file was written from here. */
+let writes = 0
+const show = () => { statusChoices.all = chosen.reduce((all, { chaId, change }) => withStatusChoice(all, chaId, change), inFile) }
+
 let loading: Promise<void> | null = null
 export function loadStatusChoices(): Promise<void> {
     return loading ??= (async () => {
-        try { statusChoices.all = cleanStatusChoices((await readPersistentJsonWithVersion<unknown>(KEPT_KEY)).value) }
+        const before = writes
+        try {
+            const read = cleanStatusChoices((await readPersistentJsonWithVersion<unknown>(KEPT_KEY)).value)
+            // (written since this was asked for: the answer may be older than that)
+            if (before === writes) { inFile = read; show() }
+        }
         catch (error) { console.warn('[Bangju] status choices could not be read', error) }
         finally { statusChoices.read = true; loading = null }
     })()
 }
 
 let writing: Promise<unknown> = Promise.resolve()
-/** At once on this screen; the file follows. Rejects when it could not be written down. */
+/** At once on this screen; the file follows. When it could not be written down it rejects, and the screen goes back to what the file holds. */
 export function chooseStatus(chaId: string, change: StatusChoice): Promise<void> {
-    statusChoices.all = withStatusChoice(statusChoices.all, chaId, change)
+    const own = { chaId, change }
+    chosen.push(own)
+    show()
     const run = writing.catch(() => {}).then(async () => {
-        for (let attempt = 0; ; attempt++) {
-            const { value, etag } = await readPersistentJsonWithVersion<unknown>(KEPT_KEY)
-            const next = withStatusChoice(cleanStatusChoices(value), chaId, change)
-            try {
-                if (etag) await writePersistentJsonConditional(KEPT_KEY, next, etag)
-                else await writePersistentJson(KEPT_KEY, next)
-                return
-            } catch (error) { if (attempt >= 4) throw error }
+        try {
+            for (let attempt = 0; ; attempt++) {
+                const { value, etag } = await readPersistentJsonWithVersion<unknown>(KEPT_KEY)
+                inFile = cleanStatusChoices(value)
+                const next = withStatusChoice(inFile, chaId, change)
+                try {
+                    if (etag) await writePersistentJsonConditional(KEPT_KEY, next, etag)
+                    else await writePersistentJson(KEPT_KEY, next)
+                    inFile = next
+                    writes++
+                    return
+                } catch (error) {
+                    // (only another device's writing in between is a reason to try again: a screen that may not write any more, or a server that does not answer, says the same each time)
+                    if (attempt >= 4 || (error as Error | null)?.name !== 'ConflictError') throw error
+                }
+            }
+        } finally {
+            chosen = chosen.filter((one) => one !== own)
+            show()
         }
     })
     writing = run

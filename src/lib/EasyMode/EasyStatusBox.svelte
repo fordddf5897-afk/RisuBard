@@ -1,3 +1,8 @@
+<script lang="ts" module>
+    /** How many of these were made: the names of the boxes to choose from are told apart by it. */
+    let boxes = 0
+</script>
+
 <script lang="ts">
     // 방주(g50): 상태창 하나를 대화에 그려진 모양 그대로 보여 준다. 받은 것은 RisuBard가 이미 걸러서 대화에 그린 글의 사본이다.
     //   같은 것이 화면에 둘(대화 안, 여기)이라 서로 얽히는 것만 떼어 놓는다: 고르는 칸의 묶음 이름, 이름표가 가리키는 칸, 소리와 영상.
@@ -21,13 +26,17 @@
         }
     }
     function fill(node: HTMLElement, first: string) {
+        const own = `~bangju${++boxes}`
         const update = (next: string) => {
-            node.innerHTML = next
-            for (const loud of node.querySelectorAll('audio, video, iframe, script')) loud.remove()
+            // Made ready in a document of its own: put on the page first, a chosen box would take the choice from the one of the same name in the chat at once.
+            const made = document.implementation.createHTMLDocument('').createElement('div')
+            made.innerHTML = next
+            for (const radio of made.querySelectorAll('input[type="radio" i][name]')) radio.setAttribute('name', `${radio.getAttribute('name')}${own}`)
+            for (const loud of made.querySelectorAll('audio, video, iframe, script')) loud.remove()
             // (one the work keeps folded: here it is there to be seen)
-            for (const folded of node.querySelectorAll<HTMLDetailsElement>(':scope > details')) folded.open = true
+            for (const folded of made.querySelectorAll(':scope > details')) folded.setAttribute('open', '')
+            node.replaceChildren(...made.childNodes)
             if (node.offsetHeight < 8) stand(node)
-            for (const radio of node.querySelectorAll<HTMLInputElement>('input[type="radio"][name]')) radio.name = `${radio.name}~bangju`
         }
         update(first)
         return { update }

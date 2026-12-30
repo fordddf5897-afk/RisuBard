@@ -3,18 +3,20 @@
 //   읽기만 한다. 대화의 글, 저장 자료, 모델에 보내는 글은 바꾸지 않는다. 접는 것도 화면의 표시(statusFold.css)뿐이다.
 //   답 안에 없으면 대화 곁에 늘 떠 있는 것도 본다(g51): 작품이나 모듈이 대화 배경에 깐 것, 플러그인이 입력칸 위에 띄운 칸(setChatPanel).
 //   플러그인이 화면에 직접 그린 것은 자리가 제각각이라 찾지 않는다.
-//   마지막 답들은 이미 화면에 그려져 있는 것을 읽는다(다시 계산하지 않는다). 화면에 없는 앞 턴은 볼 때만 RisuBard의 글 그리는 부품(ChatBody)으로 그려서 읽는다.
+//   마지막 답들은 이미 화면에 그려져 있는 것을 읽는다(다시 계산하지 않는다). 화면에 없는 앞 턴은 볼 때만 RisuBard의 글 푸는 함수(ParseMarkdown)로 풀어서 화면 밖의 따로 둔 문서에서 읽는다.
 import './statusFold.css'
-import { mount, unmount, untrack } from 'svelte'
+import { untrack } from 'svelte'
 import { get } from 'svelte/store'
 import { language } from 'src/lang'
-import ChatBody from 'src/lib/ChatScreens/ChatBody.svelte'
 import { buildChatTurnNavigation } from 'src/ts/chatTurnNavigation'
-import { risuChatParser } from 'src/ts/parser/parser.svelte'
+import { getFileSrc } from 'src/ts/globalApi.svelte'
+import { getDistance, ParseMarkdown, postTranslationParse, risuChatParser, trimMarkdown, type CbsConditions, type simpleCharacterArgument } from 'src/ts/parser/parser.svelte'
 import { doingChat } from 'src/ts/process/generationState'
+import { getModuleAssets } from 'src/ts/process/modules'
 import type { character, Message } from 'src/ts/storage/database.svelte'
-import { createSimpleCharacter, DBState, selectedCharID } from 'src/ts/stores.svelte'
-import { backBlocks, findBeside, findStatus, linesOf, panelBlock, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
+import { alertStore, createSimpleCharacter, DBState, selectedCharID } from 'src/ts/stores.svelte'
+import { getLLMCache, translateHTML } from 'src/ts/translator/translator'
+import { backBlocks, findBeside, findStatus, isStatusWord, linesOf, panelBlock, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
 import { loadStatusChoices, statusChoiceOf, statusChoices } from './statusChoices.svelte'
 
 export interface StatusShown {
@@ -86,14 +88,32 @@ function beside(): StatusBlock[] {
 const besideHtml = (block: StatusBlock): string => (block.sign.place === 'panel' ? block.nodes[0].innerHTML : block.nodes.map((node) => node.outerHTML).join(''))
 const besideShown = (block: StatusBlock): StatusShown => ({ idx: -2, turn: 0, html: besideHtml(block), words: statusWords(linesOf(block.nodes, false)) || statusWords(block.lines), sign: block.sign, last: true })
 
-const OURS = ['data-bangju-fold', 'role', 'tabindex', 'aria-label']
+/** What a folded one is given, so that it can be pressed. The work may have written the same names itself: what stood there is kept, and put back. */
+const OURS = { role: 'button', tabindex: '0', 'aria-label': '접어 둔 상태창 펼치기' }
+const theirs = new WeakMap<Element, Record<string, string | null>>()
+function mark(node: Element): void {
+    theirs.set(node, Object.fromEntries(Object.keys(OURS).map((name) => [name, node.getAttribute(name)])))
+    node.setAttribute('data-bangju-fold', 'closed')
+    for (const [name, value] of Object.entries(OURS)) node.setAttribute(name, value)
+}
+/** `on`: the node itself, or a copy of it. */
+function unmark(node: Element, on: Element = node): void {
+    on.removeAttribute('data-bangju-fold')
+    for (const [name, had] of Object.entries(theirs.get(node) ?? {})) {
+        // (drawn anew since then: what stands there now is the work's own)
+        if (on.getAttribute(name) !== OURS[name as keyof typeof OURS]) continue
+        if (had === null) on.removeAttribute(name)
+        else on.setAttribute(name, had)
+    }
+    if (on === node) theirs.delete(node)
+}
 /** The block as it stands in the chat, with the work's own styles that came in the same answer. */
 function htmlOf(block: StatusBlock, root: Element): string {
     const inside = (style: Element) => block.nodes.some((node) => node.contains(style))
     const styles = [...root.querySelectorAll('style')].filter((style) => !inside(style)).map((style) => style.outerHTML)
     const nodes = block.nodes.map((node) => {
         const copy = node.cloneNode(true) as Element
-        if (copy.hasAttribute('data-bangju-fold')) for (const name of OURS) copy.removeAttribute(name)
+        if (copy.hasAttribute('data-bangju-fold')) unmark(node, copy)
         return copy.outerHTML
     })
     return [...styles, ...nodes].join('')
@@ -123,12 +143,17 @@ function look(): void {
         put(block ? besideShown(block) : null)
     } else {
         const others = [...known].filter(([idx]) => !answers.some((one) => one.idx === idx)).map(([, signs]) => signs)
-        const found = findStatus(answers, choice.pick, now?.sign, others)
         const last = at.messages.findLastIndex(isAnswer)
-        // the one shown stands on another page of this chat, later than anything that is drawn here: it stays
-        const kept = now && !now.sign.place && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!choice.pick || sameSign(now.sign, choice.pick)) ? now : null
-        if (found && !(kept && kept.idx > answers[found.at].idx)) put(shownOf(at, answers[found.at].idx, found.block, answers[found.at].root))
-        else if (kept) put({ ...kept, last: kept.idx === last })
+        const find = (chosen?: StatusSign): StatusShown | null => {
+            const found = findStatus(answers, chosen, now?.sign, others)
+            // the one shown stands on another page of this chat, later than anything that is drawn here: it stays
+            const kept = now && !now.sign.place && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!chosen || sameSign(now.sign, chosen)) ? now : null
+            if (found && !(kept && kept.idx > answers[found.at].idx)) return shownOf(at, answers[found.at].idx, found.block, answers[found.at].root)
+            return kept && { ...kept, last: kept.idx === last }
+        }
+        // (the one that is folded in this chat goes before what looks most like one now; when it is nowhere, it is looked for as if none was remembered)
+        const shown = choice.pick ? find(choice.pick) : (choice.fold && choice.folds ? find(choice.folds) : null) ?? find()
+        if (shown) put(shown)
         else {
             // none in the answers: one that stands beside the chat
             const block = choice.pick ? null : findBeside(beside(), undefined, now?.sign)
@@ -138,39 +163,52 @@ function look(): void {
     foldAll()
 }
 
+/** Something in the chat may never be still (a plugin's clock): it is looked at all the same, this long after the first change. */
+const WAIT_MOST = 2000
 let timer = 0
+let waiting = 0
 function lookSoon(delay = 150): void {
+    const now = performance.now()
+    waiting ||= now
     window.clearTimeout(timer)
     timer = window.setTimeout(() => {
+        waiting = 0
         // (while an answer is being written it is not looked through again and again; it is when it is done)
         if (get(doingChat)) return
         try { look() } catch (error) { console.error('[Bangju] status window', error) }
-    }, delay)
+    }, Math.max(0, Math.min(delay, waiting + WAIT_MOST - now)))
 }
 
 // ---- 대화에서는 접기 ----
 function clearFold(root: Element): void {
     root.removeAttribute('data-bangju-fold-open')
-    for (const node of root.querySelectorAll(FOLDED)) for (const name of OURS) node.removeAttribute(name)
+    for (const node of root.querySelectorAll(FOLDED)) unmark(node)
 }
+/** Answers that are being copied off the screen: nothing is folded in them until that is done. */
+const held = new Set<Element>()
 function foldOne(at: Here, one: Drawn, sign: StatusSign | undefined): void {
     clearFold(one.root)
-    if (!sign || (get(doingChat) && one.idx === at.messages.length - 1)) return
+    if (!sign || held.has(one.root) || (get(doingChat) && one.idx === at.messages.length - 1)) return
     const blocks = statusBlocks(one.root, thoughts()).filter((block) => sameSign(block.sign, sign))
     if (!blocks.length) return
     if (opened.has(one.id)) { one.root.setAttribute('data-bangju-fold-open', ''); return }
     for (const { nodes: [first, ...rest] } of blocks) {
-        first.setAttribute('data-bangju-fold', 'closed')
-        first.setAttribute('role', 'button')
-        first.setAttribute('tabindex', '0')
-        first.setAttribute('aria-label', '접어 둔 상태창 펼치기')
+        mark(first)
         for (const node of rest) node.setAttribute('data-bangju-fold', 'gone')
     }
 }
 const foldSign = (at: Here): StatusSign | undefined => {
     const choice = statusChoiceOf(at.chara.chaId)
-    const sign = choice.pick ?? easyStatus.now?.sign
+    // (one that comes and goes: what is found now may be another box, while it is not in the last answers)
+    const sign = choice.pick ?? choice.folds ?? easyStatus.now?.sign
     return choice.fold && !choice.off && !sign?.place ? sign : undefined
+}
+/** What is remembered when folding is turned on: the one shown now, if it can be told again in another answer (it came again in this chat already, or it has labels to know it by). */
+export function signToFold(): StatusSign | undefined {
+    const sign = easyStatus.now?.sign
+    if (!sign || sign.place) return undefined
+    const times = [...known.values()].filter((signs) => signs.some((own) => sameSign(own, sign))).length
+    return times >= 2 || sign.keys.filter(isStatusWord).length >= 2 ? sign : undefined
 }
 let folded = false
 function foldAll(): void {
@@ -213,6 +251,26 @@ function foldPress(event: Event): { root: Element; open: boolean } | null {
     return event.clientY >= target.getBoundingClientRect().bottom - line - 2 ? { root: target, open: false } : null
 }
 
+/** RisuBard's "아카라이브용 복사" reads an answer the way it stands on the screen: until it is done, that answer stands unfolded. */
+function holdForCopy(event: Event): void {
+    const button = event.target instanceof Element ? event.target.closest('.button-icon-copy-arca') : null
+    const at = button ? here() : null
+    if (!button || !at || !foldSign(at)) return
+    // (on a phone the button stands in a menu outside of the chat: it is for the answer whose menu is open)
+    const message = button.closest('.risu-chat') ?? document.querySelector('.risu-chat .button-icon-menu[aria-expanded="true"]')?.closest('.risu-chat')
+    const roots = drawn(at).map((one) => one.root).filter((root) => !message || message.contains(root))
+    for (const root of roots) { held.add(root); clearFold(root) }
+    // the app says that it is busy as long as it reads
+    window.setTimeout(() => {
+        let over = false
+        const stop = alertStore.subscribe((alert) => {
+            if (over || alert.type === 'wait') return
+            over = true
+            window.setTimeout(() => { stop(); for (const root of roots) held.delete(root); foldAll() })
+        })
+    })
+}
+
 /** For the box the chat stands in (EasyChat). */
 export function watchStatus(node: HTMLElement): () => void {
     const observer = new MutationObserver((records) => { foldDrawn(records); lookSoon() })
@@ -236,6 +294,7 @@ export function watchStatus(node: HTMLElement): () => void {
         observer.observe(node, { childList: true, subtree: true, characterData: true })
         for (const type of ['click', 'mousedown', 'pointerdown']) node.addEventListener(type, press, true)
         node.addEventListener('keydown', key, true)
+        document.addEventListener('click', holdForCopy, true)
         quiet = doingChat.subscribe((busy) => { if (!busy) lookSoon() })
         void loadStatusChoices().then(() => lookSoon(0))
     })
@@ -250,8 +309,10 @@ export function watchStatus(node: HTMLElement): () => void {
         observer.disconnect()
         quiet()
         window.clearTimeout(timer)
+        waiting = 0
         for (const type of ['click', 'mousedown', 'pointerdown']) node.removeEventListener(type, press, true)
         node.removeEventListener('keydown', key, true)
+        document.removeEventListener('click', holdForCopy, true)
         if (host === node) { host = null; easyStatus.now = null; easyStatus.key = ''; easyStatus.asked = false; folded = false }
     }
 }
@@ -289,47 +350,88 @@ export function statusCandidates(): StatusCandidate[] {
     return list
 }
 
-/** Draws a message that is not on the screen the way the chat would, out of sight, and reads it. */
-async function readUnseen(at: Here, idx: number, sign: StatusSign): Promise<StatusShown | null> {
-    // (in a group chat each message is drawn for whoever spoke: only what is on the screen is read there)
-    if ((at.chara as { type?: string }).type === 'group') return null
-    const first = Number.isFinite(at.chara.chats[at.chara.chatPage]?.fmIndex as number) ? at.chara.chats[at.chara.chatPage].fmIndex as number : -1
+/** Where a message that is not on the screen is read: a document of its own. Nothing in it is shown, fetched or run, and the boxes to choose from in it are no part of those in the chat. */
+let aside: Document | null = null
+const UNSEEN_MOST = 5000
+
+/** The translation the chat would show, when it was made before; null: there is none, and none is asked for (going back over many turns would ask a model for each of them). */
+async function keptTranslation(data: string, chara: simpleCharacterArgument, idx: number, conditions: CbsConditions): Promise<string | null> {
+    const db = DBState.db
+    if (!db.autoTranslate || !db.translator || db.translatorType !== 'llm') return null
+    const plain = Boolean(db.translateBeforeHTMLFormatting)
+    const asked = plain ? data : await ParseMarkdown(data, chara, db.legacyTranslation ? 'notrim' : 'pretranslate', idx, conditions)
+    if (await getLLMCache(asked) === null) return null
+    const done = await translateHTML(asked, false, chara, idx)
+    if (plain) return ParseMarkdown(done, chara, 'notrim', idx, conditions)
+    return db.legacyTranslation ? done : postTranslationParse(done)
+}
+/** Pictures named by an asset alone: RisuBard gives them their address after it has drawn them (checkImg in ChatBody.svelte, with its new way of handling pictures only). */
+async function findPictures(root: Element, chara: character): Promise<void> {
+    if (!DBState.db.newImageHandlingBeta) return
+    const named = [...root.querySelectorAll('img[src]:not([noimage])')].filter((picture) => { const name = picture.getAttribute('src') ?? ''; return name.length > 2 && name.length <= 200 && !/^\/|:/.test(name) })
+    if (!named.length) return
+    const assets = getModuleAssets().concat(chara.additionalAssets ?? []).map(([name, path]) => ({ name: name.toLocaleLowerCase(), path }))
+    for (const picture of named) {
+        const name = (picture.getAttribute('src') ?? '').toLocaleLowerCase()
+        const stem = name.slice(0, Math.max(0, name.lastIndexOf('.')))
+        const like = assets.findLast((asset) => asset.name === name) ?? assets.filter((asset) => asset.name.startsWith(stem)).map((asset) => ({ ...asset, far: getDistance(name, asset.name) })).sort((a, b) => a.far - b.far)[0]
+        if (like) picture.setAttribute('src', await getFileSrc(like.path))
+    }
+}
+/** A message that is not on the screen, the way the chat would draw it. `translated`: with the translation that is there already. */
+async function drawUnseen(at: Here, idx: number, translated: boolean): Promise<{ root: HTMLElement; translated: boolean } | null> {
+    const chat = at.chara.chats[at.chara.chatPage]
+    const first = Number.isFinite(chat?.fmIndex as number) ? chat.fmIndex as number : -1
     const text = idx === -1 ? (first === -1 ? at.chara.firstMessage : at.chara.alternateGreetings?.[first]) : at.messages[idx]?.data
     if (!text?.trim()) return null
-    const root = document.createElement('div')
-    root.className = 'chattext prose'
-    root.inert = true
-    root.style.cssText = 'position:fixed;left:-20000px;top:0;width:600px;visibility:hidden'
-    document.body.append(root)
-    const body = mount(ChatBody, { target: root, props: {
-        character: createSimpleCharacter(at.chara), idx, firstMessage: idx === -1, name: at.chara.name, role: 'char', translated: false, translating: false, retranslate: false, bodyRoot: root, modelShortName: '',
-        msgDisplay: risuChatParser(text, { chara: at.chara.name, chatID: idx, rmVar: true, visualize: true, cbsConditions: { firstmsg: idx === -1, chatRole: 'char' } }),
-    } })
-    try {
-        const until = Date.now() + 5000
-        while (!root.querySelector('[data-painter-body]')?.childNodes.length && Date.now() < until) await new Promise((done) => setTimeout(done, 20))
-        let block = statusBlocks(root, thoughts()).findLast((item) => sameSign(item.sign, sign))
-        // (pictures get their addresses a moment later)
-        if (block?.nodes.some((node) => node.querySelector('img'))) { await new Promise((done) => setTimeout(done, 300)); block = statusBlocks(root, thoughts()).findLast((item) => sameSign(item.sign, sign)) }
-        return block ? shownOf(at, idx, block, root) : null
-    } finally {
-        void unmount(body)
-        root.remove()
+    const chara = createSimpleCharacter(at.chara)
+    const conditions: CbsConditions = { firstmsg: idx === -1, chatRole: 'char' }
+    const data = risuChatParser(text, { chara: at.chara.name, chatID: idx, rmVar: true, visualize: true, cbsConditions: conditions })
+    const kept = translated ? await keptTranslation(data, chara, idx, conditions) : null
+    const root = (aside ??= document.implementation.createHTMLDocument('')).createElement('div')
+    root.innerHTML = trimMarkdown(kept ?? await ParseMarkdown(data, chara, 'notrim', idx, conditions))
+    await findPictures(root, at.chara)
+    return { root, translated: kept !== null }
+}
+/** One that never comes to an end is given up. */
+const inTime = <T>(work: Promise<T>): Promise<T | null> => Promise.race([
+    work.catch((error) => { console.warn('[Bangju] an earlier turn could not be drawn', error); return null }),
+    new Promise<null>((done) => { window.setTimeout(() => done(null), UNSEEN_MOST) }),
+])
+async function readUnseen(at: Here, idx: number, signs: readonly StatusSign[]): Promise<StatusShown | null> {
+    // (in a group chat each message is drawn for whoever spoke: only what is on the screen is read there)
+    if ((at.chara as { type?: string }).type === 'group') return null
+    for (const translated of [true, false]) {
+        const seen = await inTime(drawUnseen(at, idx, translated))
+        const block = seen && statusBlocks(seen.root, thoughts()).findLast((item) => signs.some((sign) => sameSign(item.sign, sign)))
+        if (block) return shownOf(at, idx, block, seen.root)
+        if (!seen?.translated) return null
     }
+    return null
+}
+/** The signs it can be known by in an earlier turn. Translated in the chat, its labels are others than the ones the model wrote, and turns that were never translated have those. */
+async function signsOf(at: Here, shown: StatusShown): Promise<StatusSign[]> {
+    if (!DBState.db.translator) return [shown.sign]
+    const seen = await inTime(drawUnseen(at, shown.idx, false))
+    const plain = seen ? statusBlocks(seen.root, thoughts()).map((block) => block.sign) : []
+    if (plain.some((sign) => sameSign(sign, shown.sign))) return [shown.sign]
+    const alike = plain.filter((sign) => sign.kind === shown.sign.kind)
+    return alike.length === 1 ? [shown.sign, alike[0]] : [shown.sign]
 }
 /** The same status window in an earlier turn; null: there is none before. */
 export async function earlierStatus(from: StatusShown): Promise<StatusShown | null> {
     const start = here()
     if (!start) return null
     let seen = 0
+    let signs: StatusSign[] | null = null
     for (let idx = from.idx - 1; idx >= -1 && seen < PAST_MOST; idx--) {
         const at = here()
         if (!at || at.key !== start.key) return null
         if (idx !== -1 && !isAnswer(at.messages[idx])) continue
         seen++
         const one = drawn(at).find((item) => item.idx === idx)
-        const block = one ? statusBlocks(one.root, thoughts()).findLast((item) => sameSign(item.sign, from.sign)) : undefined
-        const shown = one ? (block ? shownOf(at, idx, block, one.root) : null) : await readUnseen(at, idx, from.sign)
+        const block = one ? statusBlocks(one.root, thoughts()).findLast((item) => (signs ?? [from.sign]).some((sign) => sameSign(item.sign, sign))) : undefined
+        const shown = one ? (block ? shownOf(at, idx, block, one.root) : null) : await readUnseen(at, idx, signs ??= await signsOf(at, from))
         if (shown) return shown
     }
     return null

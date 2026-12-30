@@ -112,6 +112,19 @@ export function labelsOf(lines: readonly string[]): string[] {
     return [...new Set(labels.filter(Boolean))]
 }
 
+/** A look may be long (a box with all its styles written on it) and is kept with the choices of the work: the rest of a long one is told by a number, the same each time. */
+const LOOK_MOST = 600
+function shortLook(look: string): string {
+    if (look.length <= LOOK_MOST) return look
+    let one = 0xdeadbeef
+    let two = 0x41c6ce57
+    for (let at = 0; at < look.length; at++) {
+        const code = look.charCodeAt(at)
+        one = Math.imul(one ^ code, 2654435761)
+        two = Math.imul(two ^ code, 1597334677)
+    }
+    return `${look.slice(0, LOOK_MOST - 40)}#${look.length}#${(one >>> 0).toString(36)}${(two >>> 0).toString(36)}`
+}
 function lookOf(node: Element): string {
     const tag = node.tagName.toUpperCase()
     const classes = [...node.classList].filter((name) => !name.startsWith('hljs') && !name.startsWith('language-')).sort()
@@ -119,7 +132,7 @@ function lookOf(node: Element): string {
     const style = (node.getAttribute('style') ?? '').toLowerCase().replace(/\s+/g, '').replace(/[\d.]+(%|px|rem|em|vw)/g, '#$1')
     const first = [...node.children].filter((child) => child.tagName.toUpperCase() !== 'STYLE').slice(0, 1).map((child) => `${child.tagName.toUpperCase()}.${[...child.classList].sort().join('.')}`).join()
     if (!classes.length && !style) return ''
-    return `${tag}.${classes.join('.')}|${style}|${first}`
+    return shortLook(`${tag}.${classes.join('.')}|${style}|${first}`)
 }
 const overlap = (a: readonly string[], b: readonly string[]): number => {
     if (!a.length || !b.length) return 0
@@ -137,7 +150,7 @@ export function cleanSign(raw: unknown): StatusSign | undefined {
     const sign = raw as Partial<StatusSign> | null | undefined
     if (!sign || typeof sign !== 'object' || !['box', 'code', 'table', 'text'].includes(String(sign.kind))) return undefined
     const keys = Array.isArray(sign.keys) ? sign.keys.filter((key): key is string => typeof key === 'string').slice(0, 24).map((key) => key.slice(0, 40)) : []
-    const look = typeof sign.look === 'string' ? sign.look.slice(0, 600) : ''
+    const look = typeof sign.look === 'string' ? sign.look.slice(0, LOOK_MOST) : ''
     const place = sign.place === 'back' || sign.place === 'panel' ? { place: sign.place } : {}
     return look || keys.length ? { kind: sign.kind as StatusKind, look, keys, ...place } : undefined
 }

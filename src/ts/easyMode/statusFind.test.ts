@@ -73,6 +73,23 @@ describe('finding the status window in an answer (g50)', () => {
         expect(findStatus(answers(), undefined, a)?.block.sign.look).toBe(a.look)
         expect(findStatus(answers(), undefined, b)?.block.sign.look).toBe(b.look)
     })
+    it('a box with a very long style of its own is known again from what was kept of it (g55)', () => {
+        // no labels to know it by: a mark and a number
+        const bar = (n: number, end = 'red') => answer(`<p>글.</p><div style="${'background-image:linear-gradient(90deg,#111,#222);'.repeat(20)}color:${end}"><i>◆</i> ${n}회</div>`).blocks[0].sign
+        const kept = cleanSign(JSON.parse(JSON.stringify(bar(3))))!
+        expect(kept.look.length).toBeLessThanOrEqual(600)
+        expect(sameSign(kept, bar(70))).toBe(true)
+        // the same up to there, and another one after it
+        expect(sameSign(kept, bar(4, 'blue'))).toBe(false)
+        expect(cleanSign(kept)).toEqual(kept)
+    })
+    it('how much is enough: one label word more or less (g50)', () => {
+        // two such words at the end of the answer are not enough, three are
+        const box = (...words: string[]) => found([`<p>글.</p><div class="x-risu-talk">${words.map((word) => `<div>${word}</div>`).join('')}</div>`])
+        expect(box('시간', '기분', '우산')).toBeNull()
+        expect(box('시간', '기분', '장소')?.kind).toBe('box')
+        expect(found(['<p>글.</p><div class="x-risu-talk"><div class="x-risu-you">지금 시간 돼</div><div class="x-risu-me">응 왜</div></div><p>글.</p>'])).toBeNull()
+    })
     it('one the work keeps folded, and its buttons are not among the words', () => {
         const folded = (n: number) => `<p>글.</p><details><summary>상태창</summary><div>장소: 숲</div><div>체력: ${n}</div><button risu-btn="x">쉬기</button></details>`
         const it = findStatus([answer(folded(3)), answer(folded(2))])!
