@@ -233,9 +233,10 @@ const SECOND = '둘째 시작 상황의 첫 줄.\n\n둘째 시작 상황의 끝 
     await menuItem('메모리 위키 (BardWiki)');
     const wikiShown = await until(wiki, 8000);
     ok('"메모리 위키 (BardWiki)" opens the memory wiki beside the chat', !wikiBefore && wikiShown === true, `${wikiBefore} → ${wikiShown}`);
-    // the arrow that opens the classic sidebar has nothing to open here
-    const arrows = await page.evaluate(() => { const all = [...document.querySelectorAll('[data-easy-chat] button')].filter(button => button.querySelector('svg.lucide-arrow-right, svg.lucide-arrow-left') && !button.closest('header') && /\babsolute\b/.test(button.className) && /\bleft-0\b/.test(button.className)); return { all: all.length, shown: all.filter(button => getComputedStyle(button).display !== 'none').length }; });
-    ok('the classic sidebar\'s arrow is not to be seen in the chat', arrows.all >= 1 && arrows.shown === 0, JSON.stringify(arrows));
+    // the arrow that opens the classic sidebar has nothing to open here. (There are two: one while that sidebar is open, as RisuBard has it at first, one on a narrow screen.)
+    const arrows = async width => { await page.setViewport({ width, height: 900, deviceScaleFactor: 1 }); await sleep(700); return page.evaluate(() => { const all = [...document.querySelectorAll('[data-easy-chat] button')].filter(button => button.querySelector('svg.lucide-arrow-right, svg.lucide-arrow-left') && !button.closest('header') && /\babsolute\b/.test(button.className) && /\bleft-0\b/.test(button.className)); return { which: all.map(button => (button.querySelector('svg.lucide-arrow-right') ? 'right' : 'left')).join(), shown: all.filter(button => getComputedStyle(button).display !== 'none').length }; }); };
+    const narrow = await arrows(900), wide = await arrows(1280);
+    ok('the classic sidebar\'s arrow is not to be seen in the chat, on a wide screen or a narrow one', wide.which === 'left' && narrow.which === 'right' && wide.shown + narrow.shown === 0, `${JSON.stringify(wide)} ${JSON.stringify(narrow)}`);
 
     // ---- nothing was made by looking ----
     await press(homeButton('[data-easy-chat]'));

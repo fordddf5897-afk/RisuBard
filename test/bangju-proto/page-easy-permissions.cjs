@@ -1,7 +1,7 @@
 'use strict';
 // 플러그인의 설정 · 권한(g47)을 실제 앱에서 본다: 옆 창 안에서 열리는지, 묻는 창의 "계속 허용", 다시 열어도·나흘이 지나도 묻지 않는지,
 // 여러 플러그인의 권한을 한꺼번에 정하기(g48), 같은 id의 버튼을 둘 넣는 플러그인(g48: 전에는 옆 창이 each_key_duplicate로 멈췄다),
-// 아니오가 앱을 다시 열 때까지 듣는지, 막으면 정말 못 쓰는지(모델, 앱 화면), 묻기로 돌리면 다시 묻는지, 업데이트되면 한 번 다시 묻는지, 설정값 고치기, 폰.
+// 아니오가 앱을 다시 열 때까지 듣는지, 막으면 정말 못 쓰는지(모델, 앱 화면), 묻기로 돌리면 다시 묻는지, 코드가 바뀌면 한 번 다시 묻는지, 앱에서 업데이트하면 허용이 이어지고 3일은 다시 시작되지 않는지(g56), RisuBard 설정의 방패 버튼, 설정값 고치기, 폰.
 // 플러그인은 시험용 가짜다(실제 모델에는 아무것도 가지 않는다).
 // 사용: node page-easy-permissions.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
 const { client, serverHash } = require('./h.cjs');
@@ -72,7 +72,7 @@ const STATE = 'cache/plugin-permissions/state.json';
     const kept = await until(async () => (await readKept('cache/bangju-plugin-permissions.json'))?.pm?.provider, 8000);
     ok('it is written down for this code of the plugin', kept?.choice === 'allow' && /^[0-9a-f]{64}$/.test(kept.code), JSON.stringify(kept));
     await app.shut(); await sleep(1000);
-    { const api = await client(base).login(); const state = await readKept(STATE); for (const item of state?.cache ?? []) if (typeof item[1] === 'number') item[1] -= 4 * 86400000; if (state) await api.writeKey(STATE, Buffer.from(JSON.stringify(state))); }
+    { const api = await client(base).login(); await api.readDb(); const state = await readKept(STATE); for (const item of state?.cache ?? []) if (typeof item[1] === 'number') item[1] -= 4 * 86400000; if (state) await api.writeKey(STATE, Buffer.from(JSON.stringify(state))); }
     calls.length = 0;
     await app.open(); await openChat(); await send('넷째 말');
     const later = await answering({ provider: NO, mainDom: NO }, 7000, () => calls.includes('main'));
@@ -82,7 +82,7 @@ const STATE = 'cache/plugin-permissions/state.json';
     const dialogs = () => page.$$eval('[role="dialog"], [role="alertdialog"]', list => list.length);
     ok('설정 · 권한 opens inside the panel, not as a popup, with the chat still beside it', Boolean(await openPlugin()) && await dialogs() === 0 && Boolean(await page.$('[data-easy-side-docked] [data-easy-panel-page]')) && Boolean(await page.$('[data-easy-chat] textarea.text-input-area')));
     const used = await page.$$eval('[data-easy-plugin-edit] section > ul [data-easy-permission]', list => list.map(item => item.getAttribute('data-easy-permission')).join());
-    ok('it shows the permissions this plugin uses, the others folded away', used === 'provider,mainDom' && (await page.$$('[data-easy-permission-others] [data-easy-permission]')).length === 6 && await page.$eval('[data-easy-permission-others]', box => !box.open), used);
+    ok('it shows the permissions this plugin uses, the others folded away', used === 'provider,mainDom' && (await page.$$('[data-easy-permission-others] [data-easy-permission]')).length === 8 && await page.$eval('[data-easy-permission-others]', box => !box.open), used);
     ok('and how each stands', /^allow: 묻지 않고 허용합니다/.test(await stands('provider')) && /^ask: 허용해 두었습니다/.test(await stands('mainDom')), `${await stands('provider')} | ${await stands('mainDom')}`);
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 
@@ -150,29 +150,75 @@ const STATE = 'cache/plugin-permissions/state.json';
     ok('a plugin that is turned off really stops: its buttons are gone', await until(async () => !(await page.$('[data-easy-plugin-run]')), 6000) && await page.$eval('[data-easy-plugin="twice"]', item => item.getAttribute('data-easy-plugin-on')) === 'false');
     await openPlugin(); await pick('provider', 'allow'); await page.keyboard.press('Escape'); await sleep(300);
 
-    // ---- RisuBard의 플러그인 설정에 있는 방패 버튼(권한 응답 초기화): 여기서 정한 것도 지운다
-    const shield = async name => { await press('[data-easy-addons-manage]'); await until(() => page.$('[data-settings-close]'), 15000); return until(() => page.evaluate(wanted => { const row = [...document.querySelectorAll('[data-plugin-name], .plugin-card, li, article, div')].filter(item => item.querySelector('button[aria-label="권한 응답 초기화"]') && item.innerText.includes(wanted)).at(-1); const button = row?.querySelector('button[aria-label="권한 응답 초기화"]'); button?.click(); return Boolean(button); }, name), 8000); };
+    // ---- RisuBard의 플러그인 설정에 있는 방패 버튼: 거기서 권한을 고르는 창(1.1.11부터 있음)은 뜨지 않고, 여기서 정한다는 안내와 초기화가 나온다
     const beforeReset = await keptNow();
-    const shieldThere = await shield('가짜 PM');
-    const resetWords = await app.asked(); await app.answerYes(); await app.noQuestion();
+    await press('[data-easy-addons-manage]'); await until(() => page.$('[data-plugin-permissions="pm"]'), 15000);
+    await press('[data-plugin-permissions="pm"]');
+    const shield = await app.asked(); await sleep(400);
+    const buttons = await page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"] button, [role="dialog"] button')].map(item => item.textContent.trim()).filter(Boolean).join());
+    ok('the shield button in RisuBard\'s own plugin settings does not open a second place to choose permissions: it says where they are chosen, and offers the reset', /"가짜 PM"의 권한/.test(shield) && /권한은 간편 모드에서 정합니다\./.test(shield) && /옆 창 → 플러그인 → 이름 → 설정 · 권한/.test(shield)
+        && !/신뢰/.test(shield) && !(await page.$('[data-plugin-permission-list]')) && buttons === '권한 응답 초기화,취소', `${shield.replace(/\s+/g, ' ')} / ${buttons}`);
+    if (process.env.SHOT_SHIELD) await page.screenshot({ path: process.env.SHOT_SHIELD });
+    await app.choose('취소'); await app.noQuestion(); await sleep(1500);
+    const untouched = await keptNow();
+    await press('[data-plugin-permissions="pm"]'); await app.asked(); await app.choose('권한 응답 초기화'); await app.noQuestion();
     const forgotten = await until(async () => { const now = await keptNow(); return now.pm === undefined ? now : null; }, 8000);
-    ok('the reset in RisuBard\'s own plugin settings clears what was chosen here too, for that plugin only', /provider=allow/.test(beforeReset.pm) && shieldThere && /가짜 PM/.test(resetWords) && forgotten !== null && forgotten?.twice === beforeReset.twice, `${JSON.stringify(beforeReset)} → ${JSON.stringify(forgotten)}`);
+    ok('취소 changes nothing; the reset clears what was chosen here too, for that plugin only', /provider=allow/.test(beforeReset.pm) && JSON.stringify(untouched) === JSON.stringify(beforeReset) && forgotten !== null && forgotten?.twice === beforeReset.twice, `${JSON.stringify(beforeReset)} → ${JSON.stringify(untouched)} → ${JSON.stringify(forgotten)}`);
     await press('[data-settings-close]'); await until(() => page.$('[data-easy-home], [data-easy-chat], [data-easy-detail]'), 15000); await sleep(500);
     await openPlugin(); await pick('provider', 'allow'); await page.keyboard.press('Escape'); await sleep(300);
 
-    // ---- 업데이트
+    // ---- 앱의 업데이트가 아닌 길로 코드가 바뀜(저장 자료를 바깥에서 고침)
     await app.shut(); await sleep(1500);
     await patch([{ op: 'replace', path: '/plugins', value: [plugin(1), twice, older] }]);
     await app.open();
     const atStart = await answering({ provider: DAYS, mainDom: YES }, 8000, asked => asked.includes('mainDom'));
     await openChat(); await send('일곱째 말');
     const updated = [...atStart, ...await answering({ provider: DAYS, mainDom: YES }, 9000, asked => asked.includes('provider'))];
-    ok('the plugin was updated: each is asked once more', [...updated].sort().join() === 'mainDom,provider', updated.join());
+    ok('the plugin\'s code changed in some other way than an update in the app: each is asked once more', [...updated].sort().join() === 'mainDom,provider', updated.join());
     const after = await until(async () => { const now = (await readKept('cache/bangju-plugin-permissions.json'))?.pm?.provider; return now?.code !== kept.code ? now : null; }, 8000);
     ok('and what was 계속 허용 is so for the new code after any yes', after?.choice === 'allow', JSON.stringify(after));
 
+    // ---- 앱에서 업데이트(g56): 허용은 새 코드로 이어지고, 새로 생긴 권한만 묻는다. 3일은 처음 허용한 때부터 센다
+    await app.shut(); await sleep(1500);
+    const DAY = 86400000;
+    const asks = version => `//@name asks\n//@display-name 묻는 플러그인\n//@api 3.0\n//@version ${version}.0.0\n(async () => { const got = []; got.push('db ' + Boolean(await risuai.getDatabase())); let mine = false; await risuai.addRisuReplacer('beforeRequest', async list => list); got.push('replacer'); ${version > 1 ? "got.push('dbWrite ' + await risuai.requestPluginPermission('dbWrite'));" : ''} console.log('ASKS${version} ' + got.join(', ')); })();\n`;
+    const updates = require('node:http').createServer((request, response) => { response.setHeader('access-control-allow-origin', '*'); response.setHeader('access-control-allow-headers', '*'); response.end(request.method === 'OPTIONS' ? '' : asks(2)); });
+    await new Promise(done => updates.listen(0, '127.0.0.1', done));
+    const updateAt = `http://127.0.0.1:${updates.address().port}/asks.js`;
+    await patch([{ op: 'replace', path: '/plugins', value: [{ name: 'asks', displayName: '묻는 플러그인', arguments: {}, realArg: {}, argMeta: {}, version: '3.0', customLink: [], enabled: true, versionOfPlugin: '1.0.0', updateURL: updateAt, script: asks(1) }] }]);
+    const ran = []; page.on('console', message => { const one = /^ASKS(\d) (.*)/.exec(message.text()); if (one) ran.push(`${one[1]}: ${one[2]}`); });
+    const askedOf = () => page.evaluate(() => { const box = [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].find(item => /플러그인 asks/.test(item.innerText)); return box ? box.innerText.replace(/\s+/g, ' ').trim() : ''; });
+    const what = text => (/수정할 권한/.test(text) ? 'dbWrite' : /데이터베이스/.test(text) ? 'db' : 'replacer');
+    const settle = async (answers, ms, enough) => { const seen = []; let end = Date.now() + ms; while (Date.now() < end) { if (enough && enough()) { end = Math.min(end, Date.now() + 1500); enough = null; } const text = await askedOf(); if (text) { const kind = what(text); seen.push(kind); await app.choose(answers[kind]); await until(async () => { const now = await askedOf(); return !now || what(now) !== kind; }, 3000); } await sleep(120); } return seen; };
+    await app.open();
+    const firstTime = await settle({ db: DAYS, replacer: ALWAYS }, 15000, () => ran.length === 1);
+    ok('a plugin that asks for two things: one is given for three days, one for good', firstTime.join() === 'db,replacer' && ran.join() === '1: db true, replacer', `${firstTime} / ${ran}`);
+    // two days go by
+    const ago = async days => { const api = await client(base).login(); await api.readDb(); const state = await readKept(STATE); for (const item of state.cache) if (typeof item[1] === 'number') item[1] -= days * DAY; const wrote = await api.writeKey(STATE, Buffer.from(JSON.stringify(state))); if (wrote !== 200) ok('the days could be moved', false, String(wrote)); };
+    await until(async () => (await readKept('cache/bangju-plugin-permissions.json'))?.asks?.replacer?.choice === 'allow', 8000);
+    await app.shut(); await sleep(1000);
+    await ago(2); ran.length = 0;
+    await app.open(); await settle({ db: NO, replacer: NO, dbWrite: NO }, 9000, () => ran.length === 1);
+    if (!(await page.$('[data-easy-side]'))) { await press('[data-easy-addons-handle]'); await until(() => page.$('[data-easy-addons]'), 8000); }
+    await press('[data-easy-addons-tab="plugins"]'); await until(() => page.$('[data-easy-plugin="asks"]'), 8000);
+    await press('[data-easy-plugin="asks"] [data-easy-plugin-open]'); await until(() => page.$('[data-easy-plugin-check]'), 5000); await press('[data-easy-plugin-check]');
+    await until(() => page.$('[data-easy-plugin-update]'), 10000); await press('[data-easy-plugin-update]');
+    if (process.env.SHOT_UPDATE) { await sleep(2500); await page.screenshot({ path: process.env.SHOT_UPDATE }); }
+    const afterUpdate = await settle({ db: NO, replacer: NO, dbWrite: NO }, 15000, () => ran.some(line => line.startsWith('2:')));
+    ok('updated in the app: what was given goes on without a question, and only what is new in the plugin is asked', afterUpdate.join() === 'dbWrite' && ran.join(' | ') === '1: db true, replacer | 2: db true, replacer, dbWrite false', `${afterUpdate} / ${ran.join(' | ')}`);
+    await sleep(1500);
+    await app.shut(); await sleep(1000);
+    const grants = (await readKept(STATE)).cache.filter(item => /_db_lastGrantTime$/.test(item[0])).map(item => item[1]);
+    ok('the update did not start the three days anew: the new code has the day of the old one', grants.length === 2 && grants[0] === grants[1] && Date.now() - grants[0] > 1.9 * DAY, grants.map(at => ((Date.now() - at) / DAY).toFixed(2)).join());
+    await ago(1.5); ran.length = 0;
+    await app.open();
+    const threeDays = await settle({ db: DAYS, replacer: NO, dbWrite: NO }, 12000, () => ran.length === 1);
+    ok('three and a half days after it was first given it is asked again; what was given for good is not', threeDays.includes('db') && !threeDays.includes('replacer'), threeDays.join());
+    updates.close();
+    await app.shut(); await sleep(1000);
+    await patch([{ op: 'replace', path: '/plugins', value: [plugin(1), twice, older] }]);
+
     // ---- 폰
-    await app.shut();
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await app.open(); await openPlugin();
     const fits = await page.evaluate(() => { const panel = document.querySelector('[data-easy-side] nav').getBoundingClientRect(); return [...document.querySelectorAll('[data-easy-plugin-edit] section > ul button, [data-easy-panel-back]')].every(item => { const at = item.getBoundingClientRect(); return at.left >= panel.left - 1 && at.right <= panel.right + 1; }); });

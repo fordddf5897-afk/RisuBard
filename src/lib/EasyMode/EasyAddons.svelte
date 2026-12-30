@@ -16,7 +16,8 @@
     import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon } from '@lucide/svelte'
     import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburgerMenu, additionalSettingsMenu, DBState, type MenuDef } from 'src/ts/stores.svelte'
     import type { character } from 'src/ts/storage/database.svelte'
-    import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
+    import { alertConfirm, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
+    import { askName } from 'src/ts/easyMode/askName'
     import { openSettings, SettingsRoute } from 'src/ts/routing'
     import { checkPersonaBinded } from 'src/ts/util'
     import { getCollectionFolderCounts } from 'src/ts/collectionOrganizer'
@@ -370,7 +371,7 @@
             target = folders.folders[at].id
             targetName = names[at]
         } else if (at === names.length + 1) {
-            const name = String(await alertInput('새 폴더의 이름') ?? '').trim()
+            const name = await askName('새 폴더의 이름')
             if (!name) return
             target = makeFolder(kind, name)
             targetName = name
@@ -402,7 +403,7 @@
         if (kind === 'modules') {
             const answer = String(await alertSelect(['파일에서 가져오기 (.risum · .charx · .json)', '새로 만들기', '취소'], '모듈 추가'))
             if (answer === '1') {
-                const name = String(await alertInput('새 모듈의 이름') ?? '').trim()
+                const name = await askName('새 모듈의 이름')
                 if (!name) return
                 const id = makeEmptyModule(name, into)
                 showAdded([id])

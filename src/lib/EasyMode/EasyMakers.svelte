@@ -43,18 +43,18 @@
     let archivedMakers = $state<Makers[]>([])
     onMount(() => { void loadArchivedMakers().then((list) => { archivedMakers = list }) })
     const pairs = $derived(knownPairs([...works.filter((work) => work.chaId !== only).map((work) => work.makers), ...archivedMakers]))
-    let autoFilled: { kind: MakerKind; value: string } | null = null
+    let autoFilled: { which: MakerKind; value: string } | null = null
     let pairedNote = $state('')
     function wrote(kind: MakerKind) {
         const other: MakerKind = kind === 'realm' ? 'community' : 'realm'
         // What was filled for an earlier spelling of this id is taken back, unless the user changed it since.
-        if (autoFilled && autoFilled.kind === other && typed[other] === autoFilled.value) typed[other] = ''
+        if (autoFilled && autoFilled.which === other && typed[other] === autoFilled.value) typed[other] = ''
         autoFilled = null
         pairedNote = ''
         const partner = pairOf(pairs, kind, typed[kind])
         if (partner && !typed[other].trim()) {
             typed[other] = partner
-            autoFilled = { kind: other, value: partner }
+            autoFilled = { which: other, value: partner }
             pairedNote = `짝으로 같이 채웠습니다: ${MAKER_NAMES[other]} "${partner}". 다르면 고친 뒤 저장하세요.`
         } else if (!partner && !typed[other].trim() && typed[kind].trim()) {
             // an id written with two or more partners: nothing is chosen, and the reason is said

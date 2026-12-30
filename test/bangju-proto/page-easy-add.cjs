@@ -25,7 +25,9 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const { page, press, errors } = app;
     const said = []; page.on('console', message => { if (/^ADDTEST/.test(message.text())) said.push(message.text()); });
     ok('the app opens', status === 200 && await app.open());
-    const db = async () => (await (await client(base).login()).readDb()).db;
+    // (one sign-in for all the looking: the server takes only ten in thirty seconds)
+    const reader = await client(base).login();
+    const db = async () => (await reader.readDb()).db;
     const rows = () => page.$$eval('[data-easy-addons-list] [data-easy-addon-key]', list => list.map(item => item.innerText.replace(/\s+/g, ' ').trim()));
     const dialog = () => page.evaluate(() => [...document.querySelectorAll('[role="alertdialog"], [role="dialog"]')].map(item => item.innerText.replace(/\s+/g, ' ').trim()).join(' | '));
     const toast = async pattern => until(() => page.evaluate(source => [...document.querySelectorAll('[data-sonner-toast]')].map(item => item.innerText.replace(/\s+/g, ' ').trim()).find(line => new RegExp(source).test(line)) || '', pattern), 10000);
@@ -66,7 +68,8 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     // ---- 새로 만들기
     await add(); await until(async () => (await dialog()).includes('모듈 추가'), 5000); await app.choose('새로 만들기');
     await until(async () => (await dialog()).includes('새 모듈의 이름'), 5000);
-    await page.type('[role="alertdialog"] input, [role="dialog"] input', '내가 만든 모듈'); await page.keyboard.press('Enter');
+    // (the app's window takes several lines since RisuBard 1.2.6; a name is one line)
+    await page.type('#alert-input', '내가 만든'); await page.keyboard.down('Shift'); await page.keyboard.press('Enter'); await page.keyboard.up('Shift'); await page.type('#alert-input', '모듈'); await page.keyboard.press('Enter');
     const editor = await until(() => page.$('[data-easy-module-edit]'), 8000);
     ok('a new one: it asks for the name and opens its editor at once, in the panel', Boolean(editor) && !(await page.$('[data-easy-module-edit-window]')) && (await app.text('[data-easy-module-edit-title]')).includes('내가 만든 모듈'));
     await press('[data-easy-panel-back]'); await sleep(500);

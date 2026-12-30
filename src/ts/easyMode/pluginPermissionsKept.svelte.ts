@@ -1,11 +1,11 @@
 // 방주(g47): 플러그인 권한 — 정한 것을 적고 읽고, 플러그인이 쓰려 할 때 판단하고, 필요하면 묻는 부분. 계산은 pluginPermissions.ts.
-//   RisuBard의 v3.svelte.ts가 부른다(permitted, askPermission, forgetChoices). 정하지 않은 권한은 전부 RisuBard의 원래 길로 간다.
+//   RisuBard의 v3.svelte.ts가 부른다(permitted, askPermission, carryChoices, forgetChoices). 정하지 않은 권한은 전부 RisuBard의 원래 길로 간다.
 //   서버의 `cache/` 자리에 파일 하나로 둔다(RisuBard도 권한의 답을 여기에 둔다). 앱의 저장 자료나 백업에는 들어가지 않는다.
 //   두 기기가 같이 적어도 서로 지우지 않게, 읽은 것에 한 가지만 고쳐 "그 사이에 바뀌지 않았으면"이라는 조건으로 적고, 바뀌었으면 다시 읽어 고친다.
 import { alertSelect } from '../alert'
 import type { PluginPermission } from '../plugins/apiV3/pluginPermissionCache'
 import { readPersistentJsonWithVersion, writePersistentJson, writePersistentJsonConditional } from '../storage/persistentKv'
-import { afterYes, choiceAt, cleanChoices, kindOf, verdict, withChoice, type KeptChoice, type KeptChoices, type PermissionChoice } from './pluginPermissions'
+import { afterYes, carriedChoices, choiceAt, cleanChoices, kindOf, verdict, withChoice, type KeptChoice, type KeptChoices, type PermissionChoice } from './pluginPermissions'
 
 const KEPT_KEY = 'cache/bangju-plugin-permissions.json'
 const STALE_MS = 60_000
@@ -66,6 +66,12 @@ export async function choosePermissions(items: readonly { plugin: string; kind: 
     if (!items.length) return
     permissionChoices.refused = permissionChoices.refused.filter((refused) => !items.some((item) => refused.startsWith(`${item.plugin}\n${item.kind}\n`)))
     await keep((kept) => items.reduce((all, { plugin, kind, code }) => withChoice(all, plugin, kind, (choice === 'allow' ? { choice, code } : { choice }) satisfies KeptChoice), kept))
+}
+/** The plugin was updated in the app: its new code goes on with what was allowed. (If it cannot be written down, the plugin is updated all the same, and asks once more another time.) */
+export async function carryChoices(from: string, to: string): Promise<void> {
+    await loadChoices(true)
+    if (!carriedChoices(permissionChoices.all, from, to)) return
+    await keep((kept) => carriedChoices(kept, from, to) ?? kept).catch((error) => console.warn('[Bangju] what was allowed could not be carried over to the updated plugin', error))
 }
 /** The app's own "권한 응답 초기화" clears these too. Without a name: all plugins. */
 export async function forgetChoices(plugin?: string): Promise<void> {

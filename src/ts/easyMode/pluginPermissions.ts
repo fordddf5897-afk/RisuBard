@@ -1,7 +1,8 @@
 // 방주(g47): 플러그인 권한을 사용자가 직접 정하기 — 계산만 하는 부분.
 //   RisuBard는 권한 종류마다, 플러그인의 코드가 바뀔 때마다, 대부분은 허용한 지 3일마다 다시 묻는다. 여기서는 권한마다
 //   "허용"(묻지 않고 쓰게 함) · "묻기"(RisuBard가 하던 대로) · "막기"(묻지 않고 못 쓰게 함)를 정해 둔다. 정하지 않은 것은 전부 "묻기"다.
-//   "허용"은 그 코드에만 듣는다: 플러그인이 업데이트되면(코드가 바뀌면) 한 번 다시 묻고, "예"면 새 코드로 이어진다. "막기"는 코드가 바뀌어도 그대로다.
+//   "허용"은 그 코드에만 적용된다. 앱에서 업데이트하면(또는 업데이트 주소가 같은 새 파일을 넣으면) 새 코드로 이어진다(carriedChoices, g56).
+//   다른 길로 코드가 바뀌면 한 번 다시 묻고, "예"면 새 코드로 이어진다. "막기"는 코드가 바뀌어도 그대로다.
 //   적고 읽는 일과 묻는 일은 pluginPermissionsKept.svelte.ts, 화면은 src/lib/EasyMode/EasyPluginEdit.svelte.
 import type { PluginPermission } from '../plugins/apiV3/pluginPermissionCache'
 
@@ -30,10 +31,12 @@ export interface PermissionKind {
 export const PERMISSION_KINDS: readonly PermissionKind[] = [
     { kind: 'provider', name: '모델 부르기', what: '답을 만드는 모델을 대신 부릅니다. Provider Manager 같은 플러그인의 모델을 쓰려면 있어야 합니다. API 요금이 나갈 수 있습니다.', periodic: true, held: false, used: /\baddProvider\b/ },
     { kind: 'db', name: '저장 자료 읽기', what: '작품, 대화, 설정을 읽습니다.', periodic: true, held: false, used: /\bgetDatabase\b/ },
+    { kind: 'dbWrite', name: '저장 자료 고치기', what: '작품, 대화, 로어북, 모듈, 설정을 바꿉니다.', periodic: true, held: false, used: /\b(setDatabase(Lite)?|patchDatabase|setChar(acter)?|setCharacterToIndex|setChatToIndex)\b/ },
     { kind: 'replacer', name: '주고받는 글 바꾸기', what: '모델에 보내는 글과 받은 답을 읽고 바꿉니다.', periodic: true, held: true, used: /\b(addRisuReplacer|addRisuChatListener|registerBodyIntercepter)\b/ },
     { kind: 'mainDom', name: '앱 화면 만지기', what: '앱의 화면을 읽고, 버튼이나 창을 넣거나 바꿉니다.', periodic: false, held: true, used: /\bgetRootDocument\b/ },
     { kind: 'inlay', name: '대화의 그림', what: '대화에 붙은 그림을 읽거나 새 그림을 넣습니다.', periodic: true, held: false, used: /\b(readInlay|createInlay)\b/ },
     { kind: 'sendChat', name: '대신 말하기', what: '나 대신 메시지를 보냅니다. 답이 만들어져서 요금이 나갈 수 있습니다.', periodic: false, held: false, used: /\bsendChat\b/ },
+    { kind: 'embedding', name: '글 유사도 비교', what: '임베딩 모델로 글이 얼마나 비슷한지 비교합니다. API 요금이 나갈 수 있습니다.', periodic: true, held: false, used: /\b(similaritySearchScored|createEmbeddingIndex)\b/ },
     { kind: 'fetchLogs', name: '요청 기록 보기', what: '모델에 보낸 요청과 답의 기록을 읽습니다.', periodic: false, held: false, used: /\bgetFetchLogs\b/ },
     { kind: 'bardWikiWrite', name: '바드위키 고치기', what: '지금 대화의 바드위키 문서를 만들고, 고치고, 지웁니다.', periodic: false, held: false, used: /BardWiki/ },
 ]
@@ -82,6 +85,16 @@ export function verdict(choice: KeptChoice | undefined, code: string, now: numbe
     return (sameCode && (choice.until ?? 0) > now) || 'ask-anew'
 }
 
+/**
+ * The plugin was updated in the app: what was allowed for the old code is allowed for the new one. A yes that ends after three days
+ * keeps the day it ends. Null when nothing was allowed for the old code. (By the code alone: it holds the plugin's name.)
+ */
+export function carriedChoices(kept: KeptChoices, from: string, to: string): KeptChoices | null {
+    const moved = Object.entries(kept).flatMap(([plugin, own]) => Object.entries(own).filter(([, one]) => one.code === from).map(([kind, one]) => ({ plugin, kind: kind as PluginPermission, one })))
+    if (!moved.length || from === to) return null
+    return moved.reduce((all, { plugin, kind, one }) => withChoice(all, plugin, kind, { ...one, code: to }), kept)
+}
+
 /** What a yes to the question leaves behind. `always`: the answer was "계속 허용". */
 export function afterYes(choice: KeptChoice | undefined, kind: PluginPermission, code: string, now: number, always: boolean): KeptChoice | undefined {
     if (always || choice?.choice === 'allow') return { choice: 'allow', code }
@@ -124,7 +137,7 @@ export function whoLine(shared: SharedPermission): string {
 }
 /** Asked before everything is allowed at once: all of it is named. */
 export function allowAllQuestion(shared: readonly SharedPermission[], plugins: number): string {
-    return `플러그인 ${plugins}개에 아래 권한을 한꺼번에 허용합니다.\n\n${shared.map((one) => `· ${one.item.name}: ${one.who.map((who) => who.label).join(', ')}`).join('\n')}\n\n묻지 않고 쓰게 됩니다. 만든 사람을 믿을 수 있는 플러그인만 골랐는지 봐 주세요.${shared.some((one) => one.item.kind === 'provider' || one.item.kind === 'sendChat') ? ' 요금이 나갈 수 있는 권한이 들어 있습니다.' : ''}\n플러그인이 업데이트되면 한 번은 다시 묻습니다.\n\n허용할까요?`
+    return `플러그인 ${plugins}개에 아래 권한을 한꺼번에 허용합니다.\n\n${shared.map((one) => `· ${one.item.name}: ${one.who.map((who) => who.label).join(', ')}`).join('\n')}\n\n묻지 않고 쓰게 됩니다. 만든 사람을 믿을 수 있는 플러그인만 골랐는지 봐 주세요.${shared.some((one) => ['provider', 'sendChat', 'embedding'].includes(one.item.kind)) ? ' 요금이 나갈 수 있는 권한이 들어 있습니다.' : ''}\n앱에서 업데이트하면 허용해 둔 권한이 그대로 이어집니다. 파일로 새로 넣으면 한 번 다시 물을 수 있습니다.\n\n허용할까요?`
 }
 
 /** The words under a permission: how it stands now. `app`: what the app itself remembers of a question. */
@@ -134,7 +147,7 @@ export function standing(choice: KeptChoice | undefined, code: string, now: numb
     if (choice?.choice === 'allow') return choice.code === code ? '묻지 않고 허용합니다.' : '플러그인의 코드가 바뀌어서, 다음에 쓸 때 한 번 다시 묻습니다.'
     if (refused) return '아니오라고 답해서, 앱을 다시 열 때까지 막혀 있습니다.'
     const end = choice ? (choice.code === code ? choice.until : undefined) : app?.granted ? app.until ?? NO_END : undefined
-    if (end !== undefined && end > now) return end === NO_END ? '허용해 두었습니다. 코드가 바뀌면 다시 묻습니다.' : `허용해 두었습니다. ${until(end)}에 다시 묻습니다.`
+    if (end !== undefined && end > now) return end === NO_END ? '허용해 두었습니다. 파일로 새로 넣으면 다시 물을 수 있습니다.' : `허용해 두었습니다. ${until(end)}에 다시 묻습니다.`
     if (!choice && app?.granted === false) return '거부해 두었습니다. 다시 묻지 않습니다.'
     return '다음에 쓸 때 묻습니다.'
 }

@@ -1,7 +1,7 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginProviderOwners, pluginV2, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { upsertProviderModel, withProviderName } from "../providerRegistry";
 import { notePluginModels } from "../../easyMode/pluginModelsSeen.svelte"; // bangju
-import { askPermission, forgetChoices, modelRefusedWords, permitted } from "../../easyMode/pluginPermissionsKept.svelte"; // bangju
+import { askPermission, carryChoices, forgetChoices, modelRefusedWords, permitted } from "../../easyMode/pluginPermissionsKept.svelte"; // bangju
 import { PERIOD_MS } from "../../easyMode/pluginPermissions"; // bangju
 import { aliveEdit, endLife, modelStoppedWords, newLife, whileAlive } from "../../easyMode/pluginLife"; // bangju
 import { SandboxHost } from "./factory";
@@ -719,6 +719,7 @@ export async function inheritPluginPermissions(previousScript: string, nextScrip
         hasher(new TextEncoder().encode(previousScript)),
         hasher(new TextEncoder().encode(nextScript)),
     ])
+    await carryChoices(prevHash, nextHash) // bangju: 방주에서 정한 "허용"도 새 코드로 이어진다
     return pluginPermissionGate.inheritScriptPermissions(prevHash, nextHash)
 }
 

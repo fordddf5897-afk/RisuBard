@@ -32,7 +32,7 @@ const MANY = 80;
     for (let index = 0; index < MANY; index += 1) { await api.writeKey(`assets/many-${index}.png`, picture(200, 200)); assets.push([`그림${index}`, `assets/many-${index}.png`, 'png']); }
     const module = { name: '그림 묶음', id: 'm-pics', description: '', lorebook: [], regex: [], trigger: [], assets };
     // (a bot with pictures of its own: the same small versions in 작품 설정 → 추가 에셋)
-    const BOT_PICTURES = 30;
+    const BOT_PICTURES = 20; // (RisuBard shows 24 at a time since 1.2)
     const botAssets = [];
     for (let index = 0; index < BOT_PICTURES; index += 1) { await api.writeKey(`assets/bot-own-${index}.png`, picture(300, 300)); botAssets.push([`봇 그림${index}`, `assets/bot-own-${index}.png`, 'png']); }
     const withPictures = read.db.characters.findIndex(character => character.name === 'Bot 0001');

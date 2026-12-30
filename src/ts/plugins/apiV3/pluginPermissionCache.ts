@@ -293,7 +293,7 @@ export function createPluginPermissionGate(deps: PluginPermissionGateDeps) {
             if (decisions.get(prevKey) === true && !decisions.has(nextKey)) {
                 decisions.set(nextKey, true)
                 if (periodicReconfirmMs !== null) {
-                    grantTimes.set(nextKey, timestamp)
+                    grantTimes.set(nextKey, grantTimes.get(prevKey) ?? timestamp) // bangju: 업데이트했다고 3일이 다시 시작되지 않게, 처음 허용한 때를 그대로 옮긴다
                 }
                 inherited.push(permission)
             }

@@ -91,7 +91,7 @@
                 {#if asks}
                     <p class="mt-1 text-xs leading-relaxed text-textcolor2">
                         허용은 묻지 않고 쓰게 하고, 막기는 묻지 않고 못 쓰게 합니다. 묻기는 원래대로 앱이 물어봅니다(대부분 3일마다).
-                        플러그인이 업데이트되면 허용해 둔 것도 한 번은 다시 묻습니다. 만든 사람을 믿을 수 있는 플러그인만 허용해 주세요.
+                        앱에서 업데이트하면 허용해 둔 권한이 그대로 이어집니다. 파일로 새로 넣으면 한 번 다시 물을 수 있습니다. 만든 사람을 믿을 수 있는 플러그인만 허용해 주세요.
                     </p>
                     <div class="mt-2 flex flex-wrap gap-2">
                         <button type="button" class="easy-plugin-all" disabled={!code || !kinds.used.length} data-easy-permission-all="allow" onclick={() => choose(kinds.used, 'allow')}>아래를 모두 허용</button>

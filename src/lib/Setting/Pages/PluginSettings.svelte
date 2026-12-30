@@ -19,6 +19,7 @@
         setPluginTrusted,
         type PluginPermission,
     } from "src/ts/plugins/apiV3/v3.svelte";
+    import { openPluginShield } from "src/ts/easyMode/pluginShield"; // bangju
     import TextInput from "src/lib/UI/GUI/TextInput.svelte";
     import NumberInput from "src/lib/UI/GUI/NumberInput.svelte";
     import SelectInput from "src/lib/UI/GUI/SelectInput.svelte";
@@ -425,7 +426,7 @@
                 title={language.pluginPermissionManage}
                 onclick={(e) => {
                     e.stopPropagation()
-                    void openPluginPermissionDialog(plugin)
+                    void openPluginShield(plugin, resetPluginPermission).then(refreshTrustedPlugins) // bangju: 권한을 고르는 창 대신, 어디서 정하는지 알려 주고 초기화만 한다
                 }}
             >
                 <span class="plugin-trust-icon" class:plugin-trust-icon--active={trustedPluginNames.includes(plugin.name)}>

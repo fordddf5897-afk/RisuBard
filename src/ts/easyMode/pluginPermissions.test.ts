@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { afterYes, allowAllQuestion, choiceAt, cleanChoices, kindsUsed, NO_END, PERIOD_MS, PERMISSION_KINDS, sharedPermissions, standing, verdict, whoLine, withChoice, type KeptChoices } from './pluginPermissions'
+import { afterYes, allowAllQuestion, carriedChoices, choiceAt, cleanChoices, kindsUsed, NO_END, PERIOD_MS, PERMISSION_KINDS, sharedPermissions, standing, verdict, whoLine, withChoice, type KeptChoices } from './pluginPermissions'
 
 const held = vi.hoisted(() => ({ file: null as unknown, etag: 0, answers: [] as string[], asked: [] as string[], refuse: 0, broken: false }))
 vi.mock('../storage/persistentKv', () => ({
@@ -69,12 +69,27 @@ describe('plugin permissions: the rules (g47)', () => {
         expect(standing(undefined, 'a', at - 1, undefined, false)).toBe('다음에 쓸 때 묻습니다.')
         expect(standing(undefined, 'a', at - 1, { granted: true, until: at }, false)).toBe('허용해 두었습니다. 12월 27일 09:05에 다시 묻습니다.')
         expect(standing(undefined, 'a', at + 1, { granted: true, until: at }, false)).toBe('다음에 쓸 때 묻습니다.')
-        expect(standing(undefined, 'a', at, { granted: true }, false)).toBe('허용해 두었습니다. 코드가 바뀌면 다시 묻습니다.')
+        expect(standing(undefined, 'a', at, { granted: true }, false)).toBe('허용해 두었습니다. 파일로 새로 넣으면 다시 물을 수 있습니다.')
         expect(standing(undefined, 'a', at, { granted: false }, false)).toBe('거부해 두었습니다. 다시 묻지 않습니다.')
         expect(standing({ choice: 'ask' }, 'a', at, { granted: true }, false)).toBe('다음에 쓸 때 묻습니다.')
         expect(standing({ choice: 'ask' }, 'a', at, undefined, true)).toContain('앱을 다시 열 때까지')
         expect(standing({ choice: 'allow', code: 'old' }, 'a', at, undefined, false)).toContain('코드가 바뀌어서')
         expect(standing({ choice: 'block' }, 'a', at, { granted: true }, false)).toBe('묻지 않고 막습니다.')
+    })
+
+    it('carried over by the code alone, and only when there is something to carry', () => {
+        const kept: KeptChoices = { pm: { db: { choice: 'allow', code: 'a' }, provider: { choice: 'ask', code: 'a', until: NOW }, mainDom: { choice: 'block' }, inlay: { choice: 'allow', code: 'older' } } }
+        expect(carriedChoices(kept, 'a', 'b')).toEqual({ pm: { db: { choice: 'allow', code: 'b' }, provider: { choice: 'ask', code: 'b', until: NOW }, mainDom: { choice: 'block' }, inlay: { choice: 'allow', code: 'older' } } })
+        expect(carriedChoices(kept, 'x', 'b')).toBeNull()
+        expect(carriedChoices(kept, 'a', 'a')).toBeNull()
+        expect(kept.pm.db?.code).toBe('a')
+    })
+
+    it('the permissions RisuBard added in 1.2: found in a plugin\'s code by what it calls', () => {
+        const used = (script: string) => kindsUsed(script, []).used.map((item) => item.kind).join()
+        for (const call of ['setDatabase(db)', 'setDatabaseLite(db)', 'patchDatabase([])', 'setChar(c)', 'setCharacter(c)', 'setCharacterToIndex(0, c)', 'setChatToIndex(0, 0, c)']) expect(used(`risuai.${call}`), call).toBe('dbWrite')
+        for (const call of ['similaritySearchScored("a", [])', 'createEmbeddingIndex()']) expect(used(`risuai.${call}`), call).toBe('embedding')
+        expect(used('risuai.getDatabase(); risuai.getChar()')).toBe('db')
     })
 
     it('the list of permissions is the app\'s own list', async () => {
@@ -171,6 +186,29 @@ describe('plugin permissions: asking and keeping (g47)', () => {
         expect(held.etag - before).toBe(2)
     })
 
+    it('updated in the app (g56): what was allowed goes on for the new code without a question, a three-day yes keeps its day, and 막기 and other plugins stay as they are', async () => {
+        const kept = await start(); const ask = gate(kept)
+        await kept.choosePermission('pm', 'db', 'allow', 'c1'); await kept.choosePermission('pm', 'mainDom', 'block', 'c1'); await kept.choosePermission('b', 'db', 'allow', 'other')
+        await kept.choosePermission('pm', 'provider', 'ask', 'c1')
+        held.answers = ['1']
+        expect(await kept.permitted('pm', 'c1', 'provider', ask('pm', 'provider'))).toBe(true)
+        await settle()
+        const until = (held.file as KeptChoices).pm.provider?.until
+        await kept.carryChoices('c1', 'c2')
+        expect(held.file).toEqual({ pm: { db: { choice: 'allow', code: 'c2' }, mainDom: { choice: 'block' }, provider: { choice: 'ask', code: 'c2', until } }, b: { db: { choice: 'allow', code: 'other' } } })
+        expect(await kept.permitted('pm', 'c2', 'db', ask('pm', 'db'))).toBe(true)
+        expect(await kept.permitted('pm', 'c2', 'provider', ask('pm', 'provider'))).toBe(true)
+        expect(await kept.permitted('pm', 'c2', 'mainDom', ask('pm', 'mainDom'))).toBe(false)
+        expect(held.asked.length).toBe(1)
+        // nothing was allowed for that code: nothing is written
+        const before = held.etag
+        await kept.carryChoices('unknown', 'c9')
+        expect(held.etag).toBe(before)
+        // it cannot be written down: the update goes on, and there is only one more question another time
+        held.broken = true
+        await expect(kept.carryChoices('c2', 'c3')).resolves.toBeUndefined()
+    })
+
     it('the app\'s own reset clears them too, and when nothing can be read the app asks', async () => {
         const kept = await start(); const ask = gate(kept)
         await kept.choosePermission('pm', 'db', 'allow', 'c1'); await kept.choosePermission('b', 'db', 'allow', 'c1')
@@ -209,6 +247,7 @@ describe('several plugins at once', () => {
         expect(words).toContain('· 모델 부르기: PM\n· 저장 자료 읽기: PM, 둘째')
         expect(words).toContain('요금이 나갈 수 있는 권한')
         expect(allowAllQuestion(sharedPermissions([plugins[1]], {}), 1)).not.toContain('요금')
+        expect(allowAllQuestion(sharedPermissions([{ name: 'e', label: 'e', script: 'risuai.createEmbeddingIndex()' }], {}), 1)).toContain('요금')
     })
 })
 
@@ -219,6 +258,12 @@ describe('the lines in RisuBard\'s file', () => {
         expect(source.match(/pluginPermissionGate\.request\(/g)?.length).toBe(1)
         expect(source).toContain("if (!await getPermission('provider', 'periodically')) return { success: false")
         expect(source).toContain('askPermission(pluginName, permission,')
+        // the app's own question (all at once, "항상 신뢰") would come instead, were it handed to the gate
+        const gate = source.slice(source.indexOf('createPluginPermissionGate({'), source.indexOf('export async function resetAllPluginPermissions'))
+        expect(gate).not.toContain('confirmBatch')
+        expect(gate).toContain('periodicReconfirmMs: PERIOD_MS')
+        // carried over before the app starts the new code (importPlugin waits for this, and loads the plugins after it)
+        expect(source).toMatch(/await carryChoices\(prevHash, nextHash\).*\n\s+return pluginPermissionGate\.inheritScriptPermissions\(prevHash, nextHash\)/)
         expect(source.match(/await forgetChoices\(/g)?.length).toBe(2)
     })
     it('all running plugins are stopped before they are started again (each takes itself out of the list while it is gone through)', () => {

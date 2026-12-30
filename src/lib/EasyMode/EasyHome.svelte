@@ -2,7 +2,8 @@
     import { ArchiveIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
     import { onMount, untrack } from 'svelte'
     import { DBState } from 'src/ts/stores.svelte'
-    import { alertConfirm, alertInput, alertNormal } from 'src/ts/alert'
+    import { alertConfirm, alertNormal } from 'src/ts/alert'
+    import { askName } from 'src/ts/easyMode/askName'
     import { HOME_SORTS, filterWorks, flipWorks, listWorks, popularTags, pressSort, recentlyPlayed, sortArrow, sortEnd, sortWorks, type EasyWork, type EasyWorkSort } from 'src/ts/easyMode/works'
     import { MOVED_NOTE_KEY, moveWorksToArchive } from 'src/ts/easyMode/archiveMove'
     import { NO_FOLDER, countWithoutFolder, createFolder, filterByFolder, folderNameProblem, listFolders } from 'src/ts/easyMode/folders'
@@ -104,8 +105,8 @@
     }
 
     async function addFolder() {
-        const name = await alertInput('새 폴더 이름')
-        if (typeof name !== 'string' || !name.trim()) return
+        const name = await askName('새 폴더 이름')
+        if (!name) return
         if (folderNameProblem(DBState.db, name) === 'taken') {
             alertNormal('같은 이름의 폴더가 이미 있어요.')
             return

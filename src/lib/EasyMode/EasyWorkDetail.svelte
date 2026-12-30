@@ -9,7 +9,8 @@
     import { loadChatPreview } from 'src/ts/risubard/chatPreview'
     import { chatLineFor, chatLinesSummary } from 'src/ts/easyMode/chatLines'
     import { askChatLines, keepAppPreview, keptAppPreview } from 'src/ts/easyMode/chatLinesAsk'
-    import { alertConfirm, alertInput, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
+    import { alertConfirm, alertSelect, notifyError, notifySuccess } from 'src/ts/alert'
+    import { askName } from 'src/ts/easyMode/askName'
     import { NO_FOLDER, folderOfWorks, listFolders, moveWorkToFolder } from 'src/ts/easyMode/folders'
     import EasyImage from './EasyImage.svelte'
     import EasyNotes from './EasyNotes.svelte'
@@ -196,9 +197,9 @@
 
     async function renameSituation(situation: StartSituation) {
         if (!chara) return
-        const next = await alertInput('시작 상황 제목 (비우면 그대로 둡니다)', [], situation.hasCustomTitle ? situation.title : '')
+        const next = await askName('시작 상황 제목 (비우면 그대로 둡니다)', situation.hasCustomTitle ? situation.title : '')
         // The input dialog returns '' for both cancel and an empty answer.
-        if (!next?.trim()) return
+        if (!next) return
         chara.extentions = withStartTitle(chara, situation.fmIndex, next)
         saveWorkEdit(chara.chaId)
     }
@@ -354,9 +355,9 @@
     async function editSubtitle() {
         if (!chara) return
         const current = readEasyMeta(chara).subtitle ?? ''
-        const next = await alertInput('한 줄 소개 (비우면 그대로 둡니다)', [], current)
-        if (!next?.trim()) return
-        chara.extentions = withEasyMeta(chara.extentions, { subtitle: next.trim() })
+        const next = await askName('한 줄 소개 (비우면 그대로 둡니다)', current)
+        if (!next) return
+        chara.extentions = withEasyMeta(chara.extentions, { subtitle: next })
         saveWorkEdit(chara.chaId)
     }
 
