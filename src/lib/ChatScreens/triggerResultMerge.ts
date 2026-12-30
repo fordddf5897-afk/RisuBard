@@ -10,17 +10,20 @@ import { debugTiming } from 'src/ts/debugTiming'
 // only fields or variables, and false when the messages differ; the caller then replaces the chat.
 export function mergeTriggerChat(live: Chat | undefined, next: Chat): 'same' | 'merged' | false {
     if (!live || live.id !== next.id) return false
+    if (live === next) return 'same'
     const a = live.message ?? []
     const b = next.message ?? []
-    if (a.length !== b.length) return false
-    for (let i = 0; i < a.length; i++) {
-        if (!isEqual(a[i], b[i])) return false
+    if (a !== b) {
+        if (a.length !== b.length) return false
+        for (let i = 0; i < a.length; i++) {
+            if (!isEqual(a[i], b[i])) return false
+        }
     }
     let changed = false
     const changedFields: string[] = []
     for (const key of Object.keys(next) as (keyof Chat)[]) {
         if (key === 'message' || key === 'scriptstate') continue
-        if (!isEqual(live[key], next[key])) {
+        if (live[key] !== next[key] && !isEqual(live[key], next[key])) {
             (live as unknown as Record<string, unknown>)[key] = next[key]
             changed = true
             changedFields.push(key)

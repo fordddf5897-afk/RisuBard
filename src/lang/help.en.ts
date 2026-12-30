@@ -317,6 +317,10 @@ export const helpEn = {
         alwaysScrollToNewMessage: "Always scroll down when a new message arrives, even if you have manually scrolled upward.",
         preserveChatScrollPosition: "Keep the message you are reading at the same screen position when images, inlay assets, or edited message content change the chat layout.",
         newMessageButtonStyle: "Choose where and how the \"new message\" button appears.",
+        newChatNameMode:
+            "Choose how new chats are named by default. A sequential number is appended to the chosen base name.",
+        newChatNameCustom:
+            "Prefix text used for new chat names. A sequential number is appended (for example, 'Story' -> 'Story 1'). Leave blank to fall back to 'New Chat 1'.",
         createFolderOnBranch:
             "Automatically create a folder when branching a chat, grouping the original and branched chats together.",
         hamburgerButtonBottom: "Move the hamburger/menu button to the bottom of the sidebar.",
@@ -887,4 +891,12 @@ export const helpEn = {
             "When enabled, RisuBard prompts you on every boot whether to create a server backup right away. Useful as a lightweight safety net before opening the app each session. Confirming runs a full server backup (the loading screen waits while it finishes); skipping continues straight to the app.",
         useLegacyJsCbsParser:
             "Forces the legacy JavaScript `risuChatParser` instead of the default RapidCBS (WASM) engine. Enable only when troubleshooting a bot card with CBS rendering compatibility issues.",
+        onboarding:
+            "Onboarding is a short questionnaire shown before a chat starts so users can configure options. Each answer is stored in a chat variable and can be used with `{{getvar::name}}` or triggers.\n\nA banner stays in the chat until the user completes or skips onboarding, and it can be reopened from the chat menu.\n\nIn **Form** mode, create single-choice, multiple-choice (stored as a JSON array), or text questions.\n\nIn **HTML** mode, author a custom layout sanitized like chat messages with `<style>` and live CBS support.",
+        onboardingHTML:
+            "Sanitized like chat messages with `<style>` and live CBS support.\n\n- `risu-change-var-name` / `risu-change-var-value`: set a chat variable on click (applies `.selected`)\n- `risu-change-var-mode=\"toggle\"`: toggle a value inside a JSON array\n- `risu-onboarding-action=\"done|skip|close\"`: finish, skip, or close onboarding\n- `<input>`, `<select>`, `<textarea>` with `risu-change-var-name`: bind input value to variable",
+        onboardingFullCustomHTML:
+            "Removes the default modal frame and buttons so your HTML controls the entire viewport.",
+        onboardingFloatingButtonHTML:
+            "When non-empty, renders instead of the default floating button. Supports CBS and `<style>`.",
 }

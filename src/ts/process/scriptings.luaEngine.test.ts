@@ -61,6 +61,7 @@ vi.mock('./stableDiff', () => ({ generateAIImage: vi.fn() }))
 let runScripted: typeof import('./scriptings').runScripted
 let luaScriptMayHaveHandler: typeof import('./scriptings').luaScriptMayHaveHandler
 let luaScriptMayHaveListenEdit: typeof import('./scriptings').luaScriptMayHaveListenEdit
+let databaseHasLuaTriggers: typeof import('./scriptings').databaseHasLuaTriggers
 
 beforeAll(async () => {
   const jsonLua = await readFile(resolve(process.cwd(), 'public/lua/json.lua'), 'utf8')
@@ -69,6 +70,7 @@ beforeAll(async () => {
   runScripted = scriptings.runScripted
   luaScriptMayHaveHandler = scriptings.luaScriptMayHaveHandler
   luaScriptMayHaveListenEdit = scriptings.luaScriptMayHaveListenEdit
+  databaseHasLuaTriggers = scriptings.databaseHasLuaTriggers
 })
 
 test('passes API results to Lua as plain tables without JS constructors', async () => {
@@ -122,6 +124,42 @@ test('hasListenEdit skips JSON roundtrip when mode has no listener and runs when
     }
   )
   expect(displayEdited.res).toBe('[hello]')
+
+  // Direct string fast path preserves quotes, backslashes, newlines, and non-ASCII text
+  const tricky = 'line1 "quoted" \\\\ \n 포트로열 교역품 ⚓'
+  const trickyRes = await runScripted(
+    `
+      listenEdit('editDisplay', function(id, data, meta)
+        return data .. ' #' .. tostring(meta.index)
+      end)
+    `,
+    {
+      char: { type: 'character' } as never,
+      chat: { message: [] } as never,
+      mode: 'editDisplay',
+      engineKey: 'editDisplay:test:string-direct',
+      data: tricky,
+      meta: { index: 7 },
+    }
+  )
+  expect(trickyRes.res).toBe(`${tricky} #7`)
+
+  // Returning nil from string listener falls back cleanly (null -> caller keeps original)
+  const nilRes = await runScripted(
+    `
+      listenEdit('editDisplay', function(id, data)
+        return nil
+      end)
+    `,
+    {
+      char: { type: 'character' } as never,
+      chat: { message: [] } as never,
+      mode: 'editDisplay',
+      engineKey: 'editDisplay:test:string-nil',
+      data: 'keep-me',
+    }
+  )
+  expect(nilRes.res).toBeNull()
 })
 
 test('records observed Lua handlers and listenEdit modes so dynamic globals do not spawn redundant VMs', async () => {
@@ -149,4 +187,26 @@ test('records observed Lua handlers and listenEdit modes so dynamic globals do n
   expect(luaScriptMayHaveHandler(code, 'onButtonClick')).toBe(false)
   expect(luaScriptMayHaveListenEdit(code, 'editDisplay')).toBe(true)
   expect(luaScriptMayHaveListenEdit(code, 'editOutput')).toBe(false)
+})
+
+test('databaseHasLuaTriggers detects triggerlua across characters, modules, and persona embedded modules', () => {
+  expect(databaseHasLuaTriggers({ characters: [], modules: [], personas: [] })).toBe(false)
+  expect(databaseHasLuaTriggers({
+    characters: [{
+      type: 'character',
+      triggerscript: [{ effect: [{ type: 'triggerlua', code: 'return 1' }] }],
+    } as never],
+    modules: [],
+    personas: [],
+  })).toBe(true)
+  expect(databaseHasLuaTriggers({
+    characters: [],
+    modules: [{ trigger: [{ effect: [{ type: 'triggerlua', code: '' }] }] } as never],
+    personas: [],
+  })).toBe(true)
+  expect(databaseHasLuaTriggers({
+    characters: [],
+    modules: [],
+    personas: [{ embeddedModule: { trigger: [{ effect: [{ type: 'triggerlua', code: '' }] }] } } as never],
+  })).toBe(true)
 })

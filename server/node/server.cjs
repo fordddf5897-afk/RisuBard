@@ -1,5 +1,5 @@
 const express = require('express');
-const { validatePackage, stagePortableUpdate, resolveExtractedRoot } = require('./portable-update.cjs');
+const { validatePackage, stagePortableUpdate, applyUnixPortableUpdate, spawnUnixRestartFallback, resolveExtractedRoot } = require('./portable-update.cjs');
 const app = express();
 const http = require('http');
 const https = require('https');
@@ -28,7 +28,7 @@ const getVips = () => {
     }
     return _vipsPromise
 }
-const { kvGet, kvSet, kvSetMany, kvSetManyAsync, kvReplacePrefixesFromFilesAsync, preparePrefixReplacementFromFilesAsync, reloadManifest, kvReplaceAllAsync, kvDel, kvDelMany, kvList,
+const { kvGet, kvGetAsync, kvSet, kvSetMany, kvSetManyAsync, kvReplacePrefixesFromFilesAsync, preparePrefixReplacementFromFilesAsync, reloadManifest, kvReplaceAllAsync, kvDel, kvDelMany, kvList,
         kvDelPrefix, kvListWithSizes, kvSize, kvGetUpdatedAt, kvCopyValue,
         gcChunks, reclaimableChunkBytes, objectStoreBytes, snapshotFootprint, repository: userDataRepository, compatibilityCache, characterAssets,
         retireAssets, restoreRetiredAssets, retiredStatus, retiredSummary,
@@ -59,6 +59,11 @@ const { createProjectionRevisionStore } = require('./projection-revision-store.c
 const { createDirectWriteTracker } = require('./direct-write-tracker.cjs');
 const { writeCanonicalProjection } = require('./canonical-projection-writer.cjs');
 const { reclaimDeletedCharacterAssets } = require('./deleted-character-assets.cjs');
+const {
+    summarizeExistingData,
+    evaluateDatabaseWrite,
+    createDestructiveWriteConfirmations,
+} = require('./database-write-guard.cjs');
 const importProgress = require('./import-progress.cjs');
 const { reportImportProgress } = importProgress;
 const { kvDelManyAndCollect } = require('./db.cjs');
@@ -92,6 +97,68 @@ const { classifyProxyError, createProxyErrorLogThrottle } = require('./proxy-err
 // Install process-level error handlers before any other init so early crashes get logged.
 installProcessHandlers();
 const directWriteTracker = createDirectWriteTracker();
+const destructiveWriteConfirmations = createDestructiveWriteConfirmations();
+
+function safeLoadSidebarIndexForGuard() {
+    try {
+        return userDataRepository.loadSidebarIndex();
+    } catch {
+        return null;
+    }
+}
+
+function getExistingDatabaseSummaryForGuard(cachedDatabase = dbCache[DB_HEX_KEY]) {
+    const sidebarIndex = safeLoadSidebarIndexForGuard();
+    const hasSidebarFile = existsSync(path.join(savePath, 'index', 'sidebar.json'));
+    const hasCompatibilityBlob = Boolean(dbEtag)
+        || Boolean(cachedDatabase)
+        || hasSidebarFile
+        || (!hasSidebarFile && kvSize('database/database.bin') > 0);
+    return summarizeExistingData({
+        dataRoot: savePath,
+        sidebarIndex,
+        cachedDatabase,
+        hasCompatibilityBlob,
+    });
+}
+
+function sendDatabaseWriteGuardRejection(res, verdict, currentEtag) {
+    if (verdict.code === 'DESTRUCTIVE_WRITE_CONFIRMATION_REQUIRED') {
+        const confirmationToken = destructiveWriteConfirmations.issue(verdict.digest);
+        logger.warn(`[WriteGuard] Blocked destructive database change pending user confirmation (${verdict.reasons.join(', ')})`, {
+            before: verdict.before,
+            after: verdict.after,
+        });
+        res.status(409).send({
+            error: verdict.error,
+            code: verdict.code,
+            destructiveWriteConfirmation: true,
+            confirmationToken,
+            destructiveChange: {
+                reasons: verdict.reasons,
+                before: verdict.before,
+                after: verdict.after,
+            },
+            currentEtag: currentEtag ?? dbEtag ?? undefined,
+        });
+        return;
+    }
+    logger.warn(`[WriteGuard] Blocked unsafe database write (${verdict.code})`);
+    res.status(409).send({
+        error: verdict.error,
+        code: verdict.code,
+        emptyDatabaseRejected: verdict.code === 'EMPTY_DATABASE_REJECTED',
+        databaseAlreadyExists: verdict.code === 'DATABASE_ALREADY_EXISTS',
+        ...(verdict.before ? {
+            destructiveChange: {
+                reasons: verdict.reasons,
+                before: verdict.before,
+                after: verdict.after,
+            },
+        } : {}),
+        currentEtag: currentEtag ?? dbEtag ?? undefined,
+    });
+}
 
 // Node.js version check
 const [nodeMajor] = process.version.slice(1).split('.').map(Number);
@@ -952,7 +1019,7 @@ async function persistDbCacheWithChats(filePath, decodedKey, trigger = 'unknown'
         const deferCompatibility = decodedKey === 'database/database.bin'
             && (observationContext.deferCompatibility === true || (['chat-debounce', 'patch-debounce'].includes(trigger)
             && (observationContext.directCollection?.kind === 'chatState'
-                || ['botPresets', 'botPresetState'].includes(observationContext.directCollection))))
+                || ['botPresets', 'botPresetState', 'botPresetStateWithPluginStorage', 'pluginStorage'].includes(observationContext.directCollection))))
             && canonicalProjectionReady && compatibilityCache.canDefer();
         if (!deferCompatibility) {
             errorStage = 'encode';
@@ -1169,11 +1236,25 @@ function preserveLiveFileRecovery(record) {
     return liveFileRecovery.save(record);
 }
 function persistCanonicalProjection(databaseObject, observationContext = {}) {
+    // Final invariant at the canonical disk boundary: an incomplete/empty global
+    // object (missing `characters` array) may never overwrite existing canonical data.
+    if (!Array.isArray(databaseObject?.characters)) {
+        const existing = safeLoadSidebarIndexForGuard();
+        if (existing && (
+            (Array.isArray(existing.characters) && existing.characters.length > 0)
+            || Object.values(existing.collections || {}).some(list => Array.isArray(list) && list.length > 0)
+        )) {
+            const error = new Error('Refused to overwrite existing canonical data with an incomplete or empty database object');
+            error.code = 'EMPTY_DATABASE_REJECTED';
+            throw error;
+        }
+    }
     const startedAt = performance.now()
     const operationId = observationContext.operationId || nodeCrypto.randomUUID()
     const trigger = observationContext.trigger || 'unspecified'
     let strategy = observationContext.directCollection?.kind === 'chatState' ? 'chat-direct'
-        : ['botPresets', 'botPresetState'].includes(observationContext.directCollection) ? 'bot-presets-direct' : 'full-sync'
+        : observationContext.directCollection === 'pluginStorage' ? 'plugin-storage-direct'
+        : ['botPresets', 'botPresetState', 'botPresetStateWithPluginStorage'].includes(observationContext.directCollection) ? 'bot-presets-direct' : 'full-sync'
     let fallbackUsed = false
     let fallbackCode
     let errorStage = 'external-change-check'
@@ -1948,10 +2029,24 @@ async function migrateInlaysToFilesystem() {
     await fs.writeFile(inlayMigrationMarker, new Date().toISOString(), 'utf-8');
 }
 
-async function fetchLatestRelease() {
+const SERVER_BOOT_ID = nodeCrypto.randomUUID();
+const UPDATE_CHECK_CACHE_TTL_MS = 60_000;
+let cachedReleaseCheck = null;
+
+async function fetchLatestRelease(options = {}) {
     if (UPDATE_CHECK_DISABLED) return null;
+    const forceRefresh = options.forceRefresh === true;
     try {
         const currentVersion = getCurrentVersion();
+        if (
+            !forceRefresh
+            && cachedReleaseCheck
+            && cachedReleaseCheck.url === UPDATE_CHECK_URL
+            && cachedReleaseCheck.currentVersion === currentVersion
+            && Date.now() - cachedReleaseCheck.fetchedAt < UPDATE_CHECK_CACHE_TTL_MS
+        ) {
+            return cachedReleaseCheck.data ? { ...cachedReleaseCheck.data } : null;
+        }
         const githubToken = (process.env.RISUBARD_GITHUB_TOKEN || process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '').trim();
         const headers = {
             Accept: 'application/vnd.github+json',
@@ -1960,14 +2055,18 @@ async function fetchLatestRelease() {
         if (githubToken) {
             headers.Authorization = `Bearer ${githubToken}`;
         }
-        const res = await fetch(UPDATE_CHECK_URL, { headers });
-        if (res.status === 404) return null;
+        const res = await fetch(UPDATE_CHECK_URL, { headers, signal: AbortSignal.timeout(10_000) });
+        if (res.status === 404) {
+            cachedReleaseCheck = { url: UPDATE_CHECK_URL, currentVersion, fetchedAt: Date.now(), data: null };
+            return null;
+        }
         if (!res.ok) return null;
         const data = releaseToUpdateInfo(await res.json(), currentVersion);
+        cachedReleaseCheck = { url: UPDATE_CHECK_URL, currentVersion, fetchedAt: Date.now(), data };
         if (data?.hasUpdate) {
             console.log(`[Update] New version available: v${data.latestVersion} (current: v${currentVersion}, ${data.severity})`);
         }
-        return data;
+        return data ? { ...data } : null;
     } catch (e) {
         logger.error('[Update] Failed to check for updates:', e.message);
         return null;
@@ -4142,7 +4241,7 @@ app.get('/api/asset/:hexKey', sessionAuthMiddleware, async (req, res) => {
             return res.status(304).set('Cache-Control', PRIVATE_IMMUTABLE_CACHE).end()
         }
 
-        const data = kvGet(key)
+        const data = await kvGetAsync(key)
         if (!data) return res.status(404).set('Cache-Control', 'no-store').end()
 
         const { binary, contentType } = resolveAssetPayload(key, data)
@@ -4287,13 +4386,28 @@ async function prepareDatabaseRead(filePath, key, options = {}) {
     // Writes still hydrate the complete chat store before any reassembly.
     if (canonicalProjectionReady && isRemoteMigrationDone()) {
         try {
+            const revision = typeof userDataRepository.getProjectionRevision === 'function'
+                ? userDataRepository.getProjectionRevision()
+                : null;
+            const cachedStartup = prepareDatabaseRead._cache;
+            if (revision && cachedStartup
+                && cachedStartup.filePath === filePath
+                && cachedStartup.revision === revision) {
+                dbCache[filePath] = cachedStartup.stripped;
+                dbEtag = cachedStartup.etag;
+                return { value: cachedStartup.value, etag: cachedStartup.etag };
+            }
             const stripped = normalizeJSON(userDataRepository.loadStartupDatabase());
             if (normalizeOrphanFolderIds(stripped)) throw new Error('Legacy folder migration required');
             dbCache[filePath] = stripped;
             const value = encodeRisuSaveLegacyBuffer(stripped);
             dbEtag = computeBufferEtag(value);
+            if (revision) {
+                prepareDatabaseRead._cache = { filePath, revision, stripped, value, etag: dbEtag };
+            }
             return { value, etag: dbEtag };
         } catch (error) {
+            prepareDatabaseRead._cache = null;
             logger.warn('[Read] Canonical startup read unavailable; using compatibility reader', error?.code || error?.name);
         }
     }
@@ -4367,7 +4481,9 @@ app.get('/api/read', async (req, res, next) => {
         } else {
             value = await readStorageItemPayload(key);
         }
+        res.setHeader('Cache-Control', 'no-store');
         if(value === null){
+            res.setHeader('x-storage-missing', '1');
             res.send();
         } else {
             // Strip chat payloads from database.bin — client gets stubs only
@@ -4382,7 +4498,10 @@ app.get('/api/read', async (req, res, next) => {
                 }
             }
             if (value.length > 0) {
-                res.setHeader('x-item-etag', computeBufferEtag(Buffer.from(value)));
+                const itemEtag = key === 'database/database.bin' && prepared?.etag
+                    ? prepared.etag
+                    : computeBufferEtag(Buffer.from(value));
+                res.setHeader('x-item-etag', itemEtag);
             }
             res.setHeader('Content-Type', 'application/octet-stream');
             res.send(value);
@@ -4904,6 +5023,19 @@ app.post('/api/write', async (req, res, next) => {
                     sendCanonicalProjectionConflict(res, adopted);
                     return;
                 }
+
+                if (req.headers['x-create-only'] === '1') {
+                    const existing = getExistingDatabaseSummaryForGuard();
+                    const createVerdict = evaluateDatabaseWrite({
+                        existing,
+                        incomingDb: {},
+                        createOnly: true,
+                    });
+                    if (!createVerdict.allowed) {
+                        sendDatabaseWriteGuardRejection(res, createVerdict, dbEtag);
+                        return;
+                    }
+                }
             }
 
             const ifMatch = req.headers['x-if-match'];
@@ -4965,6 +5097,31 @@ app.post('/api/write', async (req, res, next) => {
                     let phaseStartedAt = performance.now();
                     const incomingDb = await decodeRisuSave(fileContent);
                     metrics.decodeMs = elapsedMs(phaseStartedAt);
+
+                    const existingSummary = getExistingDatabaseSummaryForGuard();
+                    const createOnly = req.headers['x-create-only'] === '1';
+                    const confirmToken = typeof req.headers['x-confirm-destructive-write'] === 'string'
+                        ? req.headers['x-confirm-destructive-write'].trim()
+                        : '';
+                    const preGuard = evaluateDatabaseWrite({
+                        existing: existingSummary,
+                        incomingDb,
+                        createOnly,
+                    });
+                    if (!preGuard.allowed) {
+                        const confirmed = preGuard.requiresConfirmation
+                            && destructiveWriteConfirmations.consume(confirmToken, preGuard.digest);
+                        if (!confirmed) {
+                            saveObservation.record({
+                                kind: 'compatibility-persist', trigger: 'full-write', outcome: 'blocked',
+                                operationId, errorStage: 'write-guard', errorCode: preGuard.code,
+                                durationMs: elapsedMs(startedAt), overlappingPersists, ...metrics,
+                            });
+                            sendDatabaseWriteGuardRejection(res, preGuard, dbEtag);
+                            return;
+                        }
+                    }
+
                     errorStage = 'ensure-chat-store';
                     phaseStartedAt = performance.now();
                     await ensureChatStore();
@@ -5233,6 +5390,31 @@ app.post('/api/patch', async (req, res, next) => {
                 directWriteTracker.clear(filePath);
                 throw patchErr;
             }
+
+            if (decodedKey === 'database/database.bin') {
+                const existingSummary = getExistingDatabaseSummaryForGuard(dbCache[filePath]);
+                const guardVerdict = evaluateDatabaseWrite({
+                    existing: existingSummary,
+                    incomingDb: snapshot,
+                });
+                if (!guardVerdict.allowed) {
+                    const confirmToken = typeof req.headers['x-confirm-destructive-write'] === 'string'
+                        ? req.headers['x-confirm-destructive-write'].trim()
+                        : '';
+                    const confirmed = guardVerdict.requiresConfirmation
+                        && destructiveWriteConfirmations.consume(confirmToken, guardVerdict.digest);
+                    if (!confirmed) {
+                        let currentEtag;
+                        try {
+                            currentEtag = computeBufferEtag(encodeRisuSaveLegacyBuffer(dbCache[filePath]));
+                            dbEtag = currentEtag;
+                        } catch {}
+                        sendDatabaseWriteGuardRejection(res, guardVerdict, currentEtag);
+                        return;
+                    }
+                }
+            }
+
             dbCache[filePath] = snapshot;
             if (decodedKey === 'database/database.bin') forgetListedChatPosts(snapshot);
             if (decodedKey === 'database/database.bin') liveFilesPendingWrites = true;
@@ -7615,12 +7797,19 @@ app.post('/api/inlays/compress', sessionAuthMiddleware, async (req, res) => {
 // ── Update check endpoint ────────────────────────────────────────────────────
 app.get('/api/update-check', async (req, res) => {
     const currentVersion = getCurrentVersion();
+    const localOnly = req.query.local === '1' || req.query.local === 'true';
+    if (localOnly) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ currentVersion, bootId: SERVER_BOOT_ID, hasUpdate: false, severity: 'none', deploymentType, canSelfUpdate: false });
+        return;
+    }
     if (UPDATE_CHECK_DISABLED) {
-        res.json({ currentVersion, hasUpdate: false, severity: 'none', disabled: true, deploymentType, canSelfUpdate: false });
+        res.json({ currentVersion, bootId: SERVER_BOOT_ID, hasUpdate: false, severity: 'none', disabled: true, deploymentType, canSelfUpdate: false });
         return;
     }
     const result = await fetchLatestRelease();
     const response = result || { currentVersion, hasUpdate: false, severity: 'none' };
+    response.bootId = SERVER_BOOT_ID;
     response.deploymentType = deploymentType;
     response.canSelfUpdate = deploymentType === 'portable'
         && !!response.hasUpdate
@@ -7668,7 +7857,7 @@ app.post('/api/self-update', async (req, res) => {
     try {
         // 1. Check update
         send('checking', 0, 'Checking for updates...');
-        const updateInfo = await fetchLatestRelease();
+        const updateInfo = await fetchLatestRelease({ forceRefresh: true });
         if (!updateInfo?.hasUpdate) {
             send('done', 100, 'Already up to date.');
             res.end();
@@ -7753,17 +7942,44 @@ app.post('/api/self-update', async (req, res) => {
         catch { throw new Error(`Downloaded package is missing ${bundledNode}`); }
 
         validatePackage(sourceDir);
-        send('replacing', null, 'Preparing update; files will be replaced after server shutdown...');
+        if (process.platform === 'win32') {
+            send('replacing', null, 'Preparing update; files will be replaced after server shutdown...');
+            stopTunnel();
+            await flushPendingDb();
+            // Windows locks running binaries, so stage on the installation volume
+            // and hand replacement, startup verification, and cleanup to an
+            // out-of-process helper.
+            const helper = await stagePortableUpdate(process.cwd(), sourceDir, process.pid, tmpDir);
+            try { await flushPendingDb(); }
+            catch (error) { helper.kill(); throw error; }
+            send('restarting', null, 'Installing and checking the new server. See update.log if restart fails.');
+            res.end();
+            tmpDir = null;
+            setTimeout(() => process.exit(0), 100);
+            return;
+        }
+
+        // Unix (Linux/macOS): replace staged files atomically before exit so
+        // process managers (systemd/pm2/supervisord) always restart into the
+        // new version even when systemd cleans up child cgroups on exit.
+        send('replacing', null, 'Replacing files...');
         stopTunnel();
         await flushPendingDb();
-        // Stage on the installation volume and hand replacement, startup verification,
-        // and cleanup to an out-of-process helper on all platforms (Windows, macOS, Linux).
-        // The helper removes the download after this process exits; deleting
-        // tens of thousands of files here would be cut short by the exit.
-        const helper = await stagePortableUpdate(process.cwd(), sourceDir, process.pid, tmpDir);
-        try { await flushPendingDb(); }
-        catch (error) { helper.kill(); throw error; }
-        send('restarting', null, 'Installing and checking the new server. See update.log if restart fails.');
+        await applyUnixPortableUpdate(process.cwd(), sourceDir);
+        await flushPendingDb();
+        const port = Number(process.env.PORT || DEFAULT_PORT);
+        const host = getServerBindHost();
+        let handedOffDownload = false;
+        try {
+            await spawnUnixRestartFallback(process.cwd(), process.pid, { port, host, download: tmpDir });
+            handedOffDownload = true;
+        } catch (fallbackErr) {
+            logger.error('[Update] Unix restart fallback helper failed to start:', fallbackErr);
+        }
+        if (!handedOffDownload && tmpDir) {
+            await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        }
+        send('restarting', 100, 'Update complete. Restarting...');
         res.end();
         tmpDir = null;
         setTimeout(() => process.exit(0), 100);

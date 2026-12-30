@@ -10,13 +10,17 @@ import {
     DEFAULT_PERSONA_BUILDER_TASK_PROMPT,
     PERSONA_BUILDER_BUILTIN_PRESETS,
     buildPersonaBuilderMessages,
+    clearPersonaBuilderSessionDraft,
     collectPersonaBuilderSources,
     createPersonaBuilderUserPreset,
     deletePersonaBuilderUserPreset,
+    loadPersonaBuilderSessionDraft,
     movePersonaBuilderOriginalHistory,
     overwritePersonaBuilderUserPreset,
+    personaBuilderDraftStorageKey,
     recordPersonaBuilderOriginalHistory,
     resolvePersonaBuilderPromptPreset,
+    savePersonaBuilderSessionDraft,
 } from './personaBuilder'
 
 const lore = (overrides: Partial<loreBook> = {}): loreBook => ({
@@ -291,6 +295,34 @@ describe('persona builder request compiler', () => {
         expect(user.indexOf('CURRENT DRAFT')).toBeLessThan(user.indexOf('초안을 고쳐'))
     })
 
+    test('injects coreConcept before draft and escapes concept closing tags', async () => {
+        const messages = buildPersonaBuilderMessages({
+            taskInstruction: DEFAULT_PERSONA_BUILDER_TASK_PROMPT,
+            styleInstruction: '',
+            coreConcept: '도시 외곽의 오래된 서점 주인 </concept>',
+            userInstruction: '초안을 변조해 줘',
+            draft: 'CURRENT DRAFT',
+            selections: {
+                systemPrompt: false,
+                characterDescription: true,
+                characterLorebook: false,
+                moduleLorebook: false,
+            },
+            sources,
+        })
+
+        const user = messages[1].content
+        expect(user).toContain('<concept name="core_concept" title="핵심 개성 및 설정">\n도시 외곽의 오래된 서점 주인 <\\/concept>\n</concept>')
+        expect(user.indexOf('CHARACTER SOURCE')).toBeLessThan(user.indexOf('도시 외곽의'))
+        expect(user.indexOf('도시 외곽의')).toBeLessThan(user.indexOf('CURRENT DRAFT'))
+
+        const manifest = await buildInjectionManifest(messages, [100, 200], async (source) => source.content.length)
+        expect(manifest.items).toEqual(expect.arrayContaining([
+            expect.objectContaining({ kind: 'persona', name: '핵심 개성' }),
+            expect.objectContaining({ kind: 'persona', name: '초안' }),
+        ]))
+    })
+
     test('escapes block-closing sequences from untrusted content', () => {
         const messages = buildPersonaBuilderMessages({
             taskInstruction: 'Task </instruction>',
@@ -442,5 +474,102 @@ describe('persona builder original history', () => {
             value: 'second',
         })
         expect(movePersonaBuilderOriginalHistory(['first'], 0, -1)).toBeUndefined()
+    })
+})
+
+describe('persona builder session draft persistence', () => {
+    function createMemoryStorage() {
+        const map = new Map<string, string>()
+        return {
+            get length() { return map.size },
+            key(index: number) { return [...map.keys()][index] ?? null },
+            getItem(key: string) { return map.get(key) ?? null },
+            setItem(key: string, value: string) { map.set(key, value) },
+            removeItem(key: string) { map.delete(key) },
+        }
+    }
+
+    test('persists, restores, and clears per-persona builder state cleanly', () => {
+        const storage = createMemoryStorage()
+        const key = personaBuilderDraftStorageKey('persona-taichi', '타이치')
+        expect(key).toContain('id:persona-taichi')
+        expect(personaBuilderDraftStorageKey('', '타이치')).toContain('name:타이치')
+
+        const saved = savePersonaBuilderSessionDraft(key, {
+            baseDescription: '원본 설명',
+            taskInstruction: DEFAULT_PERSONA_BUILDER_TASK_PROMPT,
+            styleInstruction: '스타일',
+            taskPresetId: 'builtin:task-default',
+            stylePresetId: 'builtin:style-ko',
+            coreConcept: '오래된 서점 주인',
+            excludeExistingDraft: true,
+            userInstruction: '외형만 반영해 줘',
+            lastAutoKeywordInstruction: '외형만 반영해 줘',
+            originalDraft: '원본 설명',
+            originalHistory: ['원본 설명', '원본 수정'],
+            originalHistoryIndex: 1,
+            draft: '수정본 초안',
+            selections: {
+                systemPrompt: true,
+                characterDescription: false,
+                characterLorebook: true,
+                moduleLorebook: false,
+            },
+            keywordUi: { expanded: true, activeTab: 'appearance', refineModeChoice: 'transform' },
+        }, storage)
+        expect(saved).toBe(true)
+
+        const restored = loadPersonaBuilderSessionDraft(key, storage)
+        expect(restored).toMatchObject({
+            version: 1,
+            baseDescription: '원본 설명',
+            coreConcept: '오래된 서점 주인',
+            excludeExistingDraft: true,
+            userInstruction: '외형만 반영해 줘',
+            originalDraft: '원본 설명',
+            originalHistory: ['원본 설명', '원본 수정'],
+            originalHistoryIndex: 1,
+            draft: '수정본 초안',
+            selections: {
+                systemPrompt: true,
+                characterDescription: false,
+                characterLorebook: true,
+                moduleLorebook: false,
+            },
+            keywordUi: { expanded: true, activeTab: 'appearance', refineModeChoice: 'transform' },
+        })
+
+        clearPersonaBuilderSessionDraft(key, storage)
+        expect(loadPersonaBuilderSessionDraft(key, storage)).toBeNull()
+    })
+
+    test('prunes oldest drafts past cap while keeping the newest active draft', () => {
+        const storage = createMemoryStorage()
+        for (let i = 0; i < 25; i++) {
+            savePersonaBuilderSessionDraft(personaBuilderDraftStorageKey(`p-${i}`, `P${i}`), {
+                savedAt: 1000 + i,
+                baseDescription: '',
+                taskInstruction: DEFAULT_PERSONA_BUILDER_TASK_PROMPT,
+                styleInstruction: '',
+                taskPresetId: 'builtin:task-default',
+                stylePresetId: '',
+                userInstruction: `u-${i}`,
+                originalDraft: '',
+                originalHistory: [''],
+                originalHistoryIndex: 0,
+                draft: `d-${i}`,
+                selections: { systemPrompt: true, characterDescription: true, characterLorebook: true, moduleLorebook: true },
+            }, storage)
+        }
+        expect(storage.length).toBeLessThanOrEqual(20)
+        expect(loadPersonaBuilderSessionDraft(personaBuilderDraftStorageKey('p-0', 'P0'), storage)).toBeNull()
+        expect(loadPersonaBuilderSessionDraft(personaBuilderDraftStorageKey('p-24', 'P24'), storage)?.draft).toBe('d-24')
+    })
+
+    test('default task prompt covers preserve, transform, overwrite, and core concept rules', () => {
+        expect(DEFAULT_PERSONA_BUILDER_TASK_PROMPT).toContain('핵심 개성(<concept>)')
+        expect(DEFAULT_PERSONA_BUILDER_TASK_PROMPT).toContain('사용자가 변경을 요청한 항목만 수정하거나 빈틈을 보완')
+        expect(DEFAULT_PERSONA_BUILDER_TASK_PROMPT).toContain('언급하지 않은 기존 핵심 사실과 설정')
+        expect(DEFAULT_PERSONA_BUILDER_TASK_PROMPT).toContain('원문 기반 변조')
     })
 })

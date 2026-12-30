@@ -103,4 +103,97 @@ describe('retainedChatHtml', () => {
             node.remove()
         }
     })
+
+    test('skips redundant DOM parsing and onRender when formatted HTML is unchanged', async () => {
+        const node = document.createElement('span')
+        let renderCalls = 0
+        const makeUpdate = (html: string) => ({
+            content: Promise.resolve(html),
+            format: (value: string) => value,
+            onRender: () => { renderCalls += 1 },
+        })
+        const action = retainedChatHtml(node, makeUpdate('<div class="panel"><p>Same</p></div>'))
+        await flush()
+        expect(renderCalls).toBe(1)
+
+        const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML')!
+        let parseCount = 0
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+            ...descriptor,
+            set(value: string) {
+                parseCount += 1
+                descriptor.set!.call(this, value)
+            },
+        })
+        try {
+            action.update(makeUpdate('<div class="panel"><p>Same</p></div>'))
+            await flush()
+            expect(parseCount).toBe(0)
+            expect(renderCalls).toBe(1)
+
+            action.update(makeUpdate('<div class="panel"><p>Updated</p></div>'))
+            await flush()
+            expect(parseCount).toBe(1)
+            expect(renderCalls).toBe(2)
+        } finally {
+            Object.defineProperty(Element.prototype, 'innerHTML', descriptor)
+        }
+    })
+
+    test('skips initialPendingHtml on fast renders and shows then replaces it on slow renders', async () => {
+        const fastNode = document.createElement('span')
+        retainedChatHtml(fastNode, {
+            content: Promise.resolve('<p>Fast</p>'),
+            format: (v) => v,
+            onRender: () => {},
+            initialPendingHtml: '<div data-chat-initial-loading>loading</div>',
+            initialPendingDelayMs: 60,
+        })
+        await flush()
+        expect(fastNode.querySelector('[data-chat-initial-loading]')).toBeNull()
+        expect(fastNode.textContent).toBe('Fast')
+
+        let resolveSlow!: (v: string) => void
+        const slowPromise = new Promise<string>((resolve) => { resolveSlow = resolve })
+        let slowRenders = 0
+        const slowNode = document.createElement('span')
+        retainedChatHtml(slowNode, {
+            content: slowPromise,
+            format: (v) => v,
+            onRender: () => { slowRenders += 1 },
+            initialPendingHtml: '<div data-chat-initial-loading>loading</div>',
+            initialPendingDelayMs: 20,
+        })
+        expect(slowNode.querySelector('[data-chat-initial-loading]')).toBeNull()
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        expect(slowNode.querySelector('[data-chat-initial-loading]')).not.toBeNull()
+        expect(slowRenders).toBe(0)
+
+        resolveSlow('<p>Loaded</p>')
+        await flush()
+        expect(slowNode.querySelector('[data-chat-initial-loading]')).toBeNull()
+        expect(slowNode.textContent).toBe('Loaded')
+        expect(slowRenders).toBe(1)
+    })
+
+    test('preserves scroll position via scroll-event tracking on large DOMs without scanning every descendant', async () => {
+        const node = document.createElement('span')
+        const filler = Array.from({ length: 520 }, (_, i) => `<span>${i}</span>`).join('')
+        const makeHtml = (label: string) => `<div class="panel"><div class="body"><p>${label}</p></div><div class="filler">${filler}</div></div>`
+        const action = retainedChatHtml(node, render(makeHtml('v1')))
+        await flush()
+
+        const body = node.querySelector<HTMLElement>('.body')!
+        body.scrollTop = 180
+        body.scrollLeft = 12
+        body.dispatchEvent(new Event('scroll'))
+
+        action.update(render(makeHtml('v2')))
+        await flush()
+
+        expect(node.querySelector('.body')).toBe(body)
+        expect(body.scrollTop).toBe(180)
+        expect(body.scrollLeft).toBe(12)
+        action.destroy()
+    })
 })

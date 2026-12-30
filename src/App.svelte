@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openModelPresetList, openModelProfileBrowser, openPersonaList, openPersonaManager, personaSelectCallback, openHypaV3PresetList, openThemePresetList, MobileGUI, loadedStore, alertStore, LoadingStatusState, popupStore, popUpEditorStore, promptAssistantOpen, characterAssistantOpen, readerBoardOpen } from './ts/stores.svelte';
+    import { DynamicGUI, settingsOpen, sideBarStore, openPresetList, openModelPresetList, openModelProfileBrowser, openPersonaList, openPersonaManager, personaSelectCallback, openHypaV3PresetList, openThemePresetList, MobileGUI, loadedStore, alertStore, LoadingStatusState, popupStore, popUpEditorStore, onboardingModalStore, promptAssistantOpen, characterAssistantOpen, readerBoardOpen } from './ts/stores.svelte';
     import Sidebar from './lib/SideBars/Sidebar.svelte';
     // easy-mode: Eden-style home/work/chat shell (src/lib/EasyMode)
     import EasyModeShell from './lib/EasyMode/EasyModeShell.svelte';
@@ -44,6 +44,7 @@
     import HypaV3Progress from './lib/Others/HypaV3Progress.svelte';
     import PluginAlertModal from './lib/Others/PluginAlertModal.svelte';
     import PopupEditor from './lib/Others/PopupEditor.svelte';
+    import OnboardingModal from './lib/Others/OnboardingModal.svelte';
     import UpdatePopup from './lib/Others/UpdatePopup.svelte';
     import BootBackupPrompt from './lib/Others/BootBackupPrompt.svelte';
     import PopupList from './lib/UI/PopupList.svelte';
@@ -278,10 +279,12 @@
                 class="mb-5 text-sm font-semibold tracking-[0.18em] text-textcolor2"
             >v{nodeOnlyVer}</span>
             <div class="flex flex-row items-center">
-                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                </svg>
+                {#if !LoadingStatusState.error}
+                    <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-textcolor" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                {/if}
                 <span role="status" aria-live="polite">{LoadingStatusState.text || language.startupLoading.starting}</span>
             </div>
 
@@ -290,6 +293,16 @@
             {/if}
             {#if LoadingStatusState.checksumMismatch}
                 <StartupChecksumPanel mismatch={LoadingStatusState.checksumMismatch} />
+            {:else if LoadingStatusState.error}
+                <div class="mt-4 flex flex-col items-center gap-2 max-w-[90vw] text-center">
+                    <p class="text-xs text-textcolor2">{language.startupLoading.retryHint}</p>
+                    <button
+                        type="button"
+                        data-startup-retry
+                        class="rounded-md border border-darkborderc bg-bgcolor px-4 py-2 text-sm text-textcolor hover:bg-selected transition-colors cursor-pointer"
+                        onclick={() => location.reload()}
+                    >{language.startupLoading.retryButton}</button>
+                </div>
             {/if}
         </div>
     {:else if $settingsOpen}
@@ -387,6 +400,9 @@
     {/if}
     {#if popUpEditorStore.open}
         <PopupEditor />
+    {/if}
+    {#if onboardingModalStore.open}
+        <OnboardingModal />
     {/if}
     {#if assetViewerStore.open}
         <AssetViewer />

@@ -379,12 +379,27 @@ describe('bounded scripting engine lifecycle', () => {
   })
 
   test('evicts and disposes least-recently-used modes beyond the fixed cache cap', async () => {
-    const { runScripted } = await loadScriptings()
-    for (let index = 0; index < 9; index += 1) {
+    const { runScripted, MAX_SCRIPTING_ENGINES, buildTriggerEngineKey } = await loadScriptings()
+    for (let index = 0; index < MAX_SCRIPTING_ENGINES + 1; index += 1) {
       await runScripted(`-- ${index}`, { mode: `mode-${index}`, chat: { message: [] } as never })
     }
     expect(wasm.engines[0].global.closed).toBe(true)
-    expect(wasm.engines.filter((engine) => !engine.global.closed)).toHaveLength(8)
+    expect(wasm.engines.filter((engine) => !engine.global.closed)).toHaveLength(MAX_SCRIPTING_ENGINES)
+
+    // Display modes share one lane and action modes share another lane per script slot.
+    expect(buildTriggerEngineKey('editDisplay', { moduleId: 'm1' }, 0))
+      .toBe(buildTriggerEngineKey('display', { moduleId: 'm1' }, 0))
+    expect(buildTriggerEngineKey('editOutput', { moduleId: 'm1' }, 0))
+      .toBe(buildTriggerEngineKey('output', { moduleId: 'm1' }, 0))
+    expect(buildTriggerEngineKey('editDisplay', { moduleId: 'm1' }, 0))
+      .not.toBe(buildTriggerEngineKey('editOutput', { moduleId: 'm1' }, 0))
+    // Low-level action triggers keep a separate engine key from standard listenEdit runs
+    // so alternating editOutput (lowLevelAccess=false) and onButtonClick (lowLevelAccess=true)
+    // never destroys and recompiles the Lua VM on every turn.
+    expect(buildTriggerEngineKey('editOutput', {}, 0, false))
+      .not.toBe(buildTriggerEngineKey('onButtonClick', {}, 0, true))
+    expect(buildTriggerEngineKey('onOutput', {}, 0, true))
+      .toBe(buildTriggerEngineKey('onButtonClick', {}, 0, true))
   })
 
   test('provides an explicit reset that disposes every cached runtime', async () => {

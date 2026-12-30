@@ -108,5 +108,20 @@ describe('searchSettings — relocated and consolidated settings', () => {
 
         const heightHits = searchSettings('heightMode', ctx)
         expect(heightHits.some((result) => result.route === SettingsRoute.Display && result.subTab === 2)).toBe(true)
+
+        const newChatNameHits = searchSettings('새 채팅 이름', ctx)
+        expect(newChatNameHits.some((result) =>
+            result.route === SettingsRoute.Accessibility
+            && result.subTab === 3
+            && result.itemId === 'acc.newChatNameMode',
+        )).toBe(true)
+    })
+
+    test('indexes advanced BardWiki and custom memory budget settings even in simple view', () => {
+        const styleHits = searchSettings('Canonical writing style', ctx)
+        expect(styleHits.some((result) => result.itemId === 'risubard.common.canonicalWritingStyle' && result.revealWikiAdvanced)).toBe(true)
+
+        const budgetHits = searchSettings('Wiki inquiry token target', ctx)
+        expect(budgetHits.some((result) => result.itemId === 'risubard.chat.inquiryTargetTokenBudget' && result.revealMemoryBudgetCustom)).toBe(true)
     })
 })

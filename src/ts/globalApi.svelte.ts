@@ -17,6 +17,7 @@ import { decodeRisuSave, encodeRisuSaveLegacy, findDangerousChatOps, RisuSaveEnc
 import { isHydrating, saveChatToServer, ensureChatHydrated, chatToStub, classifyChat, convertStubsToPlaceholders } from "./storage/chatStorage";
 import { AutoStorage } from "./storage/autoStorage";
 import { ConflictError, type PersistWarning } from "./storage/nodeStorage";
+import type { DestructiveWriteConfirmation } from "./storage/canonicalConflict";
 import { supportsPatchSync } from "./platform";
 import { updateAnimationSpeed } from "./gui/animation";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
@@ -40,7 +41,7 @@ import { collectDatabaseAssetReferences } from './storage/assetRefs'
 import { claimSaveDbRuntime } from './storage/saveDbRuntime'
 import { createCanonicalSaveConflict } from './storage/canonicalSaveConflict'
 import { createSessionHandoff } from './storage/sessionHandoff'
-import { hasDisplayNameCollision } from './displayName'
+import { createIncrementedCopyDisplayName, hasDisplayNameCollision } from './displayName'
 import { applyLiveFileSnapshot, createLiveFileRefresh, createLiveFileSignalRefresh, type LiveFileConflict, type LiveChatMetadataBaseline, type LiveFileSnapshot } from './storage/liveFileSync'
 import { requestExternalChangeDecision, closeExternalChangeReview, dismissExternalChangeReview, externalChangeReview } from './storage/externalChangeReview.svelte'
 import { reloadWithoutUnloadPrompt } from '../preload'
@@ -57,38 +58,33 @@ let applyLiveSnapshotImpl: ((snapshot: LiveFileSnapshot, etag: string | null | u
 // Keep recovery available even when browser storage is full or unavailable.
 export const liveFileConflictRecovery: { time: string, conflicts: LiveFileConflict[] }[] = []
 
-export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer | string) {
-    if (typeof (dat) === 'string') {
-        // The browser Buffer polyfill collects UTF-8 bytes in a JS array, which
-        // throws "Invalid array length" past ~100 MB (large chat exports on phones).
-        dat = new TextEncoder().encode(dat)
-    }
-    const data = new Uint8Array(dat)
-    const downloadURL = (data: string, fileName: string) => {
-        const a = document.createElement('a')
-        a.href = data
-        a.download = fileName
-        document.body.appendChild(a)
-        a.style.display = 'none'
-        a.click()
-        a.remove()
-    }
+import { downloadFile } from './downloadFile'
+export { downloadFile }
 
-    const blob = new Blob([data], { type: 'application/octet-stream' })
-    const url = URL.createObjectURL(blob)
+const swFileSrcCache = new Map<string, string | Promise<string>>()
+const dataUrlFileCache = new Map<string, string | Promise<string>>()
+const nodeFileSrcCache = new Map<string, string>()
 
-    downloadURL(url, name)
-
-    setTimeout(() => {
-        URL.revokeObjectURL(url)
-    }, 10000)
+export function clearFileSrcCaches() {
+    swFileSrcCache.clear()
+    dataUrlFileCache.clear()
+    nodeFileSrcCache.clear()
 }
 
-let fileCache: {
-    origin: string[], res: (Uint8Array | 'loading' | 'done')[]
-} = {
-    origin: [],
-    res: []
+/**
+ * Synchronous URL lookup for Node server mode (`__NODE__`).
+ * Returns null in non-Node environments where async storage/SW lookup is required.
+ */
+export function getFileSrcSync(loc: string): string | null {
+    if (!(globalThis as any).__NODE__) {
+        return null
+    }
+    let cached = nodeFileSrcCache.get(loc)
+    if (cached === undefined) {
+        cached = `/api/asset/${Buffer.from(loc, 'utf-8').toString('hex')}`
+        nodeFileSrcCache.set(loc, cached)
+    }
+    return cached
 }
 
 let pathCache: { [key: string]: string } = {}
@@ -129,67 +125,56 @@ export async function getFileSrc(loc: string) {
     // NodeOnly: return a direct server URL instead of fetching + base64-encoding.
     // The browser will cache the response using HTTP Cache-Control headers,
     // so repeated renders (sidebar, chat) cost zero network after first load.
-    if ((globalThis as any).__NODE__) {
-        return `/api/asset/${Buffer.from(loc, 'utf-8').toString('hex')}`
+    const syncSrc = getFileSrcSync(loc)
+    if (syncSrc !== null) {
+        return syncSrc
     }
     try {
         if (usingSw) {
+            const cached = swFileSrcCache.get(loc)
+            if (cached !== undefined) {
+                return await cached
+            }
             const encoded = Buffer.from(loc, 'utf-8').toString('hex')
-            let ind = fileCache.origin.indexOf(loc)
-            if (ind === -1) {
-                ind = fileCache.origin.length
-                fileCache.origin.push(loc)
-                fileCache.res.push('loading')
+            const pending = (async () => {
                 try {
                     const hasCache: boolean = (await (await fetch("/sw/check/" + encoded)).json()).able
-                    if (hasCache) {
-                        fileCache.res[ind] = 'done'
-                        return "/sw/img/" + encoded
-                    }
-                    else {
+                    if (!hasCache) {
                         const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
                         await fetch("/sw/register/" + encoded, {
                             method: "POST",
                             body: f as any
                         })
-                        fileCache.res[ind] = 'done'
-                        await sleep(10)
                     }
-                    return "/sw/img/" + encoded
+                    const url = "/sw/img/" + encoded
+                    swFileSrcCache.set(loc, url)
+                    return url
                 } catch (error) {
-
+                    swFileSrcCache.delete(loc)
+                    throw error
                 }
-            }
-            else {
-                const f = fileCache.res[ind]
-                if (f === 'loading') {
-                    while (fileCache.res[ind] === 'loading') {
-                        await sleep(10)
-                    }
-                }
-                return "/sw/img/" + encoded
-            }
+            })()
+            swFileSrcCache.set(loc, pending)
+            return await pending
         }
         else {
-            let ind = fileCache.origin.indexOf(loc)
-            if (ind === -1) {
-                ind = fileCache.origin.length
-                fileCache.origin.push(loc)
-                fileCache.res.push('loading')
-                const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
-                fileCache.res[ind] = f
-                return `data:image/png;base64,${Buffer.from(f).toString('base64')}`
+            const cached = dataUrlFileCache.get(loc)
+            if (cached !== undefined) {
+                return await cached
             }
-            else {
-                const f = fileCache.res[ind]
-                if (f === 'loading') {
-                    while (fileCache.res[ind] === 'loading') {
-                        await sleep(10)
-                    }
-                    return `data:image/png;base64,${Buffer.from(fileCache.res[ind]).toString('base64')}`
+            const pending = (async () => {
+                try {
+                    const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
+                    const dataUrl = `data:image/png;base64,${Buffer.from(f).toString('base64')}`
+                    dataUrlFileCache.set(loc, dataUrl)
+                    return dataUrl
+                } catch (error) {
+                    dataUrlFileCache.delete(loc)
+                    throw error
                 }
-                return `data:image/png;base64,${Buffer.from(f).toString('base64')}`
-            }
+            })()
+            dataUrlFileCache.set(loc, pending)
+            return await pending
         }
     } catch (error) {
         console.error(error)
@@ -723,6 +708,56 @@ export async function saveDb() {
     // Files edited outside RisuBard while this tab holds state: show the
     // differences and apply the user's decision before any save continues.
     // Called while owning saveInFlight.
+    function formatDestructiveChangeDetail(confirmation: DestructiveWriteConfirmation): string {
+        const { before, after } = confirmation.change
+        const lines: string[] = [language.destructiveWriteConfirmIntro, '']
+        if (before.characterCount !== after.characterCount) {
+            lines.push(language.destructiveWriteCountDiff(language.destructiveWriteCharacters, before.characterCount, after.characterCount))
+        }
+        if (before.chatCount !== after.chatCount) {
+            lines.push(language.destructiveWriteCountDiff(language.destructiveWriteChats, before.chatCount, after.chatCount))
+        }
+        const collectionLabels: [keyof typeof before.collections, string][] = [
+            ['botPresets', language.destructiveWritePresets],
+            ['modules', language.destructiveWriteModules],
+            ['personas', language.destructiveWritePersonas],
+            ['loreBook', language.destructiveWriteLorebooks],
+        ]
+        for (const [key, label] of collectionLabels) {
+            if (before.collections[key] !== after.collections[key]) {
+                lines.push(language.destructiveWriteCountDiff(label, before.collections[key], after.collections[key]))
+            }
+        }
+        lines.push('', language.destructiveWriteConfirmHint)
+        return lines.join('\n')
+    }
+
+    async function confirmDestructiveDatabaseWrite(confirmation: DestructiveWriteConfirmation): Promise<'confirm' | 'reload' | 'cancel'> {
+        const choice = await alertConfirmMulti(
+            language.destructiveWriteConfirmTitle,
+            [
+                { label: language.destructiveWriteKeepServer, variant: 'primary' },
+                { label: language.destructiveWriteContinueSave, variant: 'destructive' },
+            ],
+            formatDestructiveChangeDetail(confirmation),
+        )
+        if (choice === 0) return 'reload'
+        if (choice === 1) return 'confirm'
+        return 'cancel'
+    }
+
+    async function handleEmptyDatabaseRejected(): Promise<void> {
+        gotChannel = true
+        const choice = await alertConfirmMulti(
+            language.emptyDatabaseBlockedTitle,
+            [{ label: language.destructiveWriteKeepServer, variant: 'primary' }],
+            language.emptyDatabaseBlockedDetail,
+        )
+        if (choice === 0) {
+            reloadWithoutUnloadPrompt()
+        }
+    }
+
     async function reviewExternalChanges() {
         let pending = await forageStorage.getExternalChanges()
         while (pending) {
@@ -1697,7 +1732,32 @@ export async function saveDb() {
                 }
                 // Leave saved=false so the full-write path below kicks in.
             } else {
-                const patchResult = await forageStorage.patchItem('database/database.bin', patchData)
+                let patchResult = await forageStorage.patchItem('database/database.bin', patchData)
+                if (patchResult.emptyDatabaseRejected) {
+                    await handleEmptyDatabaseRejected()
+                    return 'noop'
+                }
+                if (patchResult.destructiveConfirmation) {
+                    const decision = await confirmDestructiveDatabaseWrite(patchResult.destructiveConfirmation)
+                    if (decision === 'reload') {
+                        gotChannel = true
+                        reloadWithoutUnloadPrompt()
+                        return 'noop'
+                    }
+                    if (decision === 'cancel') {
+                        return 'noop'
+                    }
+                    patchResult = await forageStorage.patchItem('database/database.bin', patchData, {
+                        confirmDestructiveToken: patchResult.destructiveConfirmation.confirmationToken,
+                    })
+                    if (patchResult.emptyDatabaseRejected) {
+                        await handleEmptyDatabaseRejected()
+                        return 'noop'
+                    }
+                    if (patchResult.destructiveConfirmation) {
+                        return 'noop'
+                    }
+                }
                 if (patchResult.externalEditMode) {
                     externalEditMode.active = true
                     return 'noop'
@@ -1771,6 +1831,32 @@ export async function saveDb() {
                 await forageStorage.setItem('database/database.bin', dbData, currentEtag ?? undefined)
             } catch (conflictErr) {
                 if (conflictErr instanceof ConflictError) {
+                    if (conflictErr.emptyDatabaseRejected) {
+                        await handleEmptyDatabaseRejected()
+                        return 'noop'
+                    }
+                    if (conflictErr.destructiveConfirmation) {
+                        const decision = await confirmDestructiveDatabaseWrite(conflictErr.destructiveConfirmation)
+                        if (decision === 'reload') {
+                            gotChannel = true
+                            reloadWithoutUnloadPrompt()
+                            return 'noop'
+                        }
+                        if (decision === 'cancel') {
+                            return 'noop'
+                        }
+                        const confirmedEtag = conflictErr.currentEtag ?? forageStorage.getDbEtag()
+                        await forageStorage.setItem('database/database.bin', dbData, confirmedEtag ?? undefined, {
+                            confirmDestructiveToken: conflictErr.destructiveConfirmation.confirmationToken,
+                        })
+                        if (supportsPatchSync) {
+                            const decodedDb = await decodeRisuSave(dbData)
+                            await patcher.init(decodedDb)
+                        }
+                        updateKnownChatsAfterSuccessfulSave(db, toSave)
+                        if (supportsPatchSync) acknowledgedDb = patcher.structuralSnapshot()
+                        return 'saved'
+                    }
                     if (conflictErr.externalEditMode) {
                         externalEditMode.active = true
                         return 'noop'
@@ -3534,12 +3620,16 @@ export function changeChatTo(IdOrIndex: string | number) {
     ReloadGUIPointer.set(Math.random())
 }
 
-export function createChatCopyName(originalName: string,type:'Copy'|'Branch'): string {
+export function createChatCopyName(originalName: string, type: 'Copy' | 'Branch'): string {
+    const char = getCurrentCharacter()
+    const existing = char?.chats ?? []
+    if (type === 'Copy') {
+        return createIncrementedCopyDisplayName(originalName, existing)
+    }
     let name = originalName.replaceAll(/\(((Copy|Branch)( \d+)?)\)$/g, '').trim()
     let copyIndex = 1
     let newName = `${name} (${type})`
-    const char = getCurrentCharacter()
-    while (hasDisplayNameCollision(newName, char.chats)) {
+    while (hasDisplayNameCollision(newName, existing)) {
         copyIndex++
         newName = `${name} (${type} ${copyIndex})`
     }

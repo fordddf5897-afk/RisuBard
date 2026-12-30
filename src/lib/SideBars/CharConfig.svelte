@@ -16,9 +16,9 @@
     import Help from "../Others/Help.svelte";
     import { exportChar } from "src/ts/characterCards";
     import { getElevenTTSVoices, getWebSpeechTTSVoices, getVOICEVOXVoices, oaiVoices, getNovelAIVoices } from "src/ts/process/tts";
-    import { getFileSrc, assetFolderScan, scanCharacterAssetFolder, changeChatTo, requestImmediateSave, trackChatForSave } from "src/ts/globalApi.svelte";
-    import { ensureChatHydrated } from "src/ts/storage/chatStorage";
-    import { mergeCharacterChats } from "src/ts/risubard/chatMerge";
+    import { getFileSrc, assetFolderScan, scanCharacterAssetFolder } from "src/ts/globalApi.svelte";
+    import { invalidateAssetsCache } from "src/ts/parser/parser.svelte";
+    import { loadCharacterChatForMerge, mergeAndSaveCharacterChats } from "src/ts/risubard/chatListActions";
     import { doingChat, isAnyGenerating } from "src/ts/process/generationState";
     import { isWikiGenerating } from "src/ts/risubard/wikiGenerationState";
     import ChatMergeDialog from "./ChatMergeDialog.svelte";
@@ -38,6 +38,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     import OptionInput from "../UI/GUI/OptionInput.svelte";
     import RegexList from "./Scripts/RegexList.svelte";
     import TriggerList from "./Scripts/TriggerList.svelte";
+    import OnboardingEditor from "./OnboardingEditor.svelte";
     import CheckInput from "../UI/GUI/CheckInput.svelte";
     import { updateInlayScreen } from "src/ts/process/inlayScreen";
     import { registerOnnxModel } from "src/ts/process/transformers";
@@ -58,6 +59,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     let { subMenuOverride }: Props = $props()
     let activeSubMenu = $derived(subMenuOverride ?? $CharConfigSubMenu)
     let currentCharacter = $derived(DBState.db.characters[$selectedCharID])
+    let licensed = $derived(currentCharacter?.type === 'character' ? (currentCharacter as character).license : '')
 
     function commitCharacterName(): void {
         const character = DBState.db.characters[$selectedCharID]
@@ -73,41 +75,15 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     let pkgIncludeInlays = $state(false)
     let mergeOpen = $state(false)
 
-    async function loadMergeChat(id: string): Promise<Chat> {
-        const target = DBState.db.characters[$selectedCharID]
-        if (!target) throw new Error('캐릭터 정보를 불러오지 못했습니다.')
-        const index = target.chats.findIndex(chat => chat.id === id)
-        const chat = await ensureChatHydrated(target.chats, index, target.chaId)
-        if (!chat || chat._placeholder) throw new Error('챗 데이터를 불러오지 못했습니다.')
-        return $state.snapshot(chat)
+    function loadMergeChat(id: string): Promise<Chat> {
+        return loadCharacterChatForMerge(DBState.db.characters[$selectedCharID] as character | undefined, id, (chat) => $state.snapshot(chat))
     }
 
-    async function mergeChats(ids: string[], name: string): Promise<void> {
-        const targetCharacter = DBState.db.characters[$selectedCharID]
-        if (!targetCharacter || targetCharacter.type !== 'character') return
-        const existingChatIds = new Set(targetCharacter.chats.map(chat => chat.id))
-        const merged = await mergeCharacterChats(targetCharacter, ids, name, {
-            hydrate: async (id) => {
-                if ($doingChat || $isAnyGenerating || $isWikiGenerating) {
-                    throw new Error('진행 중인 생성 작업이 끝난 뒤 병합해 주세요.')
-                }
-                const index = targetCharacter.chats.findIndex(chat => chat.id === id)
-                return ensureChatHydrated(targetCharacter.chats, index, targetCharacter.chaId)
-            },
+    function mergeChats(ids: string[], name: string): Promise<void> {
+        return mergeAndSaveCharacterChats(DBState.db.characters[$selectedCharID] as character | undefined, ids, name, {
+            isBusy: () => $doingChat || $isAnyGenerating || $isWikiGenerating,
             snapshot: (chat) => $state.snapshot(chat),
-            save: async () => {
-                for (const chat of targetCharacter.chats) {
-                    if (chat.id && !existingChatIds.has(chat.id)) trackChatForSave(targetCharacter.chaId, chat.id)
-                }
-                const pending = requestImmediateSave({ flushServer: true, rejectOnFailure: true })
-                if (!pending) throw new Error('저장 기능이 아직 준비되지 않았습니다. 잠시 후 다시 시도해 주세요.')
-                await pending
-            },
         })
-        if (DBState.db.characters[$selectedCharID]?.chaId === targetCharacter.chaId) {
-            changeChatTo(merged.id!)
-        }
-        notifySuccess('합본 챗을 만들었습니다. Memory Wiki에서 위키 리부트를 실행해 주세요.')
     }
     let viewSubMenu = $state(0)
     $effect(() => {
@@ -131,6 +107,13 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     // invalidated the moment the input changes, not 400ms later when the timer
     // fires. Tokenizing is heavy (full CBS parse + encode), so it stays debounced
     // off the keystroke path.
+    const cancelTokenizeField = (timerRef: { t: ReturnType<typeof setTimeout> | null, seq: number }) => {
+        timerRef.seq += 1
+        if (timerRef.t) {
+            clearTimeout(timerRef.t)
+            timerRef.t = null
+        }
+    }
     const tokenizeField = (
         getValue: () => string,
         apply: (n: number) => void,
@@ -140,6 +123,7 @@ import ShButton from "../UI/GUI/ShButton.svelte";
         const seq = ++timerRef.seq
         if (timerRef.t) clearTimeout(timerRef.t)
         timerRef.t = setTimeout(() => {
+            timerRef.t = null
             tokenizeAccurate(value).then(n => { if (seq === timerRef.seq) apply(n) })
         }, 400)
     }
@@ -148,21 +132,39 @@ import ShButton from "../UI/GUI/ShButton.svelte";
     const localNoteTok = { t: null as ReturnType<typeof setTimeout> | null, seq: 0 }
     $effect.pre(() => {
         if (!currentCharacter) return
+        if (activeSubMenu !== 0 || licensed === 'private') {
+            cancelTokenizeField(descTok)
+            return
+        }
         tokenizeField(() => (currentCharacter as character).desc ?? '', n => tokens.desc = n, descTok)
+        return () => cancelTokenizeField(descTok)
     });
     $effect.pre(() => {
         if (!currentCharacter) return
+        if (activeSubMenu !== 0 || licensed === 'private') {
+            cancelTokenizeField(firstMsgTok)
+            return
+        }
         tokenizeField(() => currentCharacter.firstMessage ?? '', n => tokens.firstMsg = n, firstMsgTok)
+        return () => cancelTokenizeField(firstMsgTok)
     });
     $effect.pre(() => {
         if (!currentCharacter) return
-        tokenizeField(() => currentCharacter.chats[currentCharacter.chatPage].note ?? '', n => tokens.localNote = n, localNoteTok)
+        if (activeSubMenu !== 0) {
+            cancelTokenizeField(localNoteTok)
+            return
+        }
+        tokenizeField(() => currentCharacter.chats[currentCharacter.chatPage]?.note ?? '', n => tokens.localNote = n, localNoteTok)
+        return () => cancelTokenizeField(localNoteTok)
     });
 
 
-    let assetFileExtensions:string[] = $state([])
-    let assetFilePath:string[] = $state([])
-    let licensed = $state('')
+    const charAssetPageSize = 24
+    let visibleAssetCount = $state(charAssetPageSize)
+    let lastAssetCharId = ''
+    let assetFileExtensions:Record<string, string> = $state({})
+    let assetFilePath:Record<string, string> = $state({})
+    const loadingAssetPreviews = new Set<string>()
 
     // Character Assistant links: reveal a field or an alternate greeting once
     // its tab has rendered, then take the request so the assistant knows.
@@ -200,26 +202,69 @@ import ShButton from "../UI/GUI/ShButton.svelte";
 
     $effect.pre(() => {
         if (!currentCharacter) return
-        if(currentCharacter.type ==='character' && DBState.db.useAdditionalAssetsPreview){
-            const additionalAssets = (currentCharacter as character).additionalAssets
-            if(additionalAssets){
-                for(let i = 0; i < additionalAssets.length; i++){
-                    if(additionalAssets[i].length > 2 && additionalAssets[i][2]) {
-                        assetFileExtensions[i] = additionalAssets[i][2]
-                    } else
-                        assetFileExtensions[i] = additionalAssets[i][1].split('.').pop()
-                    getFileSrc(additionalAssets[i][1]).then((filePath) => {
-                        assetFilePath[i] = filePath
-                    })
-                }
+        const nextChaId = currentCharacter.chaId ?? ''
+        if (nextChaId !== lastAssetCharId) {
+            lastAssetCharId = nextChaId
+            visibleAssetCount = charAssetPageSize
+            assetFilePath = {}
+            assetFileExtensions = {}
+            loadingAssetPreviews.clear()
+        }
+        if (activeSubMenu !== 1 || viewSubMenu !== 2 || !DBState.db.useAdditionalAssetsPreview) {
+            return
+        }
+        if (currentCharacter.type !== 'character') {
+            return
+        }
+        const additionalAssets = (currentCharacter as character).additionalAssets
+        if (!additionalAssets || additionalAssets.length === 0) {
+            return
+        }
+        const visibleAssets = additionalAssets.slice(0, visibleAssetCount)
+        const pendingKeys: string[] = []
+        const nextExts: Record<string, string> = {}
+        let hasNewExts = false
+        for (let i = 0; i < visibleAssets.length; i++) {
+            const asset = visibleAssets[i]
+            const assetKey = asset?.[1]
+            if (!assetKey || assetFilePath[assetKey] || loadingAssetPreviews.has(assetKey)) {
+                continue
             }
+            const ext = (asset.length > 2 && asset[2]) ? asset[2] : (assetKey.split('.').pop() || '')
+            if (assetFileExtensions[assetKey] !== ext) {
+                nextExts[assetKey] = ext
+                hasNewExts = true
+            }
+            loadingAssetPreviews.add(assetKey)
+            pendingKeys.push(assetKey)
+        }
+        if (hasNewExts) {
+            assetFileExtensions = { ...assetFileExtensions, ...nextExts }
+        }
+        if (pendingKeys.length > 0) {
+            const targetCharId = nextChaId
+            void Promise.all(
+                pendingKeys.map(async (assetKey) => {
+                    try {
+                        const filePath = await getFileSrc(assetKey)
+                        return [assetKey, filePath] as const
+                    } finally {
+                        loadingAssetPreviews.delete(assetKey)
+                    }
+                })
+            ).then((entries) => {
+                if (lastAssetCharId !== targetCharId) return
+                const updates: Record<string, string> = {}
+                for (const [assetKey, filePath] of entries) {
+                    if (filePath) updates[assetKey] = filePath
+                }
+                if (Object.keys(updates).length > 0) {
+                    assetFilePath = { ...assetFilePath, ...updates }
+                }
+            })
         }
     });
 
-    $effect.pre(() => {
-        if (!currentCharacter) return
-        licensed = (currentCharacter.type === 'character') ? (currentCharacter as character).license : ''
-    });
     $effect.pre(() => {
         if (!currentCharacter) return
         if (currentCharacter.ttsMode === 'novelai' && (currentCharacter as character).naittsConfig === undefined) {
@@ -728,8 +773,10 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                                         const extension = name.split('.').pop().toLowerCase()
                                         const imgp = await saveAsset(img,'', extension)
                                         DBState.db.characters[$selectedCharID].additionalAssets.push([name, imgp, extension])
-                                        DBState.db.characters[$selectedCharID].additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets
                                     }
+                                    const charRef = DBState.db.characters[$selectedCharID]
+                                    charRef.additionalAssets = charRef.additionalAssets.slice()
+                                    invalidateAssetsCache(charRef.additionalAssets, `char:${charRef.chaId}`)
                                 }
                             }}>
                                 <PlusIcon />
@@ -741,29 +788,49 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                             <td class="text-textcolor2"> No Assets</td>
                         </tr>
                     {:else}
-                        {#each DBState.db.characters[$selectedCharID].additionalAssets as assets, i}
+                        {#each DBState.db.characters[$selectedCharID].additionalAssets.slice(0, visibleAssetCount) as assets, i}
                             <tr>
                                 <td class="font-medium truncate">
-                                    {#if assetFilePath[i] && DBState.db.useAdditionalAssetsPreview}
-                                        {#if assetFileExtensions[i] === 'mp4'}
+                                    {#if assetFilePath[assets[1]] && DBState.db.useAdditionalAssetsPreview}
+                                        {#if assetFileExtensions[assets[1]] === 'mp4'}
                                         <!-- svelte-ignore a11y_media_has_caption -->
-                                            <video controls class="mt-2 px-2 w-full m-1 rounded-md"><source src={assetFilePath[i]} type="video/mp4"></video>
-                                        {:else if assetFileExtensions[i] === 'mp3'}
-                                            <audio controls class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={assetFilePath[i]} type="audio/mpeg"></audio>
-                                        {:else if ['png', 'webp', 'jpeg', 'jpg', 'gif'].includes(assetFileExtensions[i])}
-                                            <img use:preview={assetFilePath[i]} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
+                                            <video controls preload="metadata" class="mt-2 px-2 w-full m-1 rounded-md"><source src={assetFilePath[assets[1]]} type="video/mp4"></video>
+                                        {:else if assetFileExtensions[assets[1]] === 'mp3'}
+                                            <audio controls preload="metadata" class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={assetFilePath[assets[1]]} type="audio/mpeg"></audio>
+                                        {:else if ['png', 'webp', 'jpeg', 'jpg', 'gif'].includes(assetFileExtensions[assets[1]])}
+                                            <img loading="lazy" use:preview={assetFilePath[assets[1]]} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
                                         {/if}
                                     {/if}
-                                    <ShInput className="mb-4" autocomplete="off" bind:value={DBState.db.characters[$selectedCharID].additionalAssets[i][0]} placeholder="..." />
+                                    <ShInput
+                                        className="mb-4"
+                                        autocomplete="off"
+                                        bind:value={DBState.db.characters[$selectedCharID].additionalAssets[i][0]}
+                                        oninput={() => {
+                                            const charRef = DBState.db.characters[$selectedCharID]
+                                            if (charRef?.type === 'character') {
+                                                invalidateAssetsCache(charRef.additionalAssets, `char:${charRef.chaId}`)
+                                            }
+                                        }}
+                                        onchange={() => {
+                                            const charRef = DBState.db.characters[$selectedCharID]
+                                            if (charRef?.type === 'character' && Array.isArray(charRef.additionalAssets)) {
+                                                charRef.additionalAssets = charRef.additionalAssets.slice()
+                                                invalidateAssetsCache(charRef.additionalAssets, `char:${charRef.chaId}`)
+                                            }
+                                        }}
+                                        placeholder="..."
+                                    />
                                 </td>
                                 
                                 <th class="font-medium cursor-pointer w-10">
                                     <button class="hover:text-draculared" onclick={() => {
                                         if(DBState.db.characters[$selectedCharID].type === 'character'){
-                                            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].fmIndex = -1
-                                            let additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets
+                                            const charRef = DBState.db.characters[$selectedCharID]
+                                            charRef.chats[charRef.chatPage].fmIndex = -1
+                                            let additionalAssets = charRef.additionalAssets
                                             additionalAssets.splice(i, 1)
-                                            DBState.db.characters[$selectedCharID].additionalAssets = additionalAssets
+                                            charRef.additionalAssets = additionalAssets.slice()
+                                            invalidateAssetsCache(charRef.additionalAssets, `char:${charRef.chaId}`)
                                         }
                                     }}>
                                         <TrashIcon />
@@ -791,6 +858,15 @@ import ShButton from "../UI/GUI/ShButton.svelte";
                     {/if}
                 </tbody>
                 </table>
+                {#if DBState.db.characters[$selectedCharID].additionalAssets && visibleAssetCount < DBState.db.characters[$selectedCharID].additionalAssets.length}
+                    <ShButton
+                        variant="outline"
+                        className="w-full mt-2"
+                        onclick={() => { visibleAssetCount += charAssetPageSize }}
+                    >
+                        {language.loadMore} ({Math.min(visibleAssetCount, DBState.db.characters[$selectedCharID].additionalAssets.length)} / {DBState.db.characters[$selectedCharID].additionalAssets.length})
+                    </ShButton>
+                {/if}
             </div>
     {/if}
 {:else if activeSubMenu === 3}
@@ -837,6 +913,8 @@ import ShButton from "../UI/GUI/ShButton.svelte";
 
         <span data-char-field="trigger" class="text-textcolor mt-4">{language.triggerScript} <Help key="triggerScript"/></span>
         <TriggerList bind:value={(DBState.db.characters[$selectedCharID] as character).triggerscript} lowLevelAble={DBState.db.characters[$selectedCharID].lowLevelAccess} />
+
+        <OnboardingEditor />
 
 
         {#if DBState.db.characters[$selectedCharID].virtualscript || DBState.db.showUnrecommended}

@@ -2,6 +2,7 @@ import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstal
 import { upsertProviderModel, withProviderName } from "../providerRegistry";
 import { notePluginModels } from "../../easyMode/pluginModelsSeen.svelte"; // bangju
 import { askPermission, forgetChoices, modelRefusedWords, permitted } from "../../easyMode/pluginPermissionsKept.svelte"; // bangju
+import { PERIOD_MS } from "../../easyMode/pluginPermissions"; // bangju
 import { aliveEdit, endLife, modelStoppedWords, newLife, whileAlive } from "../../easyMode/pluginLife"; // bangju
 import { SandboxHost } from "./factory";
 import { getDatabase, normalizeChat } from "src/ts/storage/database.svelte";
@@ -13,12 +14,12 @@ import { additionalChatMenu, additionalFloatingActionButtons, additionalHamburge
 import { findOwnedMenuIndex, makeFabLayoutKey } from "../floatingActionButtonLayout";
 import { v4 } from "uuid";
 import { sleep } from "src/ts/util";
-import { alertConfirm, alertError, alertNormal, waitAlert } from "src/ts/alert";
+import { alertConfirm, alertConfirmMultiOutcome, alertError, alertNormal, waitAlert } from "src/ts/alert";
 import { registerFullscreenPluginFrame, unregisterFullscreenPluginFrame, withPluginFramesBehindDialog } from "./pluginFrameLayer";
 import { language } from "src/lang";
 import { checkCharOrder, forageStorage, getFetchLogs } from "src/ts/globalApi.svelte";
 import { fastSnapshot } from "src/ts/gui/fastSnapshot.svelte";
-import { invalidateCharacterSnapshotCache, snapshotDatabaseFieldForPlugin } from "./pluginSnapshotCache.svelte";
+import { invalidateCharacterSnapshotCache, invalidateModuleSnapshotCache, snapshotDatabaseFieldForPlugin } from "./pluginSnapshotCache.svelte";
 import { changeColorScheme, updateColorScheme, updateTextThemeAndCSS, type ColorScheme } from "src/ts/gui/colorscheme";
 import { get } from "svelte/store";
 import { registerMCPModule, unregisterMCPModule } from "src/ts/process/mcp/pluginmcp";
@@ -27,7 +28,8 @@ import { getLLMCache, searchLLMCache } from "src/ts/translator/translator";
 import { hasher, risuChatParser, type CbsConditions } from "src/ts/parser/parser.svelte";
 import { LLMFlags, LLMFormat, LLMProvider, LLMTokenizer, type LLMModel } from "src/ts/model/types";
 import { readPersistentJson, removePersistentKey, writePersistentJson } from "src/ts/storage/persistentKv";
-import { createPluginPermissionGate, createPluginScriptHashGetter, type PluginPermission, type PluginPermissionState } from "./pluginPermissionCache";
+import { createPluginPermissionGate, createPluginScriptHashGetter, pluginPermissions, runWithPluginPermission, type PluginPermission, type PluginPermissionDecision, type PluginPermissionState } from "./pluginPermissionCache";
+import { applyDatabasePatch, assertDbFieldFilter, dropFieldFilteredKeys, FIELD_FILTERED_KEYS_TAG, patchReadsDatabase, projectDbValue, type DbFieldFilter, type DbPath } from "./databaseFieldAccess";
 import { endAllGenerations } from "src/ts/process/generationState";
 import { sendChat as processSendChat, doingChat } from "src/ts/process/index.svelte";
 import { getModelInfo } from "src/ts/model/modellist";
@@ -35,6 +37,7 @@ import type { ModelModeExtended } from "src/ts/process/request/shared";
 import { requestChatDataMain } from "src/ts/process/request/request";
 import type { OpenAIChat } from "src/ts/process/index.svelte";
 import { getModuleLorebooks } from "src/ts/process/modules";
+import { HypaProcesser } from "src/ts/process/memory/hypamemory";
 import { addOwnedChatOutputListener, createInlayWithPermission, readInlayWithPermission, removeOwnedChatOutputListener } from "../pluginChatOutput";
 import {
     buildBardWikiPluginContext,
@@ -467,6 +470,58 @@ class SafeMutationRecord{
 
 type SafeMutationCallback = (mutations: SafeClassArray<SafeMutationRecord>) => void;
 
+class EmbeddingIndex {
+    #processer: HypaProcesser;
+    #checkPermission: () => Promise<boolean>;
+    // HypaProcesser.addText pushes cached vectors without checking what it already holds,
+    // and can push them before it fails. Texts are deduplicated here, and stay reserved
+    // once their vectors are in the index.
+    #indexedTexts = new Set<string>();
+    __classType = 'REMOTE_REQUIRED' as const;
+
+    constructor(processer: HypaProcesser, checkPermission: () => Promise<boolean>) {
+        this.#processer = processer;
+        this.#checkPermission = checkPermission;
+    }
+
+    public async addText(texts: string[]) {
+        if (!await this.#checkPermission()) {
+            return;
+        }
+        if (!Array.isArray(texts) || !texts.every((text) => typeof text === 'string')) {
+            throw new Error("texts must be an array of strings");
+        }
+        const newTexts = [...new Set(texts)].filter((text) => !this.#indexedTexts.has(text));
+        if (newTexts.length === 0) {
+            return;
+        }
+        for (const text of newTexts) {
+            this.#indexedTexts.add(text);
+        }
+        try {
+            await this.#processer.addText(newTexts);
+        } catch (error) {
+            const indexed = new Set(this.#processer.vectors.map((vector) => vector.content));
+            for (const text of newTexts) {
+                if (!indexed.has(text)) {
+                    this.#indexedTexts.delete(text);
+                }
+            }
+            throw error;
+        }
+    }
+
+    public async similaritySearchScored(query: string): Promise<[string, number][]> {
+        if (!await this.#checkPermission()) {
+            return [];
+        }
+        if (typeof query !== 'string') {
+            throw new Error("query must be a string");
+        }
+        return await this.#processer.similaritySearchScored(query);
+    }
+}
+
 class SafeMutationObserver {
     #observer: MutationObserver;
     __classType = 'REMOTE_REQUIRED' as const;
@@ -598,22 +653,59 @@ const pluginPermissionConsent = (permission: PluginPermission): string => {
     const consent: Record<PluginPermission, string> = {
         fetchLogs: language.fetchLogConsent,
         db: language.getFullDatabaseConsent,
+        dbWrite: language.dbWriteConsent,
         mainDom: language.mainDomAccessConsent,
         replacer: language.replacerPermissionConsent,
         provider: language.providerPermissionConsent,
         sendChat: language.sendChatConsent,
+        embedding: language.embeddingConsent,
         inlay: language.inlayPermissionConsent,
         bardWikiWrite: language.bardWikiWriteConsent,
     }
     return consent[permission]
 }
 
+const formatPermissionLine = (permission: PluginPermission): string => {
+    const meta = language.pluginPermissionLabels?.[permission]
+    if (!meta) return `- ${permission}`
+    return `- ${meta.label}: ${meta.desc}`
+}
+
+const confirmPluginPermissionsBatch = async (
+    pluginName: string,
+    permissions: PluginPermission[],
+): Promise<PluginPermissionDecision> => {
+    const prompt = permissions.length === 1
+        ? pluginPermissionConsent(permissions[0]).replace("{}", pluginName)
+        : language.pluginPermissionBatchConsent.replace("{}", pluginName)
+    const detail = permissions.length > 1
+        ? permissions.map(formatPermissionLine).join('\n')
+        : undefined
+    const allowLabel = permissions.length > 1
+        ? language.pluginPermissionAllowAll
+        : language.pluginPermissionAllow
+    const outcome = await withPluginFramesBehindDialog(() => alertConfirmMultiOutcome(
+        prompt,
+        [
+            { label: allowLabel, variant: 'primary' },
+            { label: language.pluginPermissionTrustAlways, variant: 'soft-primary' },
+        ],
+        detail,
+    ))
+    if (outcome === 0) return 'allow'
+    if (outcome === 1) return 'trust'
+    if (outcome === 'replaced') return 'dismissed'
+    return 'deny'
+}
+
 const pluginPermissionGate = createPluginPermissionGate({
     read: () => readPersistentJson<PluginPermissionState>(pluginPermissionStateKey),
     write: (state) => writePersistentJson(pluginPermissionStateKey, state),
     remove: () => removePersistentKey(pluginPermissionStateKey),
+    // bangju: RisuBard의 묻는 창(confirmPluginPermissionsBatch: 여러 권한을 한 번에, "항상 신뢰") 대신 방주의 창으로 하나씩 묻는다("계속 허용" · "3일 동안 허용")
     confirm: (pluginName, permission) =>
-        withPluginFramesBehindDialog(() => askPermission(pluginName, permission, pluginPermissionConsent(permission).replace("{}", pluginName))), // bangju: 묻는 창에 "계속 허용"도 넣는다
+        withPluginFramesBehindDialog(() => askPermission(pluginName, permission, pluginPermissionConsent(permission).replace("{}", pluginName))), // bangju
+    periodicReconfirmMs: PERIOD_MS, // bangju: "3일 동안 허용"은 3일이 지나면 다시 묻는다(RisuBard는 1.1.11부터 다시 묻지 않는다)
 });
 
 export async function resetAllPluginPermissions() {
@@ -621,14 +713,58 @@ export async function resetAllPluginPermissions() {
     await forgetChoices() // bangju
 }
 
+export async function inheritPluginPermissions(previousScript: string, nextScript: string) {
+    if (!previousScript || !nextScript || previousScript === nextScript) return []
+    const [prevHash, nextHash] = await Promise.all([
+        hasher(new TextEncoder().encode(previousScript)),
+        hasher(new TextEncoder().encode(nextScript)),
+    ])
+    return pluginPermissionGate.inheritScriptPermissions(prevHash, nextHash)
+}
+
+export async function getPluginPermissionsSnapshot(pluginName: string): Promise<{
+    trusted: boolean
+    permissions: Partial<Record<PluginPermission, boolean>>
+}> {
+    const trusted = await pluginPermissionGate.isPluginTrusted(pluginName)
+    const plugin = DBState.db.plugins?.find(p => p.name === pluginName)
+    if (!plugin?.script) return { trusted, permissions: {} }
+    const scriptHash = await hasher(new TextEncoder().encode(plugin.script))
+    const permissions = await pluginPermissionGate.getScriptPermissions(scriptHash)
+    return { trusted, permissions }
+}
+
+export async function setPluginPermissionDecision(
+    pluginName: string,
+    permission: PluginPermission,
+    decision: boolean | null,
+) {
+    const plugin = DBState.db.plugins?.find(p => p.name === pluginName)
+    if (!plugin?.script) return
+    const scriptHash = await hasher(new TextEncoder().encode(plugin.script))
+    await pluginPermissionGate.setScriptPermission(scriptHash, permission, decision)
+}
+
+export async function getTrustedPluginNames(): Promise<string[]> {
+    return pluginPermissionGate.getTrustedPlugins()
+}
+
+export async function setPluginTrusted(pluginName: string, trusted: boolean) {
+    await pluginPermissionGate.setPluginTrusted(pluginName, trusted)
+}
+
 export async function resetPluginPermission(pluginName: string) {
-    // Decisions are keyed by code: this clears those of the installed script.
+    // Clears script-bound decisions for the installed code and revokes trust.
     const plugin = DBState.db.plugins?.find(p => p.name === pluginName)
     if (plugin?.script) {
-        await pluginPermissionGate.resetScript(await hasher(new TextEncoder().encode(plugin.script)))
+        await pluginPermissionGate.resetScript(await hasher(new TextEncoder().encode(plugin.script)), pluginName)
+    } else {
+        await pluginPermissionGate.setPluginTrusted(pluginName, false)
     }
     await forgetChoices(pluginName) // bangju
 }
+
+export { pluginPermissions, type PluginPermission };
 
 type PluginV3ProviderOptions = PluginV2ProviderOptions & {
     model?: LLMModel
@@ -648,6 +784,31 @@ const authorizationHeaders = [
     'proxy-authorization',
 ]
 
+const patchReadOnlyPaths: DbPath[] = [
+    ['plugins'],
+]
+
+const sanitizePatchOperationsForRisuBard = (operations: unknown): unknown => {
+    if (!Array.isArray(operations)) return operations
+    return operations.map((operation) => {
+        if (!operation || typeof operation !== 'object' || (operation as any).op !== 'replace' || !Array.isArray((operation as any).path)) {
+            return operation
+        }
+        const path = (operation as any).path
+        const value = (operation as any).value
+        if (path[0] === 'characters' && path.length === 1 && Array.isArray(value)) {
+            return { ...operation, value: value.map((char) => stripBardWikiVirtualMemoryFromCharacter(char)) }
+        }
+        if (path[0] === 'characters' && path.length === 2 && value && typeof value === 'object') {
+            return { ...operation, value: stripBardWikiVirtualMemoryFromCharacter(value) }
+        }
+        if (path[0] === 'characters' && path.length === 4 && path[2] === 'chats' && value && typeof value === 'object') {
+            return { ...operation, value: normalizeChat(stripBardWikiVirtualMemory(value)) }
+        }
+        return operation
+    })
+}
+
 const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
 
     const oldApis = getV2PluginAPIs(plugin.name);
@@ -657,6 +818,20 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         const scriptHash = await getPluginScriptHash()
         // bangju: 사용자가 정해 둔 것(허용·막기)이 있으면 그대로, 없으면 RisuBard의 원래 길로
         return permitted(plugin.name, scriptHash, permissionDesc, (anew) => pluginPermissionGate.request(plugin.name, scriptHash, permissionDesc, anew || reconfirm))
+    }
+    const withoutFieldFilteredKeys = (newDb: any, apiName: string) => {
+        const { db, dropped } = dropFieldFilteredKeys(newDb)
+        for (const key of dropped) {
+            console.warn(`Plugin "${plugin.name}" attempted to write field-filtered "${key}" using ${apiName}. The change was ignored. Use patchDatabase for partial updates.`);
+        }
+        return db
+    }
+    const withDbWrite = <A extends any[]>(write: (...args: A) => unknown) => {
+        return (...args: A) => runWithPluginPermission(
+            () => getPermission('dbWrite', 'periodically'),
+            async () => { await write(...args) },
+            undefined
+        )
     }
     const createBardWikiAuth = () => forageStorage.createAuth()
     const warnBardWikiCompatibilityFailure = (error: unknown) => {
@@ -687,8 +862,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
     }
     const getPluginCharacter = async () =>
         decoratePluginCharacter(oldApis.getChar())
-    const setPluginCharacter = (character: any) =>
-        oldApis.setChar(stripBardWikiVirtualMemoryFromCharacter(character))
+    const setPluginCharacter = withDbWrite((character: any) =>
+        oldApis.setChar(stripBardWikiVirtualMemoryFromCharacter(character)))
     const getCurrentBardWikiScope = () => {
         const selectedId = get(selectedCharID)
         const character = DBState.db.characters[selectedId]
@@ -815,7 +990,8 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         removeRisuChatListener: (mode: 'output', func: Function) => {
             removeOwnedChatOutputListener(pluginV2.chatOutput, `v3:${plugin.name}`, mode, func as any);
         },
-        setDatabaseLite: (database: any) => {
+        setDatabaseLite: withDbWrite((database: any) => {
+            database = withoutFieldFilteredKeys(database, 'setDatabaseLite');
             // The plugin list is changed only through setDatabase(), which asks
             // before installing; a plugins array here is dropped.
             if(database && Object.hasOwn(database, 'plugins')){
@@ -824,9 +1000,9 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 delete database.plugins;
             }
             return oldApis.setDatabaseLite(stripBardWikiVirtualMemoryFromDatabase(database));
-        },
-        setDatabase: (database: any) =>
-            oldApis.setDatabase(stripBardWikiVirtualMemoryFromDatabase(database)),
+        }),
+        setDatabase: withDbWrite((database: any) =>
+            oldApis.setDatabase(stripBardWikiVirtualMemoryFromDatabase(withoutFieldFilteredKeys(database, 'setDatabase')))),
         loadPlugins: oldApis.loadPlugins,
         readImage: oldApis.readImage,
         readInlay: async (id: string) => {
@@ -852,27 +1028,66 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         },
         saveAsset: oldApis.saveAsset,
         //Same functionality, but new implementation
-        getDatabase: async (includeOnly:string[]|'all' = 'all') => {
+        getDatabase: async (includeOnly:string[]|'all' = 'all', options?: DbFieldFilter) => {
+            // a malformed filter throws before the permission prompt, so the plugin author sees it
+            assertDbFieldFilter(options, allowedDbKeys);
             const conf = await getPermission('db', 'periodically');
             if(!conf){
                 return null;
             }
             const db = DBState.db
             let liteDB = {}
+            const fieldFilteredKeys: string[] = []
             for(const key of allowedDbKeys){
                 if(includeOnly !== 'all' && !includeOnly.includes(key)){
                     continue;
                 }
-                (liteDB as any)[key] = snapshotDatabaseFieldForPlugin(key, (db as any)[key]);
+                const projected = projectDbValue(key, (db as any)[key], options);
+                if(projected.filtered){
+                    fieldFilteredKeys.push(key);
+                }
+                (liteDB as any)[key] = projected.filtered
+                    ? fastSnapshot(projected.value)
+                    : snapshotDatabaseFieldForPlugin(key, projected.value);
+            }
+            if(fieldFilteredKeys.length > 0){
+                (liteDB as any)[FIELD_FILTERED_KEYS_TAG] = fieldFilteredKeys;
             }
             const characters = (liteDB as any).characters
             const selectedId = get(selectedCharID)
-            if (characters?.[selectedId]) {
+            if (characters?.[selectedId] && !fieldFilteredKeys.includes('characters')) {
                 characters[selectedId] = await decoratePluginCharacter(
                     characters[selectedId]
                 )
             }
             return liteDB;
+        },
+        patchDatabase: async (operations: any) => {
+            if(patchReadsDatabase(operations) && !(await getPermission('db', 'periodically'))){
+                return false;
+            }
+            return runWithPluginPermission(
+                () => getPermission('dbWrite', 'periodically'),
+                async () => {
+                    DBState.db.pluginCustomStorage ??= {};
+                    const sanitizedOperations = sanitizePatchOperationsForRisuBard(operations);
+                    const { characterIds } = applyDatabasePatch(DBState.db, sanitizedOperations, {
+                        allowedKeys: allowedDbKeys,
+                        readOnlyPaths: patchReadOnlyPaths,
+                    });
+                    if (
+                        characterIds.length > 0
+                        || (Array.isArray(operations) && operations.some((op) => op?.op === 'replace' && op?.path?.[0] === 'characters'))
+                    ) {
+                        invalidateCharacterSnapshotCache();
+                    }
+                    if (Array.isArray(operations) && operations.some((op) => op?.op === 'replace' && op?.path?.[0] === 'modules')) {
+                        invalidateModuleSnapshotCache();
+                    }
+                    return true;
+                },
+                false
+            );
         },
 
         installPlugin: handlePluginInstallViaPlugin,
@@ -973,7 +1188,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             }
             return null;
         },
-        setCharacterToIndex: (index:number, char:any) => {
+        setCharacterToIndex: withDbWrite((index:number, char:any) => {
             const db = DBState.db
             const charIds = Object.keys(db.characters);
             const charId = charIds[index];
@@ -982,7 +1197,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                 DBState.db.characters[charId] =
                     stripBardWikiVirtualMemoryFromCharacter(char)
             }
-        },
+        }),
         getChatFromIndex: async (characterIndex:number, chatIndex:number) => {
             const db = DBState.db
             const charIds = Object.keys(db.characters);
@@ -1040,7 +1255,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
             const { processScriptFull } = await import('src/ts/process/scripts');
             return (await processScriptFull(char, parsed, 'editprocess', chatID, cbsConditions)).data;
         },
-        setChatToIndex: (characterIndex:number, chatIndex:number, chat:any) => {
+        setChatToIndex: withDbWrite((characterIndex:number, chatIndex:number, chat:any) => {
             const db = DBState.db
             const charIds = Object.keys(db.characters);
             const charId = charIds[characterIndex];
@@ -1052,7 +1267,7 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     )
                 }
             }
-        },
+        }),
         getCurrentCharacterIndex: () => {
             return get(selectedCharID)
         },
@@ -1628,6 +1843,29 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
                     channel: channelName
                 });
             }
+        },
+        similaritySearchScored: async (query: string, documents: string[]) => {
+            const conf = await getPermission('embedding', 'periodically');
+            if (!conf) {
+                return [];
+            }
+            if (typeof query !== 'string') {
+                throw new Error("query must be a string");
+            }
+            if (!Array.isArray(documents) || !documents.every((text) => typeof text === 'string')) {
+                throw new Error("documents must be an array of strings");
+            }
+            const processer = new HypaProcesser();
+            await processer.addText([...new Set(documents)]);
+            return await processer.similaritySearchScored(query);
+        },
+        createEmbeddingIndex: async () => {
+            const conf = await getPermission('embedding', 'periodically');
+            if (!conf) {
+                return null;
+            }
+            const processer = new HypaProcesser();
+            return new EmbeddingIndex(processer, () => getPermission('embedding', 'periodically'));
         },
         saveSecretHeader: async (key: string, value: string|string[]) => {
             //TODO: Implement server-side secret storage with write-only access for plugins, to enhance security when handling sensitive information like API keys.

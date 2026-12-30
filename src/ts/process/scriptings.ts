@@ -2,12 +2,13 @@ import { asBuffer } from 'src/ts/util';
 import { getChatVar, getGlobalChatVar, setChatVar, setScriptGlobalChatVar } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
 import { LuaEngine, LuaFactory } from "wasmoon";
-import { getCurrentCharacter, getCurrentChat, getDatabase, setDatabase, type Chat, type character, type triggerscript } from "../storage/database.svelte";
+import { getCurrentCharacter, getCurrentChat, getDatabase, setDatabase, type Chat, type Database, type character, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
 import { ReloadChatPointer, ReloadGUIPointer, selectedCharID } from "../stores.svelte";
 import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "../alert";
 import { HypaProcesser } from "./memory/hypamemory";
 import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
+import { isNAICharacterList } from "./naiCharacterPrompts";
 import { writeInlayImage, getInlayAsset } from "./files/inlays";
 import type { OpenAIChat, MultiModal } from "./index.svelte";
 import { requestChatData, type StreamResponseChunk } from "./request/request";
@@ -39,6 +40,7 @@ interface BasicScriptingEngineState {
     stopSending?: boolean;
     setVar?: (key:string, value:string) => boolean | void,
     getVar?: (key:string) => string,
+    ensureMutableMessages?: () => Chat['message'],
     /**
      * Module that owns the currently running script, for per-module model
      * binding (db.moduleModelBindings). Engines are cached per `mode`, so this
@@ -63,7 +65,7 @@ type ScriptingEngineState = LuaScriptingEngineState | PythonScriptingEngineState
 let ScriptingEngines = new Map<string, ScriptingEngineState>()
 let luaFactoryPromise: Promise<void> | null = null;
 let pendingEngineCreations = new Map<string, Promise<ScriptingEngineState>>();
-const MAX_SCRIPTING_ENGINES = 8
+export const MAX_SCRIPTING_ENGINES = 20
 
 const DYNAMIC_LUA_GLOBAL_RE = /\b(?:_G|_ENV|rawget|rawset|load|loadstring)\b/
 const INSPECTED_LUA_HANDLERS = ['display', 'onButtonClick', 'onFormSubmit', 'onInput', 'onOutput', 'onStart'] as const
@@ -113,10 +115,21 @@ export function buildTriggerEngineKey(
     mode: string,
     trigger: { moduleId?: string },
     slotIndex: number,
+    lowLevelAccess?: boolean,
 ): string {
+    // Group into two lanes so render-time display scripts never contend with
+    // slow turn/action triggers (e.g. async LLM() calls), while avoiding a
+    // separate WASM VM per trigger mode for the exact same Lua script.
+    // Separate low-level engines from standard ones so lowLevelAccess=false
+    // listenEdit runs (editOutput/editDisplay) never thrash and recompile a
+    // lowLevelAccess=true action/display VM on every turn.
+    const lane = mode === 'editDisplay' || mode === 'editdisplay' || mode === 'display'
+        ? 'display'
+        : 'action'
+    const permSuffix = lowLevelAccess ? ':ll' : ''
     return trigger.moduleId
-        ? `${mode}:module:${trigger.moduleId}:${slotIndex}`
-        : `${mode}:char:${slotIndex}`
+        ? `${lane}:module:${trigger.moduleId}:${slotIndex}${permSuffix}`
+        : `${lane}:char:${slotIndex}${permSuffix}`
 }
 
 export function mightUseLuaListenEdit(code: string): boolean {
@@ -151,6 +164,7 @@ export async function runScripted(code:string, arg:{
     data?: string|OpenAIChat[],
     setVar?: (key:string, value:string) => boolean | void,
     getVar?: (key:string) => string,
+    ensureMutableMessages?: () => Chat['message'],
     lowLevelAccess?: boolean,
     meta?: object,
     mode?: string,
@@ -185,6 +199,7 @@ export async function runScripted(code:string, arg:{
         ScriptingEngineState.stopSending = false
         ScriptingEngineState.setVar = setVar
         ScriptingEngineState.getVar = getVar
+        ScriptingEngineState.ensureMutableMessages = arg.ensureMutableMessages
         if (
             code !== ScriptingEngineState.code
             || permissionFingerprint !== ScriptingEngineState.permissionFingerprint
@@ -264,11 +279,11 @@ export async function runScripted(code:string, arg:{
                 }
                 alertNormal(value)
             })
-            declareAPI('alertInput', (id:string, value:string) => {
+            declareAPI('alertInput', (id:string, value:string, defaultValue?:string) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                return alertInput(value)
+                return alertInput(value, undefined, defaultValue)
             })
             declareAPI('alertSelect', (id:string, value:string[]) => {
                 if(!ScriptingSafeIds.has(id)){
@@ -316,11 +331,13 @@ export async function runScripted(code:string, arg:{
                 })))
             })
 
+            const getMutableMessages = () => ScriptingEngineState.ensureMutableMessages?.() ?? (ScriptingEngineState.chat.message ??= [])
+
             declareAPI('setChat', (id:string, index:number, value:string) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                const message = ScriptingEngineState.chat.message?.at(index)
+                const message = getMutableMessages().at(index)
                 if(message){
                     message.data = value ?? ''
                 }
@@ -329,7 +346,7 @@ export async function runScripted(code:string, arg:{
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                const message = ScriptingEngineState.chat.message?.at(index)
+                const message = getMutableMessages().at(index)
                 if(message){
                     message.role = value === 'user' ? 'user' : 'char'
                 }
@@ -338,27 +355,28 @@ export async function runScripted(code:string, arg:{
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                ScriptingEngineState.chat.message = ScriptingEngineState.chat.message.slice(start,end)
+                const messages = getMutableMessages()
+                ScriptingEngineState.chat.message = messages.slice(start,end)
             })
             declareAPI('removeChat', (id:string, index:number) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                ScriptingEngineState.chat.message.splice(index, 1)
+                getMutableMessages().splice(index, 1)
             })
             declareAPI('addChat', (id:string, role:string, value:string) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
                 let roleData:'user'|'char' = role === 'user' ? 'user' : 'char'
-                ScriptingEngineState.chat.message.push({role: roleData, data: value ?? ''})
+                getMutableMessages().push({role: roleData, data: value ?? ''})
             })
             declareAPI('insertChat', (id:string, index:number, role:string, value:string) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
                 let roleData:'user'|'char' = role === 'user' ? 'user' : 'char'
-                ScriptingEngineState.chat.message.splice(index, 0, {role: roleData, data: value ?? ''})
+                getMutableMessages().splice(index, 0, {role: roleData, data: value ?? ''})
             })
 
             declareAPI('getTokens', async (id:string, value:string) => {
@@ -406,7 +424,7 @@ export async function runScripted(code:string, arg:{
                 const realValue = JSON.parse(value)
 
                 ScriptingEngineState.chat.message = mergeLuaFullChat(
-                    ScriptingEngineState.chat.message ?? [],
+                    getMutableMessages(),
                     Array.isArray(realValue) ? realValue : []
                 )
             })
@@ -511,7 +529,7 @@ export async function runScripted(code:string, arg:{
                 }
             })
 
-            declareAPI('generateImage', async (id:string, value:string, negValue:string = '', options?:ImageGenerationOptions) => {
+            declareAPI('generateImage', async (id:string, value:string, negValue:string = '', options?:ImageGenerationOptions & { name?: string }) => {
                 if(!ScriptingLowLevelIds.has(id)){
                     return
                 }
@@ -519,18 +537,27 @@ export async function runScripted(code:string, arg:{
                 if(orientation !== undefined && orientation !== 'landscape' && orientation !== 'portrait'){
                     return 'Error: Image orientation must be landscape or portrait, received ' + orientation
                 }
+                if(!isNAICharacterList(options?.characters)){
+                    return 'Error: Image characters must be a list with no gaps or named keys'
+                }
                 const currentChar = ScriptingEngineState.char
                 if(!currentChar || currentChar.type !== 'character'){
                     return 'Error: Character context is unavailable'
                 }
-                const gen = await generateAIImage(value, currentChar, negValue, 'inlay', options)
-                if(!gen){
+                try {
+                    const gen = await generateAIImage(value, currentChar, negValue, 'inlay', options)
+                    if(!gen){
+                        return 'Error: Image generation failed'
+                    }
+                    const imgHTML = new Image()
+                    imgHTML.src = gen
+                    const name = typeof options?.name === 'string' && options.name ? options.name : undefined
+                    const inlay = await writeInlayImage(imgHTML, { name })
+                    return `{{inlay::${inlay}}}`
+                } catch (error) {
+                    console.error('Error in generateImage:', error)
                     return 'Error: Image generation failed'
                 }
-                const imgHTML = new Image()
-                imgHTML.src = gen
-                const inlay = await writeInlayImage(imgHTML)
-                return `{{inlay::${inlay}}}`
             })
 
             declareAPI('getCharacterImageMain', async (id:string) => {
@@ -818,11 +845,14 @@ export async function runScripted(code:string, arg:{
                 db.characters[selectedChar] = char
             })
 
-            declareAPI('getCharacterFirstMessage', (id:string) => {
+            declareAPI('getCharacterFirstMessage', (id:string, index?:number) => {
                 const db = getDatabase()
                 const selectedChar = get(selectedCharID)
                 const char = db.characters[selectedChar]
-                return char.firstMessage
+                if(index === undefined || index === null || index === -1){
+                    return char.firstMessage
+                }
+                return char.alternateGreetings?.[index] ?? ''
             })
 
             declareAPI('setCharacterFirstMessage', (id:string, data:string) => {
@@ -1188,7 +1218,7 @@ export async function runScripted(code:string, arg:{
                 return ''
             })
 
-            console.log('Running Lua code:', code)
+            console.log('Running Lua code:', mode, `${code.length} chars`)
             if(ScriptingEngineState.type === 'lua'){
                 await ScriptingEngineState.engine?.doString(luaCodeWrapper(code))
                 if(ScriptingEngineState.engine){
@@ -1261,10 +1291,19 @@ export async function runScripted(code:string, arg:{
                             res = data
                         }
                         else{
-                            const func = luaEngine.global.get('callListenMain')
-                            if(func){
-                                res = await func(mode, accessKey, JSON.stringify(data), JSON.stringify(meta))
-                                res = JSON.parse(res)
+                            const stringFunc = typeof data === 'string'
+                                ? luaEngine.global.get('callListenStringMain')
+                                : null
+                            if(typeof stringFunc === 'function'){
+                                const rawRes = await stringFunc(mode, accessKey, data, JSON.stringify(meta))
+                                res = typeof rawRes === 'string' ? rawRes : null
+                            }
+                            else{
+                                const func = luaEngine.global.get('callListenMain')
+                                if(func){
+                                    res = await func(mode, accessKey, JSON.stringify(data), JSON.stringify(meta))
+                                    res = JSON.parse(res)
+                                }
                             }
                         }
                         break
@@ -1351,7 +1390,7 @@ async function makeLuaFactory(){
     luaFactory = _luaFactory
 }
 
-async function ensureLuaFactory() {
+export async function ensureLuaFactory() {
     if (luaFactory) return;
     
     if (luaFactoryPromise) {
@@ -1369,6 +1408,53 @@ async function ensureLuaFactory() {
     } finally {
         luaFactoryPromise = null;
     }
+}
+
+export function databaseHasLuaTriggers(db?: Pick<Database, 'characters' | 'modules' | 'personas'> | null): boolean {
+    if (!db) return false
+    const hasLua = (triggers?: readonly triggerscript[] | null) =>
+        Array.isArray(triggers) && triggers.some((t) => t?.effect?.[0]?.type === 'triggerlua')
+    if (Array.isArray(db.characters)) {
+        for (let i = 0; i < db.characters.length; i++) {
+            const c = db.characters[i]
+            if (c?.type === 'character' && hasLua(c.triggerscript)) return true
+        }
+    }
+    if (Array.isArray(db.modules)) {
+        for (let i = 0; i < db.modules.length; i++) {
+            if (hasLua(db.modules[i]?.trigger)) return true
+        }
+    }
+    if (Array.isArray(db.personas)) {
+        for (let i = 0; i < db.personas.length; i++) {
+            if (hasLua(db.personas[i]?.embeddedModule?.trigger)) return true
+        }
+    }
+    return false
+}
+
+let luaPrewarmScheduled = false
+
+/**
+ * Schedules a one-time idle prewarm of the wasmoon LuaFactory when the loaded
+ * database contains at least one Lua trigger, moving WASM instantiation +
+ * `/lua/json.lua` fetch off the first chat-open critical path.
+ */
+export function prewarmLuaFactoryIfNeeded(db?: Pick<Database, 'characters' | 'modules' | 'personas'> | null): boolean {
+    if (luaFactory || luaFactoryPromise || luaPrewarmScheduled) return false
+    if (!databaseHasLuaTriggers(db ?? getDatabase())) return false
+    luaPrewarmScheduled = true
+    const run = () => {
+        luaPrewarmScheduled = false
+        void ensureLuaFactory().catch(() => {})
+    }
+    const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number }).requestIdleCallback
+    if (typeof ric === 'function') {
+        ric(run, { timeout: 2000 })
+    } else {
+        setTimeout(run, 100)
+    }
+    return true
 }
 
 async function getOrCreateEngineState(
@@ -1439,6 +1525,7 @@ async function disposeEngineState(engineState:ScriptingEngineState):Promise<void
         engineState.stopSending = undefined
         engineState.setVar = undefined
         engineState.getVar = undefined
+        engineState.ensureMutableMessages = undefined
         engineState.moduleId = undefined
     })
 }
@@ -1665,6 +1752,36 @@ callListenMain = async(function(type, id, value, meta)
     return json.encode(realValue)
 end)
 
+-- Fast path for string-valued listenEdit modes (editDisplay/editInput/editOutput):
+-- passes JS strings directly into Lua without pure-Lua json.decode/json.encode.
+callListenStringMain = async(function(editType, id, value, meta)
+    local realValue = value
+    local realMeta = json.decode(meta)
+
+    if editType == 'editDisplay' then
+        for _, func in ipairs(editDisplayFuncs) do
+            realValue = func(id, realValue, realMeta)
+        end
+    elseif editType == 'editInput' then
+        for _, func in ipairs(editInputFuncs) do
+            realValue = func(id, realValue, realMeta)
+        end
+    elseif editType == 'editOutput' then
+        for _, func in ipairs(editOutputFuncs) do
+            realValue = func(id, realValue, realMeta)
+        end
+    elseif editType == 'editRequest' then
+        for _, func in ipairs(editRequestFuncs) do
+            realValue = func(id, realValue, realMeta)
+        end
+    end
+
+    if type(realValue) == 'string' then
+        return realValue
+    end
+    return nil
+end)
+
 ${code}
 `
 }
@@ -1688,10 +1805,10 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
         let data = content
         const scope = target ? resolveGenerationTarget(getDatabase().characters, target) : undefined
 
-        const triggers = char.triggerscript.map((v) => {
-            v.lowLevelAccess = false
-            return v
-        }).concat(getModuleTriggers(scope ? { character: scope.character, chat: scope.chat } : undefined))
+        const triggers = char.triggerscript.map<triggerscript>((v) => ({
+            ...v,
+            lowLevelAccess: false
+        })).concat(getModuleTriggers(scope ? { character: scope.character, chat: scope.chat } : undefined))
     
         let charSlot = 0
         const moduleSlots = new Map<string, number>()
@@ -1712,7 +1829,7 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
                     chat: scope?.chat,
                     lowLevelAccess: false,
                     mode: mode,
-                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex),
+                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex, false),
                     data,
                     meta,
                     moduleId: trigger.moduleId,
@@ -1761,7 +1878,7 @@ export async function runLuaInteractionTrigger(type: 'button'|'form', char:chara
                     lowLevelAccess: trigger.lowLevelAccess,
                     meta,
                     mode,
-                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex),
+                    engineKey: buildTriggerEngineKey(mode, trigger, slotIndex, trigger.lowLevelAccess),
                     data: data,
                     moduleId: trigger.moduleId,
                 })

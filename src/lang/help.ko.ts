@@ -197,6 +197,8 @@ export const helpKo = {
         "alwaysScrollToNewMessage": "사용자가 위쪽으로 스크롤한 상태라도 새 메시지가 오면 무조건 아래로 스크롤합니다.",
         "preserveChatScrollPosition": "이미지·인레이 에셋 생성이나 메시지 수정으로 채팅 높이가 바뀌어도 읽고 있던 메시지의 화면 위치를 유지합니다.",
         "newMessageButtonStyle": "\"새 메시지\" 알림 버튼이 화면 어디에 어떤 모양으로 뜰지 선택합니다.",
+        "newChatNameMode": "새 채팅을 만들 때 기본 이름을 정하는 방식을 선택합니다. 선택한 기준 뒤에 번호가 순서대로 붙습니다.",
+        "newChatNameCustom": "새 채팅 이름에 사용할 문자열입니다. 뒤에 번호가 순서대로 붙으며(예: '새 챗' → '새 챗 1', '스토리' → '스토리 1'), 비워 두면 'New Chat 1' 형식을 사용합니다.",
         "createFolderOnBranch": "채팅을 분기(branch)할 때 자동으로 폴더를 만들어 원본과 분기본을 묶어 정리합니다.",
         "hamburgerButtonBottom": "햄버거(메뉴) 버튼을 사이드바 하단에 배치합니다.",
         "hideLeftBarCollapseButton": "400px 미만 좁은 화면에서 좌측 캐릭터 그리드 바를 접는 토글 버튼을 숨깁니다.",
@@ -502,5 +504,9 @@ export const helpKo = {
         "waveImageReference": "참조 이미지 모드 (None / Upload / Use Character Image). 모델이 이미지 입력을 지원할 때만 동작.",
 
         "bootBackupReminder": "켜두면 부팅할 때마다 즉시 서버 백업을 만들지 묻는 팝업이 뜹니다. 앱을 열기 전에 가벼운 안전망으로 활용할 수 있어요. 확인 시 풀 백업이 진행되며 그동안 로딩 화면에서 대기, 건너뛰면 곧장 앱으로 진입합니다.",
-        "useLegacyJsCbsParser": "기본 RapidCBS(WASM) 파서 대신 기존 JavaScript 기반 `risuChatParser`를 강제로 사용합니다. 특정 봇 카드의 CBS 렌더링 호환성 문제를 점검할 때만 켜세요."
+        "useLegacyJsCbsParser": "기본 RapidCBS(WASM) 파서 대신 기존 JavaScript 기반 `risuChatParser`를 강제로 사용합니다. 특정 봇 카드의 CBS 렌더링 호환성 문제를 점검할 때만 켜세요.",
+        "onboarding": "온보딩은 채팅을 시작하기 전에 사용자가 선택지를 고를 수 있게 해주는 간단한 설문입니다. 각 답변은 채팅 변수에 저장되며 `{{getvar::이름}}`이나 트리거에서 사용할 수 있습니다.\n\n사용자가 완료하거나 건너뛰기 전까지 채팅에 온보딩을 여는 배너가 표시됩니다. 채팅 메뉴에서 다시 열 수도 있습니다.\n\n**폼** 모드에서는 선택지와 텍스트 질문을 만들 수 있습니다. 다중 선택 답변은 JSON 배열로 저장됩니다.\n\n**HTML** 모드에서는 직접 레이아웃을 작성할 수 있습니다. 채팅 메시지와 동일하게 정화되며 `<style>`과 실시간 CBS를 지원합니다.",
+        "onboardingHTML": "채팅 메시지와 동일하게 정화되며 `<style>`과 실시간 CBS를 지원합니다.\n\n- `risu-change-var-name` / `risu-change-var-value`: 클릭 시 채팅 변수 설정 (`.selected` 클래스 적용)\n- `risu-change-var-mode=\"toggle\"`: JSON 배열에 값 토글\n- `risu-onboarding-action=\"done|skip|close\"`: 완료/건너뛰기/닫기 동작 실행\n- `<input>`, `<select>`, `<textarea>`에 `risu-change-var-name`: 입력값 바인딩",
+        "onboardingFullCustomHTML": "기본 팝업 테두리와 버튼을 제거하여 HTML이 화면 전체를 직접 구성하도록 합니다.",
+        "onboardingFloatingButtonHTML": "비어 있지 않으면 기본 플로팅 버튼 대신 표시됩니다. CBS와 `<style>`을 지원합니다."
 }

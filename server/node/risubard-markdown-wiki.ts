@@ -2325,15 +2325,20 @@ export function createMarkdownNarrativeWiki(
          */
         async loadCatalog(
             characterId: string,
-            chatId: string
+            chatId: string,
+            options: { useCache?: boolean; includeHealth?: boolean } = {},
         ): Promise<MarkdownWikiCatalog> {
             const workspace = workspaceFor(characterId, chatId)
-            const documents = await refreshDocuments(characterId, chatId)
+            const documents = options.useCache
+                ? await loadDocuments(characterId, chatId)
+                : await refreshDocuments(characterId, chatId)
             return {
                 mode: 'markdown' as const,
                 wikiPath: workspace.directory,
                 documents: documents.map(catalogEntry),
-                health: cachedHealth(workspace.directory, documents),
+                health: options.includeHealth === false
+                    ? { danglingLinks: [], unlinkedDocumentIds: [], duplicatePassages: [] }
+                    : cachedHealth(workspace.directory, documents),
             }
         },
         /** Full pages for the given IDs; unknown IDs are omitted. */
@@ -2568,6 +2573,8 @@ export function createMarkdownNarrativeWiki(
             rankedSourceIds?: readonly string[]
             rankedDocumentIds?: readonly string[]
             preferredOpenThread?: string
+            perspectiveCharacterIds?: readonly string[]
+            perspectiveMode?: 'tag' | 'strict'
             timeline?: { messages: readonly { chatId: string; role: 'user' | 'char' }[] }
             tokenBudget?: {
                 target: number
@@ -2602,6 +2609,8 @@ export function createMarkdownNarrativeWiki(
                 ...(input.rankedSourceIds ? { rankedSourceIds: input.rankedSourceIds } : {}),
                 ...(input.rankedDocumentIds ? { rankedDocumentIds: input.rankedDocumentIds } : {}),
                 ...(input.preferredOpenThread ? { preferredOpenThread: input.preferredOpenThread } : {}),
+                ...(input.perspectiveCharacterIds ? { perspectiveCharacterIds: input.perspectiveCharacterIds } : {}),
+                ...(input.perspectiveMode ? { perspectiveMode: input.perspectiveMode } : {}),
                 ...(input.tokenBudget
                     ? { tokenBudget: input.tokenBudget }
                     : {}),

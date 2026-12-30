@@ -20,7 +20,7 @@
 
     import { capitalize, getUserIcon, getUserName, sleep } from "src/ts/util"
     import { onDestroy, onMount } from "svelte"
-    import { type Unsubscriber } from "svelte/store"
+    import { get, type Unsubscriber } from "svelte/store"
     import { v4 as uuidv4, v4 } from 'uuid'
     import { language } from "../../lang"
     import { alertClear, alertConfirm, alertConfirmMulti, alertInput, alertRequestData, alertWait, notifyError, notifyInfo, notifySuccess, type AlertAction } from "../../ts/alert"
@@ -49,6 +49,7 @@
     import { createRisuTriggerActivation } from './risuTriggerActivation'
     import { debugTiming } from 'src/ts/debugTiming'
     import { mergeTriggerChat } from './triggerResultMerge'
+    import { defaultGuiReloadScheduler, shouldApplyGuiReloadImmediately } from './guiReloadScheduler'
     import { getChatVar } from 'src/ts/parser/chatVar.svelte'
     import { Popover } from 'bits-ui'
 
@@ -353,6 +354,9 @@
     let displayMessage = $derived(isOptimizedStreamingMessage ? rawStreamingText : message)
     let renderRawStreaming = $derived(isOptimizedStreamingMessage && streamingOptimizationMode === 'strong')
     let messageReloadPointer = $derived($ReloadChatPointer[idx] ?? 0)
+    let appliedGuiReload = $state(get(ReloadGUIPointer))
+    const guiReloadToken = {}
+    let triggerSourceDepth = 0
 
     function updateDisplayedMessage(){
         if(renderRawStreaming){
@@ -361,20 +365,60 @@
         displaya(displayMessage)
     }
 
+    function applyGuiReloadVersion(version: number){
+        defaultGuiReloadScheduler.cancel(guiReloadToken)
+        appliedGuiReload = version
+        updateDisplayedMessage()
+    }
+
     $effect.pre(() => {
         void messageReloadPointer
+        const currentGui = get(ReloadGUIPointer)
+        if (appliedGuiReload !== currentGui) {
+            defaultGuiReloadScheduler.cancel(guiReloadToken)
+            appliedGuiReload = currentGui
+        }
         updateDisplayedMessage()
     });
 
     const unsubscribers:Unsubscriber[] = []
 
     onMount(()=>{
+        let initializedGuiReload = false
         unsubscribers.push(ReloadGUIPointer.subscribe((v) => {
-            updateDisplayedMessage()
+            if (!initializedGuiReload) {
+                initializedGuiReload = true
+                if (v !== appliedGuiReload) {
+                    applyGuiReloadVersion(v)
+                }
+                return
+            }
+            if (v === appliedGuiReload) return
+            if (shouldApplyGuiReloadImmediately({
+                idx,
+                totalLength,
+                firstMessage,
+                isTriggerSource: triggerSourceDepth > 0,
+                element: bodyRoot,
+            })) {
+                applyGuiReloadVersion(v)
+                return
+            }
+            defaultGuiReloadScheduler.schedule(guiReloadToken, {
+                idx,
+                element: bodyRoot,
+                flush: () => {
+                    const latest = get(ReloadGUIPointer)
+                    if (latest === appliedGuiReload) return
+                    appliedGuiReload = latest
+                    updateDisplayedMessage()
+                },
+            })
         }))
     })
 
     onDestroy(()=>{
+        defaultGuiReloadScheduler.cancel(guiReloadToken)
         unsubscribers.forEach(u => u())
         inlineEditor?.destroy()
     })
@@ -440,24 +484,34 @@
         const btnEvent = origin.getAttribute('risu-btn')
 
         debugTiming.click(triggerName || btnEvent || '?')
-        // To tell afterwards whether the click changed anything (variables are written live as the trigger runs).
-        const stateBefore = JSON.stringify(sourceChat?.scriptstate ?? {})
-        // A script may redraw this message itself (Lua reloadChat); then the redraw below would render it twice.
+        // Shallow copy only when fast buttons are enabled, avoiding JSON.stringify of large scriptstates on every click.
+        const fastButtonsBefore = getChatVar('__risubard_fast_buttons', undefined, sourceChat) === '1'
+        const stateBefore = fastButtonsBefore ? { ...(sourceChat?.scriptstate ?? {}) } : undefined
+        // A script may redraw this message (reloadChat) or the whole chat (reloadDisplay / varChanged) itself;
+        // avoid queuing another redraw wave on top of it when writeTriggerResult makes no further changes.
         let reloadBefore: number | undefined
-        ReloadChatPointer.update((v) => { reloadBefore = v[idx]; return v })
-        const triggerResult =
-            triggerName ?
-                await runTrigger(currentChar, 'manual', {
-                    chat: sourceChat,
-                    manualName: triggerName,
-                    triggerId: triggerId || undefined,
-                }) :
-            btnEvent ?
-                await runLuaButtonTrigger(currentChar, btnEvent, sourceChat) :
-            null
+        ReloadChatPointer.update((v) => { reloadBefore = v[idx] ?? 0; return v })
+        const reloadGUIBefore = get(ReloadGUIPointer)
+        triggerSourceDepth += 1
+        let triggerResult: any
+        try {
+            triggerResult =
+                triggerName ?
+                    await runTrigger(currentChar, 'manual', {
+                        chat: sourceChat,
+                        manualName: triggerName,
+                        triggerId: triggerId || undefined,
+                    }) :
+                btnEvent ?
+                    await runLuaButtonTrigger(currentChar, btnEvent, sourceChat) :
+                null
+        }
+        finally {
+            triggerSourceDepth -= 1
+        }
 
         debugTiming.stage('trigger finished')
-        writeTriggerResult(target, triggerScope, triggerResult, stateBefore, reloadBefore)
+        writeTriggerResult(target, triggerScope, triggerResult, stateBefore, reloadBefore, reloadGUIBefore)
         debugTiming.stage('result written')
         debugTiming.afterPaint('painted (two frames later)')
 
@@ -468,11 +522,29 @@
         }
     }
 
-    function writeTriggerResult(target: GenerationTarget, triggerScope: ReturnType<typeof createGenerationScope>, triggerResult: any, stateBefore?: string, reloadBefore?: number) {
+    function sameScriptstate(before: Record<string, unknown>, after: Record<string, unknown>) {
+        const keys = Object.keys(before)
+        if (keys.length !== Object.keys(after).length) return false
+        for (let i = 0; i < keys.length; i++) {
+            const key = keys[i]
+            if (!Object.hasOwn(after, key) || before[key] !== after[key]) return false
+        }
+        return true
+    }
+
+    function writeTriggerResult(
+        target: GenerationTarget,
+        triggerScope: ReturnType<typeof createGenerationScope>,
+        triggerResult: any,
+        stateBefore?: Record<string, unknown>,
+        reloadBefore?: number,
+        reloadGUIBefore?: number,
+    ) {
         if(!triggerResult?.chat) return
+        let merged: 'same' | 'merged' | false = false
         try {
             const nextChat = normalizeChat(triggerResult.chat)
-            const merged = mergeTriggerChat(triggerScope.chat, nextChat)
+            merged = mergeTriggerChat(triggerScope.chat, nextChat)
             if(!merged){
                 triggerScope.chat = nextChat
             }
@@ -480,7 +552,7 @@
             // chat variables (global variables, Lua), and 0.9.80 skipping this left such buttons needing two clicks.
             // Only a bot that opted in (chat variable __risubard_fast_buttons = 1) skips a click that changed nothing.
             const fastButtons = getChatVar('__risubard_fast_buttons', undefined, triggerScope.chat) === '1'
-            if(fastButtons && merged === 'same' && stateBefore !== undefined && JSON.stringify(triggerScope.chat?.scriptstate ?? {}) === stateBefore){
+            if(fastButtons && merged === 'same' && stateBefore !== undefined && sameScriptstate(stateBefore, triggerScope.chat?.scriptstate ?? {})){
                 debugTiming.stage('fast buttons: nothing changed, no redraw')
                 return
             }
@@ -501,8 +573,12 @@
             // The source chat was deleted while the trigger ran.
             console.warn('[button trigger] result dropped:', error)
         }
+        if (merged === 'same' && reloadGUIBefore !== undefined && get(ReloadGUIPointer) !== reloadGUIBefore) {
+            debugTiming.stage('the trigger already redrew every message')
+            return
+        }
         ReloadChatPointer.update((v) => {
-            if ((v[idx] ?? 0) !== (reloadBefore ?? 0)) {
+            if (reloadBefore !== undefined && (v[idx] ?? 0) !== reloadBefore) {
                 debugTiming.stage('the script already redrew this message')
                 return v
             }
@@ -542,6 +618,7 @@
             return
         }
         const triggerScope = createGenerationScope(() => DBState.db.characters, target)
+        const sourceChat = triggerScope.chat
 
         const data: Record<string, FormDataEntryValue | FormDataEntryValue[]> = Object.create(null)
         for (const [key, value] of new FormData(form, event.submitter)) {
@@ -557,8 +634,21 @@
             }
         }
 
-        const triggerResult = await runLuaInteractionTrigger('form', currentChar, formEvent, triggerScope.chat, { data })
-        writeTriggerResult(target, triggerScope, triggerResult)
+        const fastButtonsBefore = getChatVar('__risubard_fast_buttons', undefined, sourceChat) === '1'
+        const stateBefore = fastButtonsBefore ? { ...(sourceChat?.scriptstate ?? {}) } : undefined
+        let reloadBefore: number | undefined
+        ReloadChatPointer.update((v) => { reloadBefore = v[idx] ?? 0; return v })
+        const reloadGUIBefore = get(ReloadGUIPointer)
+
+        triggerSourceDepth += 1
+        let triggerResult: any
+        try {
+            triggerResult = await runLuaInteractionTrigger('form', currentChar, formEvent, sourceChat, { data })
+        }
+        finally {
+            triggerSourceDepth -= 1
+        }
+        writeTriggerResult(target, triggerScope, triggerResult, stateBefore, reloadBefore, reloadGUIBefore)
     }
 </script>
 
@@ -687,7 +777,7 @@
             {language.noMessage}
         </div>
     {:else}
-        {@const chatReloadPointer = `${$ReloadGUIPointer}:${messageReloadPointer}`}
+        {@const chatReloadPointer = `${appliedGuiReload}:${messageReloadPointer}`}
         {@const totalLengthPointer = (idx > totalLength - 6) ? totalLength : 0}
         <!-- chatReloadPointer is not a sum: a GUI reload resets every message pointer, so GUI+1 with pointer 1→0 kept the same key and skipped the redraw. -->
 

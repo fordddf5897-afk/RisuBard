@@ -1056,8 +1056,21 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     tempVars?: Record<string, string>
 }){
     arg.recursiveCount ??= 0
-    char = arg.displayMode ? char : safeStructuredClone(char)
+    // Shallow copy avoids cloning globalLore, firstMessage, assets, and every chat on each click.
+    // V2 lorebook-mutation effects clone globalLore lazily via getMutableGlobalLore().
+    char = arg.displayMode ? char : { ...char }
+    let globalLoreCloned = false
+    function getMutableGlobalLore() {
+        if (!arg.displayMode && !globalLoreCloned) {
+            char.globalLore = safeStructuredClone(char.globalLore ?? [])
+            globalLoreCloned = true
+        } else {
+            char.globalLore = char.globalLore ?? []
+        }
+        return char.globalLore
+    }
     let varChanged = false
+    let guiReloadAtLastVarChange = -1
     let stopSending = arg.stopSending ?? false
     const CharacterlowLevelAccess = char.lowLevelAccess ?? false
     let sendAIprompt = false
@@ -1068,7 +1081,7 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     }
     const sourceChat = arg.chat ?? char.chats[char.chatPage]
     const targetChatId = sourceChat.id
-    const sourceChatIndex = char.chats.findIndex(candidate => candidate.id === targetChatId)
+    const sourceChatIndex = (char.chats ?? []).findIndex(candidate => candidate.id === targetChatId)
     if (!arg.displayMode && targetChatId && sourceChatIndex >= 0) char.chatPage = sourceChatIndex
     function getTargetCharacter() {
         return getDatabase().characters.find(candidate => candidate.chaId === char.chaId)
@@ -1083,13 +1096,30 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
     function risuChatParser(value: string, options: Parameters<typeof parseChat>[1] = {}) {
         return parseChat(value, { ...options, chat })
     }
-    const triggers = char.triggerscript.map((v) => {
-        v.lowLevelAccess = CharacterlowLevelAccess
-        return v
-    }).concat(getModuleTriggers({ character: char, chat: sourceChat }))
+    const triggers = (char.triggerscript ?? []).map<triggerscript>((v) => ({
+        ...v,
+        lowLevelAccess: CharacterlowLevelAccess,
+    })).concat(getModuleTriggers({ character: char, chat: sourceChat }))
     const db = getDatabase()
     const defaultVariables = parseKeyValue(char.defaultVariables).concat(parseKeyValue(db.templateDefaultVariables))
-    let chat = arg.displayMode ? arg.chat : safeStructuredClone(sourceChat)
+    // Shallow-copy chat + scriptstate and clone chat.message lazily on the first message mutation,
+    // avoiding a full deep clone of long message histories on every button click.
+    let chat: Chat = arg.displayMode
+        ? arg.chat
+        : {
+            ...sourceChat,
+            scriptstate: sourceChat.scriptstate ? { ...sourceChat.scriptstate } : {},
+        }
+    let chatMessagesCloned = false
+    function ensureMutableChatMessages(): Chat['message'] {
+        if (!arg.displayMode && !chatMessagesCloned) {
+            chat.message = safeStructuredClone(chat.message ?? [])
+            chatMessagesCloned = true
+        } else {
+            chat.message = chat.message ?? []
+        }
+        return chat.message
+    }
     
     const previousTriggerId = get(CurrentTriggerIdStore)
     const shouldSetTriggerId = !arg.displayMode && mode !== 'display'
@@ -1229,6 +1259,7 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
         }
         
         varChanged = true
+        guiReloadAtLastVarChange = get(ReloadGUIPointer)
         chat.scriptstate ??= {}
         if (chat.scriptstate['$' + key] !== value) debugTiming.stage(`trigger variable ${key} set${('$' + key) in chat.scriptstate ? '' : ' (new)'}`)
         chat.scriptstate['$' + key] = value
@@ -1408,15 +1439,16 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                 case 'impersonate':{
                     const effectValue = risuChatParser(effect.value,{chara:char})
                     if(effect.role === 'user'){
-                        chat.message.push({role: 'user', data: effectValue})
+                        ensureMutableChatMessages().push({role: 'user', data: effectValue})
                     }
                     else if(effect.role === 'char'){
-                        chat.message.push({role: 'char', data: effectValue})
+                        ensureMutableChatMessages().push({role: 'char', data: effectValue})
                     }
                     break
                 }
                 case 'command':{
                     const effectValue = risuChatParser(effect.value,{chara:char})
+                    ensureMutableChatMessages()
                     await processMultiCommand(effectValue, { character: char, chat })
                     break
                 }
@@ -1438,6 +1470,9 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                         if(r){
                             additonalSysPrompt = r.additonalSysPrompt
                             chat = r.chat
+                            if (chat.message !== sourceChat.message) {
+                                chatMessagesCloned = true
+                            }
                             stopSending = r.stopSending
                         }
                     }
@@ -1446,14 +1481,15 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                 case 'cutchat':{
                     const start = Number(risuChatParser(effect.start,{chara:char}))
                     const end = Number(risuChatParser(effect.end,{chara:char}))
-                    chat.message = chat.message.slice(start,end)
+                    chat.message = ensureMutableChatMessages().slice(start,end)
                     break
                 }
                 case 'modifychat':{
                     const index = Number(risuChatParser(effect.index,{chara:char}))
                     const value = risuChatParser(effect.value,{chara:char})
-                    if(chat.message[index]){
-                        chat.message[index].data = value
+                    const messages = ensureMutableChatMessages()
+                    if(messages[index]){
+                        messages[index].data = value
                     }
                     break
                 }
@@ -1585,12 +1621,19 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                     if(mode === 'display' && !luaScriptMayHaveHandler(effect.code ?? '', 'display')){
                         break
                     }
+                    if(mode === 'manual' && effectiveMode && !luaScriptMayHaveHandler(effect.code ?? '', effectiveMode)){
+                        break
+                    }
+                    // Share one manual-trigger engine slot per script instead of one per button name,
+                    // preventing bots with many risu-trigger functions from evicting editDisplay and recompiling Lua.
+                    const engineSlotMode = mode === 'manual' ? 'manual' : (effectiveMode ?? mode)
                     const triggerCodeResult = await runScripted(effect.code,{
                         lowLevelAccess: trigger.lowLevelAccess,
                         mode: effectiveMode,
-                        engineKey: buildTriggerEngineKey(effectiveMode ?? mode, trigger, luaSlotIndex),
+                        engineKey: buildTriggerEngineKey(engineSlotMode, trigger, luaSlotIndex, trigger.lowLevelAccess),
                         setVar: setVar,
                         getVar: getVar,
+                        ensureMutableMessages: ensureMutableChatMessages,
                         char: char,
                         chat: chat,
                         moduleId: trigger.moduleId,
@@ -1860,21 +1903,23 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                 case 'v2CutChat':{
                     let start = effect.startType === 'value' ? Number(risuChatParser(effect.start,{chara:char})) : Number(getVar(risuChatParser(effect.start,{chara:char})))
                     let end = effect.endType === 'value' ? Number(risuChatParser(effect.end,{chara:char})) : Number(getVar(risuChatParser(effect.end,{chara:char})))
+                    const messages = ensureMutableChatMessages()
                     if(isNaN(start)){
                         start = 0
                     }
                     if(isNaN(end)){
-                        end = chat.message.length
+                        end = messages.length
                     }
                     
-                    chat.message = chat.message.slice(start,end)
+                    chat.message = messages.slice(start,end)
                     break
                 }
                 case 'v2ModifyChat':{
                     let index = effect.indexType === 'value' ? Number(risuChatParser(effect.index,{chara:char})) : Number(getVar(risuChatParser(effect.index,{chara:char})))
                     let value = effect.valueType === 'value' ? risuChatParser(effect.value,{chara:char}) : getVar(risuChatParser(effect.value,{chara:char}))
-                    if(chat.message[index]){
-                        chat.message[index].data = value
+                    const messages = ensureMutableChatMessages()
+                    if(messages[index]){
+                        messages[index].data = value
                     }
                     break
                 }
@@ -1886,15 +1931,16 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                 case 'v2Impersonate':{
                     let value = effect.valueType === 'value' ? risuChatParser(effect.value,{chara:char}) : getVar(risuChatParser(effect.value,{chara:char}))
                     if(effect.role === 'user'){
-                        chat.message.push({role: 'user', data: value})
+                        ensureMutableChatMessages().push({role: 'user', data: value})
                     }
                     else if(effect.role === 'char'){
-                        chat.message.push({role: 'char', data: value})
+                        ensureMutableChatMessages().push({role: 'char', data: value})
                     }
                     break
                 }
                 case 'v2Command':{
                     let value = effect.valueType === 'value' ? risuChatParser(effect.value,{chara:char}) : getVar(risuChatParser(effect.value,{chara:char}))
+                    ensureMutableChatMessages()
                     await processMultiCommand(value, { character: char, chat })
                     break
                 }
@@ -2008,16 +2054,16 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                     break
                 }
                 case 'v2ModifyLorebook':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     const target = effect.targetType === 'value' ? risuChatParser(effect.target,{chara:char}) : getVar(risuChatParser(effect.target,{chara:char}))
                     const value = effect.valueType === 'value' ? risuChatParser(effect.value,{chara:char}) : getVar(risuChatParser(effect.value,{chara:char}))
 
-                    const index = char.globalLore.findIndex((v) => v[0] === target)
+                    const index = lore.findIndex((v) => v[0] === target)
                     if(index !== -1){
-                        char.globalLore[index][1] = value
+                        lore[index][1] = value
                     }
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
                     break
                 }
                 case 'v2GetLorebook':{
@@ -2042,12 +2088,12 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                     break
                 }
                 case 'v2SetLorebookActivation':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     let index = effect.indexType === 'value' ? Number(risuChatParser(effect.index,{chara:char})) : Number(getVar(risuChatParser(effect.index,{chara:char})))
                     let value = effect.value
-                    char.globalLore[index][2] = value
+                    lore[index][2] = value
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
 
                     break
                 }
@@ -2531,13 +2577,13 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                     break
                 }
                 case 'v2CreateLorebook':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     const name = effect.nameType === 'value' ? risuChatParser(effect.name,{chara:char}) : getVar(risuChatParser(effect.name,{chara:char}))
                     const key = effect.keyType === 'value' ? risuChatParser(effect.key,{chara:char}) : getVar(risuChatParser(effect.key,{chara:char}))
                     const content = effect.contentType === 'value' ? risuChatParser(effect.content,{chara:char}) : getVar(risuChatParser(effect.content,{chara:char}))
                     const insertOrder = effect.insertOrderType === 'value' ? Number(risuChatParser(effect.insertOrder,{chara:char})) : Number(getVar(risuChatParser(effect.insertOrder,{chara:char})))
                     
-                    char.globalLore.push({
+                    lore.push({
                         key: key,
                         comment: name,
                         content: content,
@@ -2548,52 +2594,52 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                         selective: false
                     })
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
                     break
                 }
                 case 'v2ModifyLorebookByIndex':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     let index = effect.indexType === 'value' ? Number(risuChatParser(effect.index,{chara:char})) : Number(getVar(risuChatParser(effect.index,{chara:char})))
                     
-                    if(Number.isNaN(index) || index < 0 || index >= char.globalLore.length || !char.globalLore[index]){
+                    if(Number.isNaN(index) || index < 0 || index >= lore.length || !lore[index]){
                         break
                     }
 
-                    const currentLore = char.globalLore[index]
+                    const currentLore = lore[index]
                     
                     let name = effect.nameType === 'value' ? risuChatParser(effect.name,{chara:char}) : getVar(risuChatParser(effect.name,{chara:char}))
                     name = name.replace(/{{slot}}/g, currentLore.comment || '')
-                    char.globalLore[index].comment = name
+                    lore[index].comment = name
                     
                     let key = effect.keyType === 'value' ? risuChatParser(effect.key,{chara:char}) : getVar(risuChatParser(effect.key,{chara:char}))
                     key = key.replace(/{{slot}}/g, currentLore.key || '')
-                    char.globalLore[index].key = key
+                    lore[index].key = key
                     
                     let content = effect.contentType === 'value' ? risuChatParser(effect.content,{chara:char}) : getVar(risuChatParser(effect.content,{chara:char}))
                     content = content.replace(/{{slot}}/g, currentLore.content || '')
-                    char.globalLore[index].content = content
+                    lore[index].content = content
                     
                     let insertOrder = effect.insertOrderType === 'value' ? risuChatParser(effect.insertOrder,{chara:char}) : getVar(risuChatParser(effect.insertOrder,{chara:char}))
                     insertOrder = insertOrder.replace(/{{slot}}/g, (currentLore.insertorder || 100).toString())
                     const insertOrderNum = Number(insertOrder)
                     if(!Number.isNaN(insertOrderNum)){
-                        char.globalLore[index].insertorder = insertOrderNum
+                        lore[index].insertorder = insertOrderNum
                     }
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
                     break
                 }
                 case 'v2DeleteLorebookByIndex':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     let index = effect.indexType === 'value' ? Number(risuChatParser(effect.index,{chara:char})) : Number(getVar(risuChatParser(effect.index,{chara:char})))
                     
-                    if(Number.isNaN(index) || index < 0 || index >= char.globalLore.length || !char.globalLore[index]){
+                    if(Number.isNaN(index) || index < 0 || index >= lore.length || !lore[index]){
                         break
                     }
 
-                    char.globalLore.splice(index, 1)
+                    lore.splice(index, 1)
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
                     break
                 }
                 case 'v2GetLorebookCountNew':{
@@ -2602,16 +2648,16 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
                     break
                 }
                 case 'v2SetLorebookAlwaysActive':{
-                    char.globalLore = char.globalLore ?? []
+                    const lore = getMutableGlobalLore()
                     let index = effect.indexType === 'value' ? Number(risuChatParser(effect.index,{chara:char})) : Number(getVar(risuChatParser(effect.index,{chara:char})))
                     
-                    if(Number.isNaN(index) || index < 0 || index >= char.globalLore.length || !char.globalLore[index]){
+                    if(Number.isNaN(index) || index < 0 || index >= lore.length || !lore[index]){
                         break
                     }
 
-                    char.globalLore[index].alwaysActive = effect.value
+                    lore[index].alwaysActive = effect.value
 
-                    updateCharacterField('globalLore', char.globalLore)
+                    updateCharacterField('globalLore', lore)
                     break
                 }
                 case 'v2RegexTest':{
@@ -2828,14 +2874,22 @@ export async function runTrigger(char:character,mode:triggerMode, arg:{
         // in other messages too (0.9.80 skipped this for Lua buttons and broke such bots). A bot that keeps its
         // button state in chat variables and shows it only in the button's own message opts out with the chat
         // variable __risubard_fast_buttons = 1; its Lua-only buttons then redraw that message alone (Chat.svelte).
+        // If the trigger already invoked reloadDisplay / v2UpdateGUI after the last variable write, skip a second wave.
+        const alreadyRedrewAll = guiReloadAtLastVarChange >= 0 && get(ReloadGUIPointer) > guiReloadAtLastVarChange
         const ran = triggers.filter((t) => {
             const kind = t?.effect?.[0]?.type
             return kind === 'triggerlua' || kind === 'triggercode' || (!!arg.manualName && t.comment === arg.manualName)
         })
         const luaOnly = ran.every((t) => (t?.effect ?? []).every((e) => e?.type === 'triggerlua'))
         const fast = mode === 'manual' && luaOnly && getVar('__risubard_fast_buttons') === '1'
-        debugTiming.stage(fast ? 'variables changed, fast buttons: no redraw of every message' : 'variables changed, redraw every message')
-        if (!fast) {
+        debugTiming.stage(
+            alreadyRedrewAll
+                ? 'variables changed, trigger already redrew every message'
+                : fast
+                    ? 'variables changed, fast buttons: no redraw of every message'
+                    : 'variables changed, redraw every message'
+        )
+        if (!fast && !alreadyRedrewAll) {
             ReloadGUIPointer.set(get(ReloadGUIPointer) + 1)
         }
     }

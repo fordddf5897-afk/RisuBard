@@ -36,6 +36,22 @@ describe('mergeTriggerChat', () => {
         expect(mergeTriggerChat(chat(), chat())).toBe('same')
     })
 
+    test('short-circuits immediately when live and next are the same chat object reference', () => {
+        const live = chat()
+        expect(mergeTriggerChat(live, live)).toBe('same')
+    })
+
+    test('merges changed variables cleanly when next shares the untouched live message array', () => {
+        const live = chat()
+        const shallowNext: Chat = {
+            ...live,
+            scriptstate: { ...live.scriptstate, $a: '42' },
+        }
+        expect(mergeTriggerChat(live, shallowNext)).toBe('merged')
+        expect(live.message).toBe(shallowNext.message)
+        expect(live.scriptstate).toEqual({ $a: '42', $b: '2' })
+    })
+
     test('refuses when a message changed, was added or the chat is another', () => {
         expect(mergeTriggerChat(chat(), chat({ message: [{ role: 'user', data: 'hi' }, { role: 'char', data: 'edited' }] } as Partial<Chat>))).toBe(false)
         expect(mergeTriggerChat(chat(), chat({ message: [{ role: 'user', data: 'hi' }] } as Partial<Chat>))).toBe(false)

@@ -388,6 +388,22 @@ export async function importRisum(data: Uint8Array, transaction?: ImportTransact
     return true
 }
 
+export async function importModuleBytes(
+    file: { name: string, data: Uint8Array },
+    transaction?: ImportTransaction,
+): Promise<boolean> {
+    const lower = file.name.toLowerCase()
+    if (lower.endsWith('.risum')) {
+        return importRisum(file.data, transaction)
+    }
+    if (lower.endsWith('.charx')) {
+        if (!transaction) return (await runImport(tx => importModuleBytes(file, tx))) === true
+        await importCharacterProcess({ name: file.name, data: file.data, transaction, installAs: 'module' })
+        return true
+    }
+    throw new Error(language.errors.noData)
+}
+
 export async function importModule(){
     const f = await selectSingleFile(['json', 'lorebook', 'risum', 'charx'])
     if (!f) return
@@ -607,15 +623,49 @@ export function getModuleLorebooksWithSources(context?:ChatContext) {
     return lorebooks
 }
 
-export function getModuleAssets(context?:ChatContext) {
+export function getModuleAssetSources(context?:ChatContext): { ownerKey: string; assets: [string, string, string][] }[] {
     const modules = getModules(context)
-    let assets: [string,string,string][] = []
+    const sources: { ownerKey: string; assets: [string, string, string][] }[] = []
     for (const module of modules) {
-        if(!module){
+        if (!module?.assets || module.assets.length === 0) {
             continue
         }
-        if (module.assets) {
-            assets = assets.concat(module.assets)
+        sources.push({
+            ownerKey: `module:${module.id}`,
+            assets: module.assets,
+        })
+    }
+    return sources
+}
+
+export function getModuleAssets(context?:ChatContext) {
+    const modules = getModules(context)
+    let single: [string,string,string][] | null = null
+    let total = 0
+    for (const module of modules) {
+        if(!module?.assets || module.assets.length === 0){
+            continue
+        }
+        if (total === 0) {
+            single = module.assets
+        } else {
+            single = null
+        }
+        total += module.assets.length
+    }
+    if (total === 0) {
+        return [] as [string,string,string][]
+    }
+    if (single) {
+        return single.slice()
+    }
+    const assets: [string,string,string][] = new Array(total)
+    let offset = 0
+    for (const module of modules) {
+        const modAssets = module?.assets
+        if (!modAssets || modAssets.length === 0) continue
+        for (let i = 0; i < modAssets.length; i++) {
+            assets[offset++] = modAssets[i]
         }
     }
     return assets

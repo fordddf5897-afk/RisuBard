@@ -1,5 +1,6 @@
 import { fastSnapshot } from '../gui/fastSnapshot.svelte';
 import { invalidateCharacterSnapshotCache, invalidateModuleSnapshotCache } from '../plugins/apiV3/pluginSnapshotCache.svelte';
+import { invalidateAssetArrayIndex, registerRawDatabaseAssets } from '../parser/assetIndex';
 import { get } from 'svelte/store';
 import type { ChatScriptstateCheckpoint, StoredSwipeScriptstateCheckpoint } from '../chatScriptstateCheckpoint';
 import type { TagAutocompleteSettings } from '../tagAutocomplete/settings';
@@ -9,6 +10,7 @@ import { changeLanguage, language } from '../../lang';
 import { DEFAULT_CHAT_LOAD_ADDITIONAL_PAGES, DEFAULT_CHAT_LOAD_INITIAL_PAGES, normalizeChatLoadPages } from '../chatLoadPages';
 import { normalizeChatPageSize } from '../chatPagination';
 import { normalizeChatUploadChunkMiB } from './chatUploadSettings';
+import { normalizeNewChatNameMode, type NewChatNameMode } from '../displayName';
 import { normalizeCollectionOrganizers, type CollectionOrganizers } from '../collectionOrganizer';
 import type { RisuPlugin } from '../plugins/plugins.svelte';
 import type {triggerscript as triggerscriptMain} from '../process/triggers';
@@ -883,6 +885,8 @@ export function setDatabase(data:Database){
     data.showPresetInSidebar ??= true
     data.showPersonaInSidebar ??= true
     data.pinPersonaOnNewChat ??= true
+    data.newChatNameMode = normalizeNewChatNameMode(data.newChatNameMode)
+    data.newChatNameCustom = typeof data.newChatNameCustom === 'string' ? data.newChatNameCustom : ''
     data.sidebarMinimalMode ??= false
     data.sidebarChatListViewMode ??= 'list'
     data.sidebarRecentModelLimit ??= 5
@@ -1009,7 +1013,7 @@ export function setDatabase(data:Database){
             ? data.risuBardResponseExcludeUserMessages
             : data.risuBardResponseIncludeUserMessages === false
     data.risuBardHideOocTurns = data.risuBardHideOocTurns === true
-    data.risuBardCacheFriendlyContext = data.risuBardCacheFriendlyContext === true
+    data.risuBardCacheFriendlyContext = data.risuBardCacheFriendlyContext !== false
     data.risuBardOocMarkdown = data.risuBardOocMarkdown !== false
     data.risuBardOocFontSize = typeof data.risuBardOocFontSize === 'number' && Number.isFinite(data.risuBardOocFontSize)
         ? Math.min(48, Math.max(8, data.risuBardOocFontSize)) : 14
@@ -1171,6 +1175,7 @@ export function setDatabase(data:Database){
 export function setDatabaseLite(data:Database){
     invalidateModuleSnapshotCache()
     invalidateCharacterSnapshotCache()
+    registerRawDatabaseAssets(data)
     DBState.db = data
 }
 
@@ -1193,7 +1198,10 @@ export function setCurrentCharacter(char:character){
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
-    invalidateCharacterSnapshotCache(DBState.db.characters[get(selectedCharID)])
+    const prev = DBState.db.characters[get(selectedCharID)]
+    invalidateCharacterSnapshotCache(prev)
+    if (prev?.chaId) invalidateAssetArrayIndex(prev.additionalAssets, `char:${prev.chaId}`)
+    if (char?.chaId) invalidateAssetArrayIndex(char.additionalAssets, `char:${char.chaId}`)
     DBState.db.characters[get(selectedCharID)] = char
 }
 
@@ -1210,7 +1218,10 @@ export function setCharacterByIndex(index:number,char:character){
     if(!DBState.db.characters){
         DBState.db.characters = []
     }
-    invalidateCharacterSnapshotCache(DBState.db.characters[index])
+    const prev = DBState.db.characters[index]
+    invalidateCharacterSnapshotCache(prev)
+    if (prev?.chaId) invalidateAssetArrayIndex(prev.additionalAssets, `char:${prev.chaId}`)
+    if (char?.chaId) invalidateAssetArrayIndex(char.additionalAssets, `char:${char.chaId}`)
     DBState.db.characters[index] = char
 }
 
@@ -1612,6 +1623,12 @@ export interface DynamicOutput {
     dynamicRequest: boolean
 }
 
+export interface PersonaFolder {
+    id: string
+    name?: string
+    color?: string
+}
+
 export interface RisuPersona {
     personaPrompt:string
     name:string
@@ -1619,9 +1636,11 @@ export interface RisuPersona {
     largePortrait?:boolean
     id?:string
     note?:string
+    folderId?:string | null
     customModuleToggle?:string
     embeddedModule?:RisuModule
     portraitPrompt?:import('../bardPainter/personaPortrait').PersonaPortraitPrompt
+    builderMetadata?:import('../personaKeywordBuilder').PersonaBuilderMetadata
 }
 
 export type BlockedRealmCreator = {
@@ -1891,6 +1910,7 @@ export interface Database{
     openrouterFallback:boolean
     selectedPersona:number
     personas:RisuPersona[]
+    personaFolders?:PersonaFolder[]
     assetWidth:number
     animationSpeed:number
     botSettingAtStart:false
@@ -2162,6 +2182,8 @@ export interface Database{
     showPresetInSidebar:boolean
     showPersonaInSidebar:boolean
     pinPersonaOnNewChat:boolean
+    newChatNameMode?: NewChatNameMode
+    newChatNameCustom?: string
     sidebarMinimalMode?:boolean
     sidebarChatListViewMode?: 'list' | 'thumbnail'
     sidebarRecentModelLimit?:number
@@ -2198,7 +2220,7 @@ export interface Database{
     useExperimentalGoogleTranslator:boolean
     thinkingTokens: number
     thinkingType: 'off' | 'budget' | 'adaptive'
-    adaptiveThinkingEffort: 'low' | 'medium' | 'high' | 'max'
+    adaptiveThinkingEffort: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
     antiServerOverloads: boolean
     hypaCustomSettings: {
         url: string,
@@ -2411,7 +2433,7 @@ export interface SeparateParameters{
     reasoning_effort?:number
     thinking_tokens?:number
     thinking_type?: 'off' | 'budget' | 'adaptive'
-    adaptive_thinking_effort?: 'low' | 'medium' | 'high' | 'max'
+    adaptive_thinking_effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
     outputImageModal?:boolean
     verbosity?:number
 }
@@ -2495,6 +2517,7 @@ export interface character{
     notes:string
     chats:Chat[]
     personas?:RisuPersona[]
+    personaFolders?:PersonaFolder[]
     chatFolders: ChatFolder[]
     chatPage: number
     viewScreen: 'emotion'|'none'|'imggen',
@@ -2770,7 +2793,7 @@ export interface botPreset{
     reasonEffort?:number
     thinkingTokens?:number
     thinkingType?: 'off' | 'budget' | 'adaptive'
-    adaptiveThinkingEffort?: 'low' | 'medium' | 'high' | 'max'
+    adaptiveThinkingEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'
     outputImageModal?:boolean
     seperateModelsForAxModels?:boolean
     seperateModels?:{
@@ -3072,6 +3095,8 @@ export interface Chat{
      * (temperature, top_p, penalties, ...). Off (or absent) => preset params only.
      * No effect in classic mode, where prompt-preset params already apply. */
     usePromptPresetParams?: boolean
+    /** Set when the user completes or skips the character's onboarding for this chat. */
+    onboardingDone?: boolean
     /** Runtime-only: true while awaiting hydration from server. Never persisted. */
     _placeholder?: boolean
 }
@@ -3102,8 +3127,7 @@ export interface OnboardingQuestion{
 
 /**
  * A creator-defined set of choices shown before a chat starts (upstream card
- * spec, `extensions.risuai.onboarding`). Kept through card import/export but
- * not shown yet.
+ * spec, `extensions.risuai.onboarding`). Each answer is written to a chat variable.
  */
 export interface CharacterOnboarding{
     enabled:boolean
@@ -3112,8 +3136,12 @@ export interface CharacterOnboarding{
     description?:string
     questions:OnboardingQuestion[]
     html?:string
+    /** When true in HTML mode, renders the popup in a frameless full-viewport canvas. */
+    fullCustomHTML?:boolean
     /** Also shows a floating button on the chat screen that opens the onboarding. */
     floatingButton?:boolean
+    /** Custom HTML rendered inside the top-right floating button when floatingButton is enabled. */
+    floatingButtonHTML?:string
 }
 
 export interface ChatFolder{
