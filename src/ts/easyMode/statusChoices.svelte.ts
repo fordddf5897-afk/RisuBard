@@ -59,6 +59,21 @@ export function loadStatusChoices(): Promise<void> {
     })()
 }
 
+/** The connection broke while it was written: how long after that it is looked whether it was written all the same. (the server may be writing it still, or not be reached yet) */
+const LOOK_AGAIN = [0, 1000, 3000]
+/** Whether the file has for this work what was to be written, although the answer said something else or never came. */
+async function isWritten(chaId: string, wanted: StatusChoices, broken: boolean): Promise<boolean> {
+    const own = (all: StatusChoices) => JSON.stringify(Object.hasOwn(all, chaId) ? all[chaId] : null)
+    for (const wait of broken ? LOOK_AGAIN : [0]) {
+        if (wait) await new Promise((done) => { setTimeout(done, wait) })
+        try {
+            inFile = cleanStatusChoices((await readPersistentJsonWithVersion<unknown>(KEPT_KEY)).value)
+            if (own(inFile) === own(wanted)) return true
+        } catch { /* not reached: looked at once more, or it stays unknown */ }
+    }
+    return false
+}
+
 let writing: Promise<unknown> = Promise.resolve()
 /** At once on this screen; the file follows. When it could not be written down it rejects, and the screen goes back to what the file holds. */
 export function chooseStatus(chaId: string, change: StatusChoice): Promise<void> {
@@ -79,7 +94,11 @@ export function chooseStatus(chaId: string, change: StatusChoice): Promise<void>
                     return
                 } catch (error) {
                     // (only another device's writing in between is a reason to try again: a screen that may not write any more, or a server that does not answer, says the same each time)
-                    if (attempt >= 4 || (error as Error | null)?.name !== 'ConflictError') throw error
+                    if ((error as Error | null)?.name === 'ConflictError' && attempt < 4) continue
+                    // (`fetch` throws this when no answer came)
+                    if (!await isWritten(chaId, next, error instanceof TypeError)) throw error
+                    writes++
+                    return
                 }
             }
         } finally {

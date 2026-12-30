@@ -29,9 +29,10 @@
     function pick(change: StatusChoice) {
         // (turned off for this work: the tab would go away under the finger)
         if (change.off) easyStatus.asked = true
+        // (what was folded until now may be another box than the one chosen. Not chosen by hand: it stays the one that was remembered, or else it is the one found now)
+        const folds = change.pick || !choice.fold ? undefined : choice.folds ?? (change.off ? undefined : signToFold(true))
         candidates = null
-        // (what was folded until now may be another box)
-        void choose({ ...change, folds: undefined })
+        void choose({ ...change, folds })
     }
 </script>
 

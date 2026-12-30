@@ -2,9 +2,11 @@
 // 상태창 검수에서 찾아 고친 것(g55)과, 전에는 시험이 놓치던 고장을 실제 앱에서 본다. (단위 시험으로 볼 수 있는 것은 statusChoices · statusFind · statusHunt의 시험에, 상태창 찾기의 것은 page-easy-status-hunt.cjs에 있다)
 //   · 사본: 상태 탭을 열거나 앞 턴으로 가도 대화 안의 고르는 칸이 그대로인지, 소리와 영상은 사본에 없는지, 둘째 버튼을 누르면 둘째 버튼이 눌리는지
 //   · 접기: 접은 상태창이 며칠 안 나와도 다른 상자를 접지 않는지, 작품이 붙여 둔 속성이 남는지, 답을 쓰는 동안에는 접지 않는지, 아카라이브용 복사에 내용이 들어가는지, 폰의 한 줄에서는 펼쳐진 모양인지
-//   · 고른 것: 서버의 답이 늦어도 뒤집히지 않는지, 저장하지 못하면 되돌아가고 그렇게 말하는지, 한 번만 보내는지
+//   · 고른 것: 서버의 답이 늦어도 뒤집히지 않는지, 저장하지 못하면 되돌아가고 그렇게 말하는지, 한 번만 보내는지, 저장은 되고 답만 끊겼으면 그대로 두는지
 //   · 대화 칸의 글이 쉬지 않고 바뀌어도 새 상태창이 나오는지, 다른 대화로 가면 앞 대화의 것이 남지 않는지
-//   · 자동 번역: 앞 턴으로 가도 번역을 새로 시키지 않는지, 이미 번역된 턴은 번역된 채로 나오는지
+//   · 자동 번역: 앞 턴으로 가도 번역을 새로 시키지 않는지, 이미 번역된 턴은 번역된 채로 나오는지, 답마다 글 상자가 둘이어도 번역되지 않은 앞 턴까지 가는지, 접은 뒤에 번역을 꺼도 접히는지
+//   · 새로운 이미지 처리(베타): 화면에 없던 앞 턴의 그림도 주소를 찾는지
+//   (접은 뒤에 상태창의 항목이 달라지는 것은 page-easy-status-fold.cjs)
 // 사용: node page-easy-status-fixes.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
 const { client, serverHash } = require('./h.cjs');
 const { appPage, until, sleep, SUB_MODEL_OPS } = require('./app-page.cjs');
@@ -28,7 +30,7 @@ const KEPT = Buffer.from('cache/bangju-status.json').toString('hex');
 (async () => {
     const api = await client(base).login();
     const got = await api.readDb(); const db = got.db;
-    const [a, b, c, d, e] = db.characters;
+    const [a, b, c, d, e, f, g] = db.characters;
     const plain = { customscript: [], modules: [], triggerscript: [], firstMessage: '안녕.', desc: '', chatPage: 0 };
     const numbered = (count, make) => Array.from({ length: count }, (_, at) => make(at + 1));
     Object.assign(a, plain, { name: '칸이 든 상태창', customscript: [rule('상태창', '\\[칸\\|(\\d+)\\]', tabs('tab$1'))], chats: [chat('ca', '대화', numbered(3, turn => `이야기 ${turn}.\n\n[칸|${turn}]`))] });
@@ -37,20 +39,27 @@ const KEPT = Buffer.from('cache/bangju-status.json').toString('hex');
     const english = turn => `Story ${turn}.\n\n\`\`\`\nPlace: Forest ${turn}\nTime: Night\nHealth: ${turn}/100\n\`\`\``;
     Object.assign(d, plain, { name: '번역하는 작품', chats: [chat('cd', '대화', numbered(40, english))] });
     Object.assign(e, plain, { name: '고르는 작품', customscript: [rule('상태창', '\\[상태\\|(.+?)\\|(\\d+)\\]', state), rule('쪽지', '\\[쪽지\\]', '<div class="memo"><div>새 쪽지 3개</div></div>')], chats: [chat('ce', '대화', ['[쪽지]\n\n글.\n\n[상태|집|1]', '[쪽지]\n\n글.\n\n[상태|학교|2]'])] });
+    // two code boxes in each answer, the status window is the second
+    Object.assign(f, plain, { name: '상자 둘을 번역하는 작품', chats: [chat('cf', '대화', numbered(40, turn => `Story ${turn}.\n\n\`\`\`\nMemo: Lamp ${turn}\nLine: ${turn}\n\`\`\`\n\nStory.\n\n\`\`\`\nPlace: Forest ${turn}\nTime: Night\nHealth: ${turn}/100\n\`\`\``))] });
+    // a picture named by an asset alone; only the last turn and those that are not on the page at first have one
+    const picture = db.characters.flatMap(one => one.additionalAssets ?? []).find(([, file]) => /^assets\//.test(file))?.[1] ?? 'assets/none.png';
+    Object.assign(g, plain, { name: '그림이 든 상태창', additionalAssets: [['mika_smile.png', picture, 'png']], customscript: [rule('상태창', '\\[상태\\|(.+?)\\|(\\d+)\\]', '<div class="st"><img src="mika_smile.png"><div>장소: $1</div><div>시간: 밤</div><div>호감도: $2 / 100</div></div>')], chats: [chat('cg', '대화', numbered(40, turn => `이야기 ${turn}.${turn > 25 && turn < 40 ? '' : `\n\n[상태|숲 ${turn}|${turn}]`}`))] });
     const wrote = await api.writeDb(db, got.etag);
     const patched = await api.patchDb([...SUB_MODEL_OPS, { op: 'add', path: '/language', value: 'ko' }, { op: 'add', path: '/maxContext', value: 200000 }, { op: 'add', path: '/translator', value: '' }, { op: 'add', path: '/translatorType', value: 'llm' }, { op: 'add', path: '/autoTranslate', value: false }], serverHash((await api.readDb()).db));
     const readKept = async () => { const answer = await fetch(`${base}/api/read`, { headers: api.headers({ 'file-path': KEPT }) }); const text = await answer.text(); return text ? JSON.parse(text) : {}; };
 
-    // `file.read`, `file.write`: how the requests for the file of the choices are answered (null: as usual, a number: that much later, false: not at all)
+    // `file.read`, `file.write`: how the requests for the file of the choices are answered (null: as usual, a number: that much later, false: not at all, 'lost': written, but the connection breaks before the answer, 'cut': the connection breaks before it is written)
     const file = { read: null, write: null, writes: 0 };
-    const words = { Place: '장소', Time: '시간', Health: '체력', Forest: '숲', Night: '밤', Story: '이야기' };
+    const words = { Place: '장소', Time: '시간', Health: '체력', Forest: '숲', Night: '밤', Story: '이야기', Memo: '쪽지', Line: '줄', Lamp: '등불' };
     let translated = 0;
     const app = await appPage(base, { onRequest: (request, url) => {
         const kept = request.headers()['file-path'] === KEPT ? (/\/api\/write$/.test(url) ? 'write' : /\/api\/read$/.test(url) ? 'read' : '') : '';
         if (kept) {
             if (kept === 'write') file.writes++;
             if (file[kept] === null) return false;
-            if (file[kept] === false) request.respond({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }).catch(() => {});
+            if (kept === 'write' && file.write === 'cut') request.abort('connectionreset').catch(() => {});
+            else if (kept === 'write' && file.write === 'lost') fetch(url, { method: request.method(), headers: request.headers(), body: request.postData() }).then(() => request.abort('connectionreset')).catch(() => {});
+            else if (file[kept] === false) request.respond({ status: 500, contentType: 'application/json', body: '{"error":"no"}' }).catch(() => {});
             // (a write reaches the server later; what is read is read now, and only its answer comes later)
             else sleep(kept === 'write' ? file.write : 0).then(() => fetch(url, { method: request.method(), headers: request.headers(), body: request.postData() })).then(async answer => { const body = Buffer.from(await answer.arrayBuffer()); const headers = Object.fromEntries([...answer.headers].filter(([name]) => !/^(content-encoding|content-length|transfer-encoding|connection)$/.test(name))); setTimeout(() => request.respond({ status: answer.status, headers, body }).catch(() => {}), kept === 'read' ? file.read ?? 0 : 0); });
             return true;
@@ -60,7 +69,7 @@ const KEPT = Buffer.from('cache/bangju-status.json').toString('hex');
         if (request.method() === 'POST' && /\/proxy2$/.test(url) && /translat/i.test(request.postData() ?? '')) {
             translated++;
             const asked = JSON.parse(request.postData()).messages.at(-1).content;
-            const content = asked.replace(/Place|Time|Health|Forest|Night|Story/g, word => words[word]);
+            const content = asked.replace(/Place|Time|Health|Forest|Night|Story|Memo|Line|Lamp/g, word => words[word]);
             request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] }) }).catch(() => {});
             return true;
         }
@@ -167,9 +176,19 @@ const KEPT = Buffer.from('cache/bangju-status.json').toString('hex');
     await sleep(4500); file.read = null;
     ok('chosen before the answer of the server is there: that answer does not turn it back (1-2)', await switched() === 'false' && await inChat() === 0, `${await switched()} ${await inChat()}`);
     await until(async () => !(await readKept())[e.chaId], 8000);
+    const saidSo = () => page.evaluate(() => /선택한 내용을 저장하지 못해서 이전 상태로 되돌렸습니다/.test(document.body.innerText));
+    file.write = 'lost'; file.writes = 0;
+    await fold(); await until(async () => (await readKept())[e.chaId]?.fold, 6000); await sleep(1500); file.write = null;
+    ok('written down, but the answer never came: it stays chosen, and nothing is said about it (g55-5)', await switched() === 'true' && await inChat() === 2 && file.writes === 1 && !(await saidSo()) && (await readKept())[e.chaId]?.fold === true, `${await switched()} ${await inChat()} writes ${file.writes} ${await saidSo()}`);
+    await fold(); await until(async () => !(await readKept())[e.chaId], 8000);
+    ok('and what is chosen after that is written down as well (g55-5)', await switched() === 'false' && !(await readKept())[e.chaId] && !(await saidSo()));
+    file.write = 'cut'; file.writes = 0;
+    await fold();
+    ok('the connection breaks before it is written: it goes back, and says so (g55-5)', await until(saidSo, 12000) && await switched() === 'false' && await inChat() === 0 && file.writes === 1 && !(await readKept())[e.chaId], `${await switched()} ${await inChat()} writes ${file.writes}`);
+    await until(async () => !(await saidSo()), 12000);
     file.write = false; file.writes = 0;
     await fold();
-    ok('not written down: it goes back at once, and that is what it says (1-3)', await until(() => page.evaluate(() => /선택한 내용을 저장하지 못해서 이전 상태로 되돌렸습니다/.test(document.body.innerText)), 8000) && await switched() === 'false' && await inChat() === 0 && file.writes === 1, `${await switched()} ${await inChat()} writes ${file.writes}`);
+    ok('not written down: it goes back at once, and that is what it says (1-3)', await until(saidSo, 8000) && await switched() === 'false' && await inChat() === 0 && file.writes === 1, `${await switched()} ${await inChat()} writes ${file.writes}`);
     file.write = null;
     await press('[data-easy-status-choose]'); await until(() => page.$('[data-easy-status-candidate]'), 4000);
     await page.evaluate(() => [...document.querySelectorAll('[data-easy-status-candidate]')].find(item => /새 쪽지/.test(item.innerText)).querySelector('[data-easy-status-pick]').click());
@@ -201,10 +220,28 @@ const KEPT = Buffer.from('cache/bangju-status.json').toString('hex');
     const before = translated; const steps = 40 - firstTurn + 3;
     for (let step = 0; step < steps; step++) await back();
     ok('going back past what is on the page asks no model for a translation, and goes on (2-1)', translated === before && await turn() === `턴 ${40 - steps}` && (await box()).includes(`Forest ${40 - steps}`), `${translated - before} more; ${await turn()} ${await box()}; first drawn ${drawnFirst}`);
+    // (folded while its labels are translated: they are others when the translation is off again)
+    await fold(); await until(async () => (await readKept())[d.chaId]?.folds, 6000);
+    const foldedAsTranslated = (await readKept())[d.chaId]?.folds?.keys?.join();
+    await home(); await enter(f); await openTab();
+    ok('the tab shows the second of two code boxes, translated', await until(async () => /장소: 숲 40/.test(await box()), 20000), await box());
+    await until(async () => { const was = translated; await sleep(2500); return was === translated; }, 40000);
+    const two = translated;
+    for (let step = 0; step < steps; step++) await back();
+    ok('with two code boxes in each answer it goes on past the translated turns too (g55-4)', translated === two && await turn() === `턴 ${40 - steps}` && (await box()).includes(`Place: Forest ${40 - steps}`), `${translated - two} more; ${await turn()} ${await box()}`);
     ok('nothing is left behind of what was drawn out of sight', (await page.$$('body > .chattext, body > [data-painter-body]')).length === 0);
 
     // ---- 답을 쓰는 동안
-    ok('answers come piece by piece', await settings({ translator: '', autoTranslate: false, useStreaming: true }));
+    ok('answers come piece by piece', await settings({ translator: '', autoTranslate: false, useStreaming: true, newImageHandlingBeta: true }));
+    await enter(d); await openTab();
+    ok('folded while it was translated, and the translation is off now: still folded, and the tab has the last one (g55-2)', foldedAsTranslated === '장소,시간,체력' && await until(async () => await inChat() > 5, 5000) && await page.$$eval('[data-easy-chat] .chattext pre', list => list.every(item => item.closest('[data-bangju-fold]'))) && /Place: Forest 40/.test(await box()), `${foldedAsTranslated} ${await inChat()} ${await box()}`);
+    await home(); await enter(g); await openTab();
+    const pictureIn = where => page.$eval(`${where} img`, item => item.getAttribute('src')).catch(() => '');
+    await until(async () => /asset/.test(await pictureIn('[data-easy-chat] .x-risu-st')), 8000);
+    const inPlace = await pictureIn('[data-easy-chat] .x-risu-st');
+    await back();
+    ok('a picture named by an asset has its address in a turn that is not on the page too (g55-9)', await turn() === '턴 25' && /asset/.test(inPlace) && await pictureIn('[data-easy-side-status] [data-easy-status-box]') === inPlace, `${await turn()} ${inPlace} ${await pictureIn('[data-easy-side-status] [data-easy-status-box]')}`);
+    await home();
     await enter(c); await openTab(); await until(async () => await inChat() > 0, 8000);
     await page.evaluate(() => {
         const real = window.fetch;

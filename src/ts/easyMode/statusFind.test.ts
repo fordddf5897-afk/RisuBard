@@ -1,9 +1,98 @@
 import { describe, expect, it } from 'vitest'
-import { cleanSign, findStatus, isStatusWord, labelsOf, linesOf, pairsOf, sameSign, statusBlocks, statusWords } from './statusFind'
+import { cleanSign, findStatus, formsOf, isStatusWord, labelsOf, linesOf, pairsOf, sameSign, statusBlocks, statusWords, type StatusSign } from './statusFind'
 
 const answer = (html: string, skip: string[] = []) => { const root = document.createElement('span'); root.className = 'chattext'; root.innerHTML = `<span data-painter-body style="display: contents">${html}</span>`; return { blocks: statusBlocks(root, skip) } }
 const found = (html: string[], skip: string[] = []) => { const it = findStatus(html.map((one) => answer(one, skip))); return it ? { at: it.at, words: statusWords(it.block.lines), kind: it.block.sign.kind } : null }
 const card = (place: string, time: string, liking: number, mood: string) => `<p>파도가 방파제를 넘었다. 시간은 느리게 흘렀다.</p><p><mark>“장소는 여기야: 항구.”</mark></p><div class="x-risu-st" style="border:1px solid #333"><div>🌊 ${place} <span>${time} · 비</span></div><div><div style="display:flex"><b>미카의 호감도</b><span>${liking} / 100</span></div><div style="height:8px"><div style="width:${liking}%"></div></div><div>기분 · ${mood}</div><div>소지품 · 낡은 표, 등불</div></div></div>`
+
+describe('the one that is folded, in the other forms it takes (g55)', () => {
+    const code = (...lines: string[]) => `<pre class="hljs"><code>${lines.join('\n')}</code></pre>`
+    const signs = (...parts: string[]) => answer(`<p>글.</p>${parts.join('<p>글.</p>')}`).blocks.map((block) => block.sign)
+    /** Which of these answers have something folded in them, and what: by the first label. */
+    const folded = (seen: StatusSign[][], sign = seen[0][0]) => {
+        const forms = formsOf(sign, seen, () => findStatus([...seen].reverse().slice(0, 5).map((own) => ({ blocks: own.map((one) => ({ nodes: [], sign: one, lines: one.keys.map((key) => `${key}: 1`), edge: true, score: 0 })) })))?.block.sign)
+        return seen.map((own) => own.filter((one) => forms.some((form) => sameSign(form, one))).map((one) => one.keys[0]).join('+') || '-').join(' ')
+    }
+    const state = (n: number) => code('[상태창]', '장소: 숲', '시간: 밤', `체력: ${n}/100`)
+    const other = code('마나: 3', '레벨: 4', '골드: 5')
+    it('somebody else is told of; a line more each time; other lines under the same heading', () => {
+        const of = (who: string) => signs(code(`${who} 기분: 좋음`, `${who} 복장: 외투`))
+        expect(folded([of('미카'), of('미카'), of('노아')])).toBe('미카 기분 미카 기분 노아 기분')
+        expect(folded([of('미카'), of('노아'), of('준'), of('미카')])).toBe('미카 기분 노아 기분 준 기분 미카 기분')
+        const labels = ['가', '나', '다', '라', '장소', '시간', '날씨', '기분', '복장']
+        expect(folded([4, 5, 6, 7, 8, 9].map((count) => signs(code(...labels.slice(0, count).map((label) => `${label}: 1`)))))).toBe('가 가 가 가 가 가')
+        // (labels of its own that say nothing by themselves)
+        const person = ['이름', '나이', '직업', '취미', '별명', '학교', '가족', '습관', '말투']
+        expect(folded([0, 1, 2, 3, 4, 5].map((from) => signs(code(...person.slice(from, from + 4).map((label) => `${label}: 1`)))))).toBe('이름 나이 직업 취미 별명 학교')
+        expect(folded([signs(state(1)), signs(code('[상태창]', '마나: 3', '이름: 노아'))])).toBe('장소 마나')
+        for (const make of [(who: string) => `<table><tbody><tr><td>${who} 기분</td><td>좋음</td></tr><tr><td>${who} 복장</td><td>외투</td></tr></tbody></table>`, (who: string) => `<div><div>${who} 기분: 좋음</div><div>${who} 복장: 외투</div></div>`, (who: string) => `<ul><li>${who} 기분: 좋음</li><li>${who} 복장: 외투</li><li>${who} 체력: 3</li></ul>`]) {
+            expect(folded([signs(make('미카')), signs(make('노아'))])).toBe('미카 기분 노아 기분')
+        }
+    })
+    it('quite other labels: when it has come twice since, not before; and no more when the first one is back', () => {
+        const plain = signs(code('장소: 숲', '시간: 밤', '체력: 3'))
+        const english = signs(code('[Status]', 'Place: Forest', 'Time: Night', 'Health: 3'))
+        expect(folded([signs(state(1)), english])).toBe('장소 -')
+        expect(folded([signs(state(1)), english, english])).toBe('장소 Place Place')
+        expect(folded([plain, signs(other), signs(other), plain])).toBe('장소 - - 장소')
+        // twice another one, and the last for a long time: the one between stays
+        const last = signs(code('목표: 가', '관계: 나', '피로: 3'))
+        expect(folded([plain, signs(other), signs(other), last, last, last, last])).toBe('장소 마나 마나 목표 목표 목표 목표')
+    })
+    it('a chat where it never was: the one that is found there, if it is of the same kind (g55-2)', () => {
+        const sign = signs(state(1))[0]
+        expect(folded([signs(other)], sign)).toBe('마나')
+        expect(folded([signs(other), signs('<p>글.</p>')], sign)).toBe('마나 -')
+        // (found in an answer that is not among those looked at)
+        expect(formsOf(sign, [], () => signs(other)[0]).map((one) => one.keys[0])).toEqual(['장소', '마나'])
+        expect(formsOf(sign, [])).toEqual([sign])
+        expect(folded([signs('<div><div>마나: 3</div><div>레벨: 4</div><div>골드: 5</div></div>')], sign)).toBe('-')
+        expect(folded([signs('<div class="x-risu-st"><div>마나: 3</div><div>레벨: 4</div><div>골드: 5</div></div>')], sign)).toBe('-')
+    })
+    it('something else is not taken for it (2-2)', () => {
+        const phone = code('[메신저]', '미카: 어디야', '노아: 학교', '시간: 오후 3시')
+        const talk = '<div><div>지금 시간 돼</div><div>기분 좋아 보여</div><div>건강 조심해</div></div>'
+        const todo = code('[할 일]', '목표: 표', '장소: 매표소', '보상: 3000원')
+        expect(folded([signs(state(1)), signs(state(2)), ...Array.from({ length: 5 }, () => signs(phone))])).toBe('장소 장소 - - - - -')
+        // (without a heading: one label of a status window among names is not enough)
+        const noHeading = code('미카: 어디야', '노아: 학교', '시간: 오후 3시')
+        expect(folded([signs(code('장소: 숲', '시간: 밤', '체력: 3')), signs(noHeading), signs(noHeading), signs(noHeading)])).toBe('장소 - - -')
+        expect(folded([signs(state(1)), signs(todo), signs(todo), signs(todo)])).toBe('장소 - - -')
+        expect(folded([signs(phone), signs(phone)], signs(state(1))[0])).toBe('- -')
+        expect(folded([signs(todo), signs(todo)], signs(state(1))[0])).toBe('- -')
+        // (without a heading, where the window has one)
+        const quest = signs(code('목표: 표', '장소: 매표소', '보상: 3000원'))
+        expect(folded([signs(state(1)), signs(state(2)), quest, quest, quest])).toBe('장소 장소 - - -')
+        const box = '<div><div>장소: 숲</div><div>시간: 밤</div></div>'
+        expect(folded([signs(box), signs(talk), signs(talk), signs(talk)])).toBe('장소 - - -')
+        const saying = '<div><div>지금이 무슨 시간이야</div><div>내 기분이라니</div></div>'
+        expect(folded([signs(box), signs(saying), signs(saying), signs(saying)])).toBe('장소 - - -')
+        // it stands beside it in an answer
+        const bare = code('장소: 숲', '시간: 밤', '체력: 3')
+        expect(folded([signs(bare, other), signs(bare, other), signs(other), signs(other)])).toBe('장소 장소 - -')
+        // of two people side by side one is folded; when only the other one is told of from then on, it is that one
+        const two = (...who: string[]) => signs(...who.map((name) => code(`${name} 기분: 좋음`, `${name} 복장: 외투`)))
+        expect(folded([two('미카', '노아'), two('미카', '노아'), two('노아')])).toBe('미카 기분 미카 기분 -')
+        expect(folded([two('미카', '노아'), two('노아'), two('노아')])).toBe('미카 기분+노아 기분 노아 기분 노아 기분')
+        // one a script draws is known by how it is built, and by that alone
+        const drawn = signs('<div class="x-risu-st"><div>장소: 숲</div><div>시간: 밤</div></div>')
+        const plain = signs('<div><div>마나: 3</div><div>레벨: 4</div><div>골드: 5</div></div>')
+        expect(formsOf(drawn[0], [drawn, plain, plain, plain])).toEqual([drawn[0]])
+    })
+    it('takes no time to speak of, even when no two answers have the same labels', () => {
+        const odd = Array.from({ length: 160 }, (_, at) => signs(...[0, 1, 2].map((box) => code(...Array.from({ length: 20 }, (_, line) => `기분${at}-${box}-${line % 7} 말${(at * line) % 11}: 1`)))))
+        const start = performance.now()
+        formsOf(odd[0][0], odd)
+        expect(performance.now() - start).toBeLessThan(700)
+    })
+    it('its heading is kept with it, and one kept before that is still read', () => {
+        const [sign] = signs(state(1))
+        expect(sign).toEqual({ kind: 'code', look: '', keys: ['장소', '시간', '체력'], title: '상태창' })
+        expect(cleanSign(JSON.parse(JSON.stringify(sign)))).toEqual(sign)
+        expect(cleanSign({ kind: 'code', look: '', keys: ['장소'], title: 3 })).toEqual({ kind: 'code', look: '', keys: ['장소'] })
+        expect(folded([signs(state(1)), signs(state(2))], { kind: 'code', look: '', keys: ['장소', '시간', '체력'] })).toBe('장소 장소')
+    })
+})
 
 describe('finding the status window in an answer (g50)', () => {
     it('a box a script of the work draws; the newest is shown', () => {
@@ -57,8 +146,8 @@ describe('finding the status window in an answer (g50)', () => {
         const answers = [answer(two(3)), answer(two(2))]
         expect(findStatus(answers)?.block.sign.look).toContain('x-risu-st')
         const phone = answers[1].blocks[0].sign
-        expect(findStatus(answers, phone)?.block.nodes[0].className).toBe('x-risu-phone')
-        expect(findStatus([answer('<p>글.</p>')], phone)).toBeNull()
+        expect(findStatus(answers, [phone])?.block.nodes[0].className).toBe('x-risu-phone')
+        expect(findStatus([answer('<p>글.</p>')], [phone])).toBeNull()
         expect(sameSign({ kind: 'code', look: '', keys: ['장소', '시간', '체력'] }, { kind: 'code', look: '', keys: ['장소', '시간', '소지품'] })).toBe(true)
         expect(sameSign({ kind: 'code', look: '', keys: ['장소', '시간'] }, { kind: 'text', look: '', keys: ['장소', '시간'] })).toBe(false)
         expect(sameSign({ kind: 'code', look: '', keys: [] }, { kind: 'code', look: '', keys: [] })).toBe(false)

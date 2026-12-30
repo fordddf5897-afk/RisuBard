@@ -6,10 +6,13 @@
 //   · 대화 배경에 깔린 것(모듈)과 플러그인이 입력칸 위에 띄운 것이 상태 탭에 나오는지, 답 안에 있으면 그것이 먼저인지, 버튼이 듣는지, 접기가 없는지, 바뀌면 따라 바뀌는지
 //   · 서버가 답하지 못하면 까닭을 말하고 전에 찾은 것은 남는지, 멈추기가 듣는지
 //   · (g55) 대화 열기가 상태창을 본 그 대화를 여는지, 전체에 켠 모듈이나 그 대화에만 묶은 모듈이 꾸미는 작품도 있음인지, 상태창 안의 말이 결과에 들어가지 않는지, 보관함의 목록을 못 받으면 말하는지
-// 사용: node page-easy-status-hunt.cjs <base>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
+//   · (g55) 읽지 못한 봇과 맡긴 모듈의 수를 말하는지
+// 사용: node page-easy-status-hunt.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
+const fs = require('node:fs');
+const path = require('node:path');
 const { client, serverHash } = require('./h.cjs');
 const { appPage, until, sleep, SUB_MODEL_OPS } = require('./app-page.cjs');
-const [base] = process.argv.slice(2);
+const [base, root] = process.argv.slice(2);
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 
 const card = '<div class="hud"><div>장소: $1</div><div>시간: $2</div><div>호감도: $3 / 100</div></div>';
@@ -169,5 +172,12 @@ const hud = '<div style="position:fixed;top:4px;left:4px"><div>장소: 배경의
     const wide = await page.$eval('[data-easy-status-hunt]', item => item.scrollWidth <= item.clientWidth && [...item.querySelectorAll('button, a')].every(one => one.getBoundingClientRect().right <= innerWidth));
     ok('on a phone nothing stands out over the side', wide);
     if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-4.png` });
+
+    // ---- 읽지 못한 것: 보관된 봇 하나와 맡긴 모듈 하나의 파일이 깨져 있음
+    fs.writeFileSync(path.join(root, 'risubard/bangju-archive/characters', h.chaId, 'metadata.json'), '{ broken');
+    fs.writeFileSync(path.join(root, 'risubard/bangju-archive/addons/modules', `${'0'.repeat(32)}.json`), '{ broken');
+    const list = (await api.get('/api/bangju/addons?kind=modules')).json;
+    await press('[data-easy-status-hunt-start]'); await sleep(300); await until(async () => !(await page.$('[data-easy-status-hunt-words]')), 20000);
+    ok('what could not be read is counted: a bot, and one in the list of the archive (g55-9)', /읽지 못한 것이 2개 있습니다/.test(await app.text('[data-easy-status-hunt]')) && (await see('archived', 'sure')) === '보관된 성 & 탑' && (await see('archived', 'none')) === '' && (await see('module', 'sure')).includes('맡겨 둔 모듈'), `${JSON.stringify(list).slice(0, 200)} | ${(await app.text('[data-easy-status-hunt]')).match(/읽지 못한 것이[^.]*/)?.[0]}`);
     await app.browser.close();
 })().catch(error => { console.error('TEST CRASHED', error); process.exit(1); });

@@ -13,6 +13,8 @@ export interface StatusSign {
     /** The tag, the classes and the outer style: the same each time when a script draws it. '' when that says nothing (a code box). */
     look: string
     keys: string[]
+    /** Its first line, when that is a heading ("상태창"). Only where `look` is '': there is nothing else that stays the same when the labels change. */
+    title?: string
     /** Not in an answer but beside the chat all the time: in its background, or in a box a plugin keeps over the input line. */
     place?: StatusPlace
 }
@@ -151,14 +153,22 @@ export function cleanSign(raw: unknown): StatusSign | undefined {
     if (!sign || typeof sign !== 'object' || !['box', 'code', 'table', 'text'].includes(String(sign.kind))) return undefined
     const keys = Array.isArray(sign.keys) ? sign.keys.filter((key): key is string => typeof key === 'string').slice(0, 24).map((key) => key.slice(0, 40)) : []
     const look = typeof sign.look === 'string' ? sign.look.slice(0, LOOK_MOST) : ''
+    const title = typeof sign.title === 'string' && sign.title ? { title: sign.title.slice(0, TITLE_MOST) } : {}
     const place = sign.place === 'back' || sign.place === 'panel' ? { place: sign.place } : {}
-    return look || keys.length ? { kind: sign.kind as StatusKind, look, keys, ...place } : undefined
+    return look || keys.length ? { kind: sign.kind as StatusKind, look, keys, ...title, ...place } : undefined
 }
 
 /** The labels by which it is known again: those before a colon when there are some, else all. */
 function keysOf(lines: readonly string[]): string[] {
     const pairs = pairsOf(lines).map((pair) => pair.label)
     return [...new Set(pairs.length >= 2 ? pairs : labelsOf(lines))].slice(0, 24)
+}
+
+const TITLE_MOST = 24
+/** "[상태창]" over the lines with the values. */
+function titleOf(lines: readonly string[]): string {
+    const first = (lines.length > 1 ? lines[0] : '').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    return first.length <= TITLE_MOST && /\p{L}/u.test(first) && !pairsOf([lines[0]]).length ? first : ''
 }
 
 const textLength = (node: Node) => (node.textContent ?? '').replace(/\s+/g, '').length
@@ -189,6 +199,8 @@ export function statusBlocks(root: Element, skip: readonly string[] = []): Statu
         if (lines.join('').length < 3) return
         const sign: StatusSign = { kind, look: kind === 'box' || kind === 'table' ? lookOf(nodes[0]) : '', keys: keysOf(lines) }
         if (!sign.look && !sign.keys.length) return
+        const title = sign.look ? '' : titleOf(lines)
+        if (title) sign.title = title
         blocks.push({ nodes, sign, lines, edge, score: 0 })
     }
     const read = (parts: Element[], depth: number) => {
@@ -246,13 +258,13 @@ export function rate(block: StatusBlock, others: readonly (readonly StatusSign[]
 
 export interface StatusAnswer { blocks: StatusBlock[] }
 /**
- * The status window among the latest answers (newest first): the block that was chosen for this work, or else the one that is most like one.
+ * The status window among the latest answers (newest first): the block that was chosen for this work (by any of these signs), or else the one that is most like one.
  * `at`: in which of the answers it stands last.
  */
-export function findStatus(answers: readonly StatusAnswer[], chosen?: StatusSign, before?: StatusSign, known: readonly (readonly StatusSign[])[] = []): { at: number; block: StatusBlock } | null {
-    const newest = (sign: StatusSign) => {
+export function findStatus(answers: readonly StatusAnswer[], chosen?: readonly StatusSign[], before?: StatusSign, known: readonly (readonly StatusSign[])[] = []): { at: number; block: StatusBlock } | null {
+    const newest = (signs: readonly StatusSign[]) => {
         for (const [at, answer] of answers.entries()) {
-            const block = answer.blocks.findLast((item) => sameSign(item.sign, sign))
+            const block = answer.blocks.findLast((item) => signs.some((sign) => sameSign(item.sign, sign)))
             if (block) return { at, block }
         }
         return null
@@ -267,7 +279,78 @@ export function findStatus(answers: readonly StatusAnswer[], chosen?: StatusSign
             if (block.score >= ENOUGH && (!best || block.score > best.score)) best = block
         }
     }
-    return best ? newest(best.sign) : null
+    return best ? newest([best.sign]) : null
+}
+
+/** The last words of its labels: "미카의 호감도" → "호감도". They stay when it tells of somebody else. */
+const endsOf = (sign: StatusSign): string[] => [...new Set(sign.keys.map((key) => (key.split(/\s+/).at(-1) ?? '').toLowerCase()).filter(Boolean))]
+/** A last word that names what a status window tells. Not so in a line that only has such a word somewhere ("지금 시간 돼"). */
+const NAMED = [new RegExp(`${WORDS[0].source}(?:[^\\s이가을를은는의에로와과]|수치|지수|목록|단계|점수)?$`), new RegExp(`${WORDS[1].source}$`, 'i'), new RegExp(`${WORDS[2].source}\\S?$`)]
+const isName = (word: string): boolean => NAMED.some((named) => named.test(word))
+const isHeading = (title: string): boolean => isStatusWord(title) || /정보|현황|프로필|info|profile|hud/i.test(title)
+/** The answers looked at for this, at most (each with everything in it is held against each other one). */
+const FOLLOWED_MOST = 40
+/**
+ * The status window that is folded, in all the forms it has in this chat; `sign` first. A code box, a table or plain lines have nothing but their labels to be known by,
+ * and those change: another person is told of, a line comes along, the chat is translated or not. One with a `look` is known by that, whatever it says.
+ * Another form of it is one of the same kind that
+ *   - says the same of somebody else, or has the same heading, or is the same as a form that is known already (they change little by little), and never stands in one answer with it; or
+ *   - has come more than once since the window was seen last, with labels of a status window; or, in a chat where it never was, is the one `found` there.
+ * One whose heading says that it is something else ("[할 일]", where the window has "[상태창]") is none; nor is one that only comes again and has no heading, where the window has one.
+ * `seen`: what stands in the answers, the oldest first.
+ */
+export function formsOf(sign: StatusSign, seen: readonly (readonly StatusSign[])[], found?: () => StatusSign | undefined): StatusSign[] {
+    if (sign.look || sign.place) return [sign]
+    const ownTitle = sign.title && isHeading(sign.title) ? sign.title : ''
+    const alike = (one: StatusSign | undefined): one is StatusSign => Boolean(one && one.kind === sign.kind && !one.look && !one.place)
+    // each different one once: forms[0] is the one folded
+    const forms: StatusSign[] = [sign]
+    const nameOf = (one: StatusSign): string => [one.title ?? '', ...one.keys].join('\n')
+    const ids = new Map([[nameOf(sign), 0]])
+    const idOf = (one: StatusSign): number => {
+        const name = nameOf(one)
+        const id = ids.get(name) ?? forms.push(one) - 1
+        ids.set(name, id)
+        return id
+    }
+    const answers = seen.slice(-FOLLOWED_MOST).map((signs) => signs.filter(alike).map(idOf))
+    const auto = found?.()
+    const autoId = alike(auto) ? idOf(auto) : -1
+    const ends = forms.map(endsOf)
+    const names = ends.map((words) => words.filter(isName).length)
+    const memo = new Map<number, boolean>()
+    const same = (a: number, b: number): boolean => {
+        const pair = Math.min(a, b) * forms.length + Math.max(a, b)
+        let is = memo.get(pair)
+        if (is === undefined) memo.set(pair, is = a === b || sameSign(forms[a], forms[b]))
+        return is
+    }
+    const mine = new Set([0])
+    const isMine = (id: number): boolean => [...mine].some((own) => same(own, id))
+    const headed = (id: number): boolean => !ownTitle || !forms[id].title || isHeading(forms[id].title ?? '')
+    /** It stands in an answer beside the window itself. */
+    const beside = (id: number): boolean => answers.some((answer) => answer.some((one) => same(one, id)) && answer.some((one) => !same(one, id) && isMine(one)))
+    const akin = (id: number): boolean => isMine(id) || (ownTitle !== '' && forms[id].title === ownTitle)
+        || (names[id] > 0 && ends[id].length >= 2 && [...mine].some((own) => overlap(ends[own], ends[id]) >= 0.5))
+    for (;;) {
+        const next = forms.findIndex((_, id) => !mine.has(id) && (same(0, id) || (headed(id) && akin(id) && !beside(id))))
+        if (next >= 0) { mine.add(next); continue }
+        const last = answers.findLastIndex((answer) => answer.some(isMine))
+        // (it was never in these answers: then it can only be the one that is found in them)
+        if (last < 0 && auto && !mine.has(autoId)) {
+            if (autoId < 0 || names[autoId] < 2 || !headed(autoId)) return [sign]
+            mine.add(autoId)
+            continue
+        }
+        const since = answers.slice(last + 1)
+        const times = (id: number): number => since.filter((answer) => answer.some((one) => same(one, id))).length
+        // (the earliest: one that came between stays one of its forms, however often the next one comes)
+        const first = (id: number): number => since.findIndex((answer) => answer.some((one) => same(one, id)))
+        // (beside it until now, and alone since: that is another window of the same, when it says the same of somebody else)
+        const again = [...new Set(since.flat())].filter((id) => !mine.has(id) && names[id] >= 2 && times(id) >= 2 && headed(id) && (!ownTitle || forms[id].title) && (akin(id) || !beside(id))).sort((a, b) => first(a) - first(b) || times(b) - times(a) || names[b] - names[a])
+        if (!again.length) return [...mine].map((id) => forms[id])
+        mine.add(again[0])
+    }
 }
 
 /** The boxes of a chat's background (what a module or the work puts behind the chat). */

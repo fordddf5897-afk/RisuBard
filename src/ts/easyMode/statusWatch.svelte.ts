@@ -16,7 +16,7 @@ import { getModuleAssets } from 'src/ts/process/modules'
 import type { character, Message } from 'src/ts/storage/database.svelte'
 import { alertStore, createSimpleCharacter, DBState, selectedCharID } from 'src/ts/stores.svelte'
 import { getLLMCache, translateHTML } from 'src/ts/translator/translator'
-import { backBlocks, findBeside, findStatus, isStatusWord, linesOf, panelBlock, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
+import { backBlocks, findBeside, findStatus, formsOf, isStatusWord, linesOf, panelBlock, sameSign, statusBlocks, statusWords, type StatusBlock, type StatusSign } from './statusFind'
 import { loadStatusChoices, statusChoiceOf, statusChoices } from './statusChoices.svelte'
 
 export interface StatusShown {
@@ -48,6 +48,8 @@ let host: HTMLElement | null = null
 /** What was seen in each message of this chat: a page may show one turn alone, and what comes again can only be told from the others. */
 let known = new Map<number, StatusSign[]>()
 let opened = new Set<string>()
+/** What was remembered when folding was turned on, in all the forms it has in this chat (formsOf). Not written down: that would be a write by itself, and make the app on another device an old one that may not save. */
+let forms: StatusSign[] = []
 
 interface Here { chara: character; messages: Message[]; key: string }
 function here(): Here | null {
@@ -61,6 +63,7 @@ const isAnswer = (message: Message | undefined): boolean => Boolean(message && m
 const thoughts = () => [language.cot]
 
 interface Drawn { idx: number; id: string; root: HTMLElement }
+interface Read extends Drawn { blocks: StatusBlock[] }
 /** The answers that are drawn now, newest first. */
 function drawn(at: Here): Drawn[] {
     const list: Drawn[] = []
@@ -128,12 +131,19 @@ const put = (next: StatusShown | null) => {
     if (now !== next) easyStatus.now = next
 }
 
+const readAnswers = (at: Here, most?: number): Read[] => drawn(at).slice(0, most).map((one) => ({ ...one, blocks: statusBlocks(one.root, thoughts()) }))
+/** What was seen in the messages that are not among these. */
+const elsewhere = (answers: readonly Read[]): StatusSign[][] => [...known].filter(([idx]) => !answers.some((one) => one.idx === idx)).map(([, signs]) => signs)
+
 function look(): void {
     const at = here()
     if (!host || !at || !statusChoices.read) return
-    if (at.key !== easyStatus.key) { easyStatus.key = at.key; easyStatus.now = null; easyStatus.asked = false; known = new Map(); opened = new Set() }
+    if (at.key !== easyStatus.key) { easyStatus.key = at.key; easyStatus.now = null; easyStatus.asked = false; known = new Map(); opened = new Set(); forms = [] }
     const choice = statusChoiceOf(at.chara.chaId)
-    const answers = drawn(at).slice(0, ANSWERS).map((one) => ({ ...one, blocks: statusBlocks(one.root, thoughts()) }))
+    const folds = choice.fold && !choice.off && !choice.pick ? $state.snapshot(choice.folds) as StatusSign | undefined : undefined
+    // (one that is known by its labels alone may stand in other forms further up)
+    const read: Read[] = readAnswers(at, folds && !folds.look ? undefined : ANSWERS)
+    const answers = read.slice(0, ANSWERS)
     for (const one of answers) known.set(one.idx, one.blocks.map((block) => block.sign))
     for (const idx of known.keys()) if (idx >= at.messages.length) known.delete(idx)
     const now = easyStatus.now
@@ -142,17 +152,21 @@ function look(): void {
         const block = findBeside(beside(), choice.pick)
         put(block ? besideShown(block) : null)
     } else {
-        const others = [...known].filter(([idx]) => !answers.some((one) => one.idx === idx)).map(([, signs]) => signs)
+        const others = elsewhere(answers)
         const last = at.messages.findLastIndex(isAnswer)
-        const find = (chosen?: StatusSign): StatusShown | null => {
+        const find = (chosen?: readonly StatusSign[]): StatusShown | null => {
             const found = findStatus(answers, chosen, now?.sign, others)
             // the one shown stands on another page of this chat, later than anything that is drawn here: it stays
-            const kept = now && !now.sign.place && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!chosen || sameSign(now.sign, chosen)) ? now : null
+            const kept = now && !now.sign.place && now.idx <= last && !answers.some((one) => one.idx === now.idx) && (!chosen || chosen.some((sign) => sameSign(now.sign, sign))) ? now : null
             if (found && !(kept && kept.idx > answers[found.at].idx)) return shownOf(at, answers[found.at].idx, found.block, answers[found.at].root)
             return kept && { ...kept, last: kept.idx === last }
         }
+        if (folds) {
+            const seen = new Map([...known, ...read.map((one) => [one.idx, one.blocks.map((block) => block.sign)] as const)])
+            forms = formsOf(folds, [...seen].sort(([a], [b]) => a - b).map(([, signs]) => signs), () => findStatus(answers, undefined, now?.sign, others)?.block.sign)
+        }
         // (the one that is folded in this chat goes before what looks most like one now; when it is nowhere, it is looked for as if none was remembered)
-        const shown = choice.pick ? find(choice.pick) : (choice.fold && choice.folds ? find(choice.folds) : null) ?? find()
+        const shown = choice.pick ? find([choice.pick]) : (folds ? find(forms) : null) ?? find()
         if (shown) put(shown)
         else {
             // none in the answers: one that stands beside the chat
@@ -160,7 +174,7 @@ function look(): void {
             put(block ? besideShown(block) : null)
         }
     }
-    foldAll()
+    foldAll(read)
 }
 
 /** Something in the chat may never be still (a plugin's clock): it is looked at all the same, this long after the first change. */
@@ -186,10 +200,10 @@ function clearFold(root: Element): void {
 }
 /** Answers that are being copied off the screen: nothing is folded in them until that is done. */
 const held = new Set<Element>()
-function foldOne(at: Here, one: Drawn, sign: StatusSign | undefined): void {
+function foldOne(at: Here, one: Drawn & Partial<Read>, signs: readonly StatusSign[]): void {
     clearFold(one.root)
-    if (!sign || held.has(one.root) || (get(doingChat) && one.idx === at.messages.length - 1)) return
-    const blocks = statusBlocks(one.root, thoughts()).filter((block) => sameSign(block.sign, sign))
+    if (!signs.length || held.has(one.root) || (get(doingChat) && one.idx === at.messages.length - 1)) return
+    const blocks = (one.blocks ?? statusBlocks(one.root, thoughts())).filter((block) => signs.some((sign) => sameSign(block.sign, sign)))
     if (!blocks.length) return
     if (opened.has(one.id)) { one.root.setAttribute('data-bangju-fold-open', ''); return }
     for (const { nodes: [first, ...rest] } of blocks) {
@@ -197,33 +211,38 @@ function foldOne(at: Here, one: Drawn, sign: StatusSign | undefined): void {
         for (const node of rest) node.setAttribute('data-bangju-fold', 'gone')
     }
 }
-const foldSign = (at: Here): StatusSign | undefined => {
+const foldSigns = (at: Here): StatusSign[] => {
     const choice = statusChoiceOf(at.chara.chaId)
+    if (!choice.fold || choice.off) return []
     // (one that comes and goes: what is found now may be another box, while it is not in the last answers)
     const sign = choice.pick ?? choice.folds ?? easyStatus.now?.sign
-    return choice.fold && !choice.off && !sign?.place ? sign : undefined
+    if (!sign || sign.place) return []
+    return !choice.pick && choice.folds && at.key === easyStatus.key && forms[0] && sameSign(forms[0], choice.folds) ? forms : [sign]
 }
-/** What is remembered when folding is turned on: the one shown now, if it can be told again in another answer (it came again in this chat already, or it has labels to know it by). */
-export function signToFold(): StatusSign | undefined {
-    const sign = easyStatus.now?.sign
+/** What is remembered when folding is turned on: the one shown now, if it can be told again in another answer (it came again in this chat already, or it has labels to know it by). `found`: the one that is found without anything chosen, in place of the one shown. */
+export function signToFold(found = false): StatusSign | undefined {
+    const at = found ? here() : null
+    const answers = at ? readAnswers(at, ANSWERS) : []
+    const sign = found ? findStatus(answers, undefined, easyStatus.now?.sign, elsewhere(answers))?.block.sign : easyStatus.now?.sign
     if (!sign || sign.place) return undefined
     const times = [...known.values()].filter((signs) => signs.some((own) => sameSign(own, sign))).length
     return times >= 2 || sign.keys.filter(isStatusWord).length >= 2 ? sign : undefined
 }
 let folded = false
-function foldAll(): void {
+/** `read`: those of the answers that were read just now. */
+function foldAll(read: readonly Read[] = []): void {
     const at = here()
     if (!at) return
-    const sign = foldSign(at)
-    if (!sign && !folded) return
-    folded = Boolean(sign)
-    for (const one of drawn(at)) foldOne(at, one, sign)
+    const signs = foldSigns(at)
+    if (!signs.length && !folded) return
+    folded = signs.length > 0
+    for (const one of drawn(at)) foldOne(at, read.find((own) => own.root === one.root) ?? one, signs)
 }
 /** What was just drawn is folded before it is seen. */
 function foldDrawn(records: readonly MutationRecord[]): void {
     const at = here()
-    const sign = at ? foldSign(at) : undefined
-    if (!at || !sign || at.key !== easyStatus.key) return
+    const signs = at ? foldSigns(at) : []
+    if (!at || !signs.length || at.key !== easyStatus.key) return
     const roots = new Set<Element>()
     for (const record of records) {
         const on = record.target instanceof Element ? record.target : record.target.parentElement
@@ -231,7 +250,7 @@ function foldDrawn(records: readonly MutationRecord[]): void {
         if (root) roots.add(root)
         else for (const node of record.addedNodes) if (node instanceof Element) for (const inner of node.matches('.chattext') ? [node] : node.querySelectorAll('.chattext')) roots.add(inner)
     }
-    if (roots.size) for (const one of drawn(at)) if (roots.has(one.root)) foldOne(at, one, sign)
+    if (roots.size) for (const one of drawn(at)) if (roots.has(one.root)) foldOne(at, one, signs)
 }
 function turnFold(root: Element, open: boolean): void {
     const at = here()
@@ -239,7 +258,7 @@ function turnFold(root: Element, open: boolean): void {
     if (!at || !one) return
     if (open) opened.add(one.id)
     else opened.delete(one.id)
-    foldOne(at, one, foldSign(at))
+    foldOne(at, one, foldSigns(at))
 }
 /** Whether a press is on a folded status window, or on the line that folds it again. */
 function foldPress(event: Event): { root: Element; open: boolean } | null {
@@ -255,7 +274,7 @@ function foldPress(event: Event): { root: Element; open: boolean } | null {
 function holdForCopy(event: Event): void {
     const button = event.target instanceof Element ? event.target.closest('.button-icon-copy-arca') : null
     const at = button ? here() : null
-    if (!button || !at || !foldSign(at)) return
+    if (!button || !at || !foldSigns(at).length) return
     // (on a phone the button stands in a menu outside of the chat: it is for the answer whose menu is open)
     const message = button.closest('.risu-chat') ?? document.querySelector('.risu-chat .button-icon-menu[aria-expanded="true"]')?.closest('.risu-chat')
     const roots = drawn(at).map((one) => one.root).filter((root) => !message || message.contains(root))
@@ -412,11 +431,15 @@ async function readUnseen(at: Here, idx: number, signs: readonly StatusSign[]): 
 /** The signs it can be known by in an earlier turn. Translated in the chat, its labels are others than the ones the model wrote, and turns that were never translated have those. */
 async function signsOf(at: Here, shown: StatusShown): Promise<StatusSign[]> {
     if (!DBState.db.translator) return [shown.sign]
-    const seen = await inTime(drawUnseen(at, shown.idx, false))
-    const plain = seen ? statusBlocks(seen.root, thoughts()).map((block) => block.sign) : []
+    const read = (root: Element | undefined) => (root ? statusBlocks(root, thoughts()).map((block) => block.sign) : [])
+    const plain = read((await inTime(drawUnseen(at, shown.idx, false)))?.root)
     if (plain.some((sign) => sameSign(sign, shown.sign))) return [shown.sign]
+    // the same place among those of its kind: a translation leaves as many of them, one after the other
     const alike = plain.filter((sign) => sign.kind === shown.sign.kind)
-    return alike.length === 1 ? [shown.sign, alike[0]] : [shown.sign]
+    if (alike.length === 1) return [shown.sign, alike[0]]
+    const own = read(drawn(at).find((one) => one.idx === shown.idx)?.root ?? (await inTime(drawUnseen(at, shown.idx, true)))?.root).filter((sign) => sign.kind === shown.sign.kind)
+    const place = own.length === alike.length ? own.findLastIndex((sign) => sameSign(sign, shown.sign)) : -1
+    return place < 0 ? [shown.sign] : [shown.sign, alike[place]]
 }
 /** The same status window in an earlier turn; null: there is none before. */
 export async function earlierStatus(from: StatusShown): Promise<StatusShown | null> {

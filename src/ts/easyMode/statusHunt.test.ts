@@ -80,6 +80,14 @@ describe('telling a status window from the files of a bot (g51)', () => {
             expect(quick(() => codeLabels(`box.innerHTML = \`${odd}\``))).toBeLessThan(700)
         }
         expect(quick(() => codeLabels(`<div>${'[['.repeat(200000)}`))).toBeLessThan(700)
+        // the server cuts a long code: its last text never closes, and has many marks written with a backslash (g55-7. It was 15 seconds)
+        const cutOff = `x = "<div>장소: a</div><div>기분: b</div>"\n${JSON.stringify('<div class="a">장소: "b"</div>'.repeat(12000)).slice(0, 300000)}`
+        for (const mark of ['"', "'", '`']) {
+            let labels: string[] = []
+            expect(quick(() => { labels = codeLabels(cutOff.replaceAll('"', mark)) })).toBeLessThan(700)
+            expect(labels).toEqual(['장소', '기분'])
+        }
+        expect(literalsOf('"a\\"b\\"c\n"d" \'e\\\'f\n\'g\' "h\\\n"i"')).toEqual(['"d"', "'g'", '"i"'])
         // and what is found is as before
         expect(codeLabels('x = `<style>.시간{}</style>\n\n <div> 장소 </div>\n\n<p>기분: ${a}</p>`')).toEqual(['장소', '기분'])
         expect(literalsOf('a = "x\\"y" .. [[ 장소 ]] .. [==[ ]] ]==] .. \'b\' "open\n`c\nd` [=[ never')).toEqual(['"x\\"y"', '[[ 장소 ]]', '[==[ ]] ]==]', "'b'", '`c\nd`'])

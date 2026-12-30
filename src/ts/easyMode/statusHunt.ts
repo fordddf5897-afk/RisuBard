@@ -132,11 +132,14 @@ function judgeScript(script: HuntScript): { level: HuntLevel; labels: string[] }
     return drawn
 }
 
-const QUOTED: Record<string, RegExp> = { '"': /"(?:[^"\\\n]|\\.)*"/y, "'": /'(?:[^'\\\n]|\\.)*'/y, '`': /`(?:[^`\\]|\\.)*`/y }
+/** From a quotation mark to right before the one that closes it, or to where there can be none any more (the end of the line). */
+const QUOTED: Record<string, RegExp> = { '"': /"(?:[^"\\\n]|\\.)*/y, "'": /'(?:[^'\\\n]|\\.)*/y, '`': /`(?:[^`\\]|\\.)*/y }
 /** The texts written in a code: "…", '…', `…`, and Lua's [[…]] and [=[…]=]. */
 export function literalsOf(code: string): string[] {
     const opening = /["'`]|\[=*\[/g
     const missing = new Set<string>()
+    /** Up to here no closing mark of this kind is left. (a mark that stands before that place and was passed over was one written with a backslash: from there on the text reads the same. Looking again from each of them would take seconds in a long line) */
+    const open: Record<string, number> = {}
     const list: string[] = []
     for (let start = opening.exec(code); start; start = opening.exec(code)) {
         const [mark] = start
@@ -146,9 +149,12 @@ export function literalsOf(code: string): string[] {
             const at = missing.has(close) ? -1 : code.indexOf(close, opening.lastIndex)
             if (at < 0) missing.add(close)
             else end = at + close.length
-        } else {
+        } else if (start.index >= (open[mark] ?? 0)) {
             QUOTED[mark].lastIndex = start.index
-            if (QUOTED[mark].test(code)) end = QUOTED[mark].lastIndex
+            QUOTED[mark].test(code)
+            const at = QUOTED[mark].lastIndex
+            if (code[at] === mark) end = at + 1
+            else open[mark] = at
         }
         if (end >= 0) list.push(code.slice(start.index, end))
         opening.lastIndex = end < 0 ? start.index + 1 : end
