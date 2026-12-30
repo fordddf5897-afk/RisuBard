@@ -90,7 +90,7 @@
                     </li>
                 {/each}
             </ul>
-            <p class="mt-3 text-xs text-textcolor2">{chosen ? '고른 것만 보는 중이에요. 한 번 더 누르면 전부 보여요.' : `위에서 하나를 누르면 그것만 보여요. ${days}일이 지난 기록은 저절로 지워져요.`}</p>
+            <p class="mt-3 text-xs text-textcolor2">{chosen ? '고른 것만 보는 중이에요. 한 번 더 누르면 전부 보여요.' : `위에서 하나를 누르면 그것만 보여요. ${days}일이 지난 기록은 자동으로 지워져요.`}</p>
         {/if}
     {:else if !runs.length}
         <p class="mt-3 text-sm text-textcolor2" data-easy-startup-empty>아직 기록이 없어요. 다음에 앱을 열면 그때부터 한 줄씩 적어요.</p>

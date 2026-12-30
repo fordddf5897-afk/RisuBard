@@ -65,7 +65,7 @@
 
     async function clearGone() {
         if (!tiedGone) return
-        if (!await alertConfirm(`이 작품에 묶여 있지만 앱에 없는 모듈 ${tiedGone}개의 흔적을 지웁니다.\n\n지워진 모듈이라 지금도 작동하지 않으므로 대화에는 달라지는 것이 없습니다. 보관함에 있는 모듈은 해당하지 않습니다(껍데기가 앱에 남아 있습니다).\n\n지울까요?`)) return
+        if (!await alertConfirm(`이 작품에 묶여 있지만 앱에 없는 모듈 ${tiedGone}개의 흔적을 지웁니다.\n\n지워진 모듈이라 지금도 작동하지 않으므로 대화에는 달라지는 것이 없습니다. 보관함에 있는 모듈은 해당하지 않습니다(빈 모듈이 앱에 남아 있습니다).\n\n지울까요?`)) return
         const cleared = clearGoneTies(chaId)
         if (cleared) notifySuccess(`없어진 모듈의 흔적 ${cleared}개를 지웠습니다.`)
     }
@@ -251,7 +251,7 @@
                 if (outcome.fileName) notifySuccess(exportLine)
             } else {
                 exportFailed = true
-                exportLine = `카드를 내보내지 못했습니다${outcome.error ? `: ${outcome.error}` : '. 까닭은 방금 뜬 창에 있습니다.'}`
+                exportLine = `카드를 내보내지 못했습니다${outcome.error ? `: ${outcome.error}` : '. 이유는 방금 뜬 창에 있습니다.'}`
                 if (!outcome.shown) notifyError(exportLine)
             }
         }
@@ -539,7 +539,7 @@
                             <button type="button" class="shrink-0 whitespace-nowrap rounded-md bg-selected px-4 py-1.5 text-sm font-medium text-textcolor hover:opacity-90 disabled:opacity-50" disabled={Boolean(ai?.busy) || noHelper || (aiPick === 'cast' && castInfo?.from === 'none')} data-easy-work-ai-start onclick={() => askAi(aiPick)}>시작</button>
                             <span class="min-w-[min(10rem,100%)] flex-1 break-words text-textcolor2" data-easy-work-ai-start-note>
                                 {#if noHelper}위에서 모델을 골라야 시작할 수 있습니다.
-                                {:else if aiPick === 'cast' && castInfo?.from === 'none'}보낼 것이 없어 시작할 수 없습니다(까닭은 바로 위 줄에).
+                                {:else if aiPick === 'cast' && castInfo?.from === 'none'}보낼 것이 없어 시작할 수 없습니다(이유는 바로 위 줄에 있습니다).
                                 {:else}<b>시작</b>을 눌러야 {aiPick === 'line' ? '한 줄 소개' : '등장인물'}를 부탁합니다. 위의 것들은 고르기만 합니다.{/if}
                             </span>
                         </div>

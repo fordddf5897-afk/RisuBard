@@ -40,7 +40,7 @@
         const running = new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.name))
         const again = rows.some((row) => row.item.held && row.who.some((who) => running.has(who.name)))
         try { await choosePermissions(items, choice) }
-        catch { notifyError('권한을 적지 못했습니다. 앱을 다시 열기 전까지만 듣습니다.') }
+        catch { notifyError('권한을 저장하지 못했습니다. 지금은 적용되지만 곧 이전 상태로 돌아갈 수 있습니다. 잠시 뒤에 다시 눌러 주세요.') }
         if (again) restartPlugins()
     }
     async function allowAll() {
@@ -77,7 +77,7 @@
                 <p class="mt-3 break-words text-xs leading-relaxed text-textcolor2" data-easy-permission-quiet>권한이 필요한 것이 코드에 보이지 않는 플러그인: {quiet.join(', ')}</p>
             {/if}
             {#if older.length}
-                <p class="mt-3 break-words text-xs leading-relaxed text-textcolor2" data-easy-permission-older>구형 플러그인이라 권한을 나눠 정할 수 없습니다. 거두려면 플러그인을 꺼야 합니다: {older.join(', ')}</p>
+                <p class="mt-3 break-words text-xs leading-relaxed text-textcolor2" data-easy-permission-older>구형 플러그인이라 권한을 나눠 정할 수 없습니다. 권한을 취소하려면 플러그인을 꺼야 합니다: {older.join(', ')}</p>
             {/if}
         </div>
     </EasyPanelPage>

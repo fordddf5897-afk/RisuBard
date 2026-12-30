@@ -1,5 +1,5 @@
 'use strict';
-// "무엇이 큰가" 화면을 실제 브라우저로 본다: 들어가기, 합계와 봇 줄, 모듈·프리셋 묶음, 다시 재기,
+// "무엇이 큰가" 화면을 실제 브라우저로 본다: 들어가기, 합계와 봇 줄, 모듈·프리셋 묶음, 다시 계산,
 // 그리고 보관함·업데이트 화면에서 이 화면으로 가는 길.
 //   node page-size.cjs <base>
 const puppeteer = require('puppeteer-core');
@@ -88,8 +88,8 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     const renamed = await api.patchDb([{ op: 'replace', path: '/modules/1/name', value: '<img src=x onerror="window.__ran=1"><b>굵게</b>' }], serverHash(read2.db));
     await page.click('#again');
     const escaped = await until(async () => (await page.$$eval('#groups [data-group="modules"] .row .name', list => list.map(node => node.textContent.trim()))).find(name => name.includes('<b>굵게</b>')));
-    ok('"다시 재기" measures again, and a name with markup is shown as plain text', renamed.status === 200 && Boolean(escaped) && !(await page.evaluate(() => window.__ran)) && !(await page.$('#groups b b, #groups img')), String(escaped));
-    ok('the foot says when it was measured', (await text('#foot')).includes('에 잼'), await text('#foot'));
+    ok('"다시 계산" measures again, and a name with markup is shown as plain text', renamed.status === 200 && Boolean(escaped) && !(await page.evaluate(() => window.__ran)) && !(await page.$('#groups b b, #groups img')), String(escaped));
+    ok('the foot says when it was measured', (await text('#foot')).includes('에 계산함'), await text('#foot'));
 
     const after = await api.readDb();
     ok('looking changed nothing in the save file', serverHash(after.db) === serverHash((await api.readDb()).db) && after.db.modules.length === 2 && after.db.characters.length === 12 && Object.keys(after.db.pluginCustomStorage).length === 4);

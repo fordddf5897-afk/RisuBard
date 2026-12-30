@@ -122,7 +122,7 @@ export function runLine(run: StartupRun): RunLine {
         took: formatSeconds(run.totalMs),
         got: run.bytes > 0
             ? `저장 자료 ${formatBytes(run.bytes)}${run.receiveMs > 0 ? `를 ${formatSeconds(run.receiveMs)}에 받음` : ' 받음'}`
-            : '저장 자료를 받은 양은 재지 못함',
+            : '저장 자료를 받은 양은 확인하지 못함',
         note: notes.filter(Boolean).join(' · '),
     }
 }

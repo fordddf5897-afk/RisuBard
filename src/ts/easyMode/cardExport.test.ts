@@ -99,7 +99,7 @@ describe('JSON and the size of the assets (g36)', () => {
         expect(jsonAbout({ total: 0, certain: 0, count: 0, compression: true })).toBe('')
         expect(jsonAbout({ total: 30 * MB, certain: 30 * MB, count: 12, compression: false })).toBe('이 작품의 에셋 12개(30.0MB)가 글자로 바뀌어 들어가 파일은 약 40.0MB가 됩니다.')
         expect(jsonAbout({ total: 30 * MB, certain: 3 * MB, count: 12, compression: true })).toBe('이 작품의 에셋 12개(30.0MB)가 글자로 바뀌어 들어가 파일은 많아야 약 40.0MB입니다(앱의 그림 압축이 켜져 있어 더 작아질 수 있습니다).')
-        expect(jsonAbout({ total: 900 * MB, certain: 100 * MB, count: 50, compression: true })).toBe('이 작품의 에셋 50개(900.0MB)가 글자로 바뀌어 들어갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 까닭을 알려 드립니다. 확실한 것은 CHARX입니다.')
+        expect(jsonAbout({ total: 900 * MB, certain: 100 * MB, count: 50, compression: true })).toBe('이 작품의 에셋 50개(900.0MB)가 글자로 바뀌어 들어갑니다. 앱의 그림 압축이 켜져 있어 얼마나 줄지는 만들어 봐야 압니다. 줄어든 뒤에도 너무 크면 만들지 못하고, 그때는 이유를 알려 드립니다. 확실한 것은 CHARX입니다.')
     })
     test('the words for a text that got too long after all name the two ways out and say the work is untouched', () => {
         expect(JSON_TOO_LONG).toContain('CHARX')

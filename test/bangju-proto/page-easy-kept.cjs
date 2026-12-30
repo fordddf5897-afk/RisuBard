@@ -174,7 +174,7 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     const question = await archiveModules(['m-world', 'm-big']);
     const shelled = await until(async () => { const now = await db(); return now.modules.filter(module => module.bangjuKept).length === 2 ? now : null; }, 20000);
     ok('"보관함으로" asks first: it says what stays (a shell, the pictures, what is on and tied) and what leans on the modules',
-        question.includes('모듈 2개를 보관함으로 옮깁니다') && question.includes('껍데기') && question.includes('그림 파일은 그 자리에 그대로') && question.includes('1개는 지금 "전체"로 켜져 있습니다') && question.includes('작품이 1개'), question);
+        question.includes('모듈 2개를 보관함으로 옮깁니다') && question.includes('빈 모듈') && question.includes('그림 파일은 그 자리에 그대로') && question.includes('1개는 지금 "전체"로 켜져 있습니다') && question.includes('작품이 1개'), question);
     const shell = shelled && shelled.modules[0];
     ok('the module becomes a shell in its own place: who it is, its pictures, the agreed words, and the picture its text named; nothing of its inside',
         !!shell && shelled.modules.map(module => module.id).join() === 'm-world,m-style,m-big' && Object.keys(shell).sort().join() === 'assets,bangjuKept,description,id,name,namespace'
@@ -276,12 +276,12 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     await sleep(600);
     await openPanel();
     await showKept(true);
-    ok('the archive says that the shell is gone', (await keptRows()) === 'm-style:gone' && (await keptText('m-style')).includes('껍데기가 없습니다'), `${await keptRows()}`);
+    ok('the archive says that the shell is gone', (await keptRows()) === 'm-style:gone' && (await keptText('m-style')).includes('빈 모듈이 없습니다'), `${await keptRows()}`);
     await press('[data-easy-kept-module="m-style"] [data-easy-kept-restore]');
     const goneAsk = await asked();
     await answerYes();
     const readded = await until(async () => { const now = await db(); return now.modules.length === 3 ? now : null; }, 20000);
-    ok('bringing it back asks first, then puts the record at the end of the list, letter for letter', goneAsk.includes('껍데기가 없습니다') && goneAsk.includes('맨 뒤에 새로') && !!readded
+    ok('bringing it back asks first, then puts the record at the end of the list, letter for letter', goneAsk.includes('빈 모듈이 없습니다') && goneAsk.includes('맨 뒤에 새로') && !!readded
         && readded.modules.map(module => module.id).join() === 'm-world,m-big,m-style' && same(readded.modules[2], original('m-style')) && (await until(async () => (await archive('modules')).length === 0, 10000)), goneAsk);
 
     // --- 영구 삭제: 보관함의 기록과 앱의 껍데기를 같이
@@ -294,7 +294,7 @@ const NOTICE = '[방주 보관 중] 이 모듈의 내용(로어북·정규식·�
     const purgeAsk = await asked();
     await answerYes();
     const purged = await until(async () => { const now = await db(); return now.modules.length === 2 ? now : null; }, 20000);
-    ok('"영구 삭제" asks first and then both the kept record and the shell in the app are gone; the other modules stay', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('껍데기도 같이 지웁니다') && !!purged
+    ok('"영구 삭제" asks first and then both the kept record and the shell in the app are gone; the other modules stay', purgeAsk.includes('영구히 지웁니다') && purgeAsk.includes('빈 모듈도 같이 지웁니다') && !!purged
         && purged.modules.map(module => module.id).join() === 'm-world,m-big' && (await archive('modules')).length === 0 && (await until(async () => (await keptRows()) === '', 6000)) !== false, purgeAsk);
 
     // --- 모듈 수정(옆 창 안에서, g47): 앱의 편집 화면 그대로, 고치는 대로 저장

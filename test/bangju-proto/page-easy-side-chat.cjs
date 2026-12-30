@@ -60,7 +60,7 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     // ---- 용량 순서: 나눠서 재고, 다 재면 큰 것부터
     await page.select('[data-easy-addons-head] select[aria-label="정렬"]', 'size');
     const biggest = () => page.$eval('[data-easy-module]', item => item.getAttribute('data-easy-module'));
-    ok('the order of size comes once all are measured, the biggest first, with the sizes written', await until(async () => await biggest() === 'm-40', 8000) && !(await page.$$eval('[data-easy-addon-size]', list => list.some(item => item.textContent.includes('재는 중')))), await biggest());
+    ok('the order of size comes once all are measured, the biggest first, with the sizes written', await until(async () => await biggest() === 'm-40', 8000) && !(await page.$$eval('[data-easy-addon-size]', list => list.some(item => item.textContent.includes('계산 중')))), await biggest());
     await press('[data-easy-addons-close]');
     await until(async () => !(await panel()), 5000);
     await press('[data-easy-addons-handle]');

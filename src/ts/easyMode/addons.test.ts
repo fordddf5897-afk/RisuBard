@@ -403,17 +403,17 @@ describe('a module kept in the archive leaves a shell in the app', () => {
     test('the questions say what happens, and name what leans on the module', () => {
         const ask = archiveModulesQuestion(['세계관', '문체'], { on: 1, tiedBots: 2 })
         expect(ask).toContain('모듈 2개를 보관함으로 옮깁니다')
-        expect(ask).toContain('껍데기')
+        expect(ask).toContain('빈 모듈')
         expect(ask).toContain('그림 파일은 그 자리에 그대로')
         expect(ask).toContain('1개는 지금 "전체"로 켜져 있습니다')
         expect(ask).toContain('작품이 2개')
         expect(archiveModulesQuestion(['세계관'], { on: 0, tiedBots: 0 })).not.toContain('켜져 있습니다')
 
         expect(restoreModuleQuestion('세계관', 'changed')).toContain('덮어씁니다')
-        expect(restoreModuleQuestion('세계관', 'gone')).toContain('껍데기가 없습니다')
+        expect(restoreModuleQuestion('세계관', 'gone')).toContain('빈 모듈이 없습니다')
         expect(restoreModuleQuestion('', 'gone')).toContain('(이름 없음)')
 
-        expect(purgeModuleQuestion('세계관', 'shell', { on: 1, tiedBots: 3 })).toContain('껍데기도 같이 지웁니다')
+        expect(purgeModuleQuestion('세계관', 'shell', { on: 1, tiedBots: 3 })).toContain('빈 모듈도 같이 지웁니다')
         expect(purgeModuleQuestion('세계관', 'shell', { on: 1, tiedBots: 3 })).toContain('작품이 3개')
         expect(purgeModuleQuestion('세계관', 'changed', { on: 1, tiedBots: 3 })).toContain('그대로 둡니다')
         expect(purgeModuleQuestion('세계관', 'changed', { on: 1, tiedBots: 3 })).not.toContain('작품이 3개')
