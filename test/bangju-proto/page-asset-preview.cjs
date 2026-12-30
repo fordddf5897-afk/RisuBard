@@ -8,6 +8,7 @@
 //   · 중간에 나가면 서버가 나머지를 만들지 않는지, 다시 들어오면 만들어 둔 것은 바로 보이고 이어서 만드는지
 //   · 그림 뷰어에서 눌러 크게 볼 때는 원본을 받는지
 //   · **실제 마우스로**: 모듈 수정 창 위에 뜬 그림 뷰어의 그림·닫기 버튼·휠이 먹는지(창이 바깥 클릭을 막지 않는지), Esc가 맨 앞의 것만 닫는지
+//   · 봇의 추가 에셋(작품 설정)도 작은 그림을 받고 원본은 받지 않는지
 //   · 서버가 새 물음을 모르면(옛 서버) 예전 방식으로 돌아가는지
 // 대화 본문 안의 그림은 여기서 다루지 않는다(원본 그대로다).
 // 사용: node page-asset-preview.cjs <base> <root>   (서버는 BANGJU_COVER_PAUSE_MS=300 으로 띄운다: 그림 한 장에 시간이 걸리는 기계를 흉내 낸다. seed2 자료 12개)
@@ -30,7 +31,12 @@ const MANY = 80;
     const assets = [['숲', 'assets/pic-a.png', 'png'], ['들', 'assets/pic-b.png', 'png'], ['깨진 그림', 'assets/broken.png', 'png']];
     for (let index = 0; index < MANY; index += 1) { await api.writeKey(`assets/many-${index}.png`, picture(200, 200)); assets.push([`그림${index}`, `assets/many-${index}.png`, 'png']); }
     const module = { name: '그림 묶음', id: 'm-pics', description: '', lorebook: [], regex: [], trigger: [], assets };
-    const patched = await api.patchDb([{ op: 'add', path: '/modules', value: [module] }, { op: 'add', path: '/useAdditionalAssetsPreview', value: true }], serverHash(read.db));
+    // (a bot with pictures of its own: the same small versions in 작품 설정 → 추가 에셋)
+    const BOT_PICTURES = 30;
+    const botAssets = [];
+    for (let index = 0; index < BOT_PICTURES; index += 1) { await api.writeKey(`assets/bot-own-${index}.png`, picture(300, 300)); botAssets.push([`봇 그림${index}`, `assets/bot-own-${index}.png`, 'png']); }
+    const withPictures = read.db.characters.findIndex(character => character.name === 'Bot 0001');
+    const patched = await api.patchDb([{ op: 'add', path: '/modules', value: [module] }, { op: 'add', path: '/useAdditionalAssetsPreview', value: true }, { op: 'replace', path: `/characters/${withPictures}/additionalAssets`, value: botAssets }], serverHash(read.db));
     ok(`a module with ${MANY + 2} real pictures and one broken file is put in, with the app's "preview of assets" setting on`, patched.status === 200 && wrote.every(status => status === 200), `${patched.status} ${wrote.join()}`);
     const covers = path.join(root, 'bangju', 'covers');
     const kept = () => (fs.existsSync(covers) ? fs.readdirSync(covers).filter(name => name.endsWith('.webp')).length : 0);
@@ -41,6 +47,7 @@ const MANY = 80;
     const ours = new Set(assets.flatMap(asset => [original(asset[1]), small(asset[1])]));
     // what the browser asks the server for: pictures (in order), the questions, and where each small picture it received was made
     const asked = [];
+    const botAsked = [];
     const questions = [];
     const received = [];
     const old = { server: false };
@@ -51,6 +58,7 @@ const MANY = 80;
                 if (old.server) { request.respond({ status: 404, contentType: 'application/json', body: '{}' }).catch(() => {}); return true; }
                 try { questions.push(JSON.parse(request.postData()).keys.length); } catch { questions.push(-1); }
             } else if (ours.has(at)) asked.push(at);
+            else if (botAssets.some(asset => at === original(asset[1]) || at.startsWith(`/api/bangju/cover/${hex(asset[1])}`))) botAsked.push(at);
             return false;
         },
     });
@@ -180,6 +188,24 @@ const MANY = 80;
     ok('no script errors', app.errors.length === 0, app.errors.join(' | '));
     const after = await api.readDb();
     ok('looking at pictures changed nothing in the module', JSON.stringify(after.db.modules.find(item => item.id === 'm-pics').assets) === JSON.stringify(module.assets));
+
+    // --- 봇의 추가 에셋(작품 설정 → 이미지 · 에셋 → 추가 에셋)도 같은 방식: RisuBard의 CharConfig.svelte에 둔 연결 줄 하나가 한다
+    await app.open();
+    await app.openWork(read.db.characters[withPictures].chaId);
+    botAsked.length = 0;
+    await press('[data-easy-detail] [data-easy-work-settings]');
+    await until(() => page.$('[data-easy-sheet] [data-easy-editor]'), 10000);
+    const pressed = words => page.evaluate((scope, wanted) => { const button = [...document.querySelectorAll(scope)].find(item => new RegExp(`^(${wanted})$`, 'i').test(item.textContent.trim())); if (button) button.click(); return Boolean(button); }, '[data-easy-sheet] button', words);
+    const reachedTab = await pressed('이미지 · 에셋'); await sleep(400);
+    const reachedAssets = await pressed('추가 에셋|additional assets');
+    const BOT = '[data-easy-sheet] [data-easy-editor] table img';
+    const botReady = await until(async () => { const list = await pictures(BOT); return list.length === BOT_PICTURES && list[0].state === 'ready' && list[0].done && list[0].width > 1 ? list : null; }, 30000);
+    const botRow = (botReady || [])[0] || {};
+    await sleep(1500);
+    const originals = botAsked.filter(at => at.startsWith('/api/asset/'));
+    ok('the bot\'s own pictures (작품 설정 → 추가 에셋) come as small versions too, and none of their originals is fetched', reachedTab && reachedAssets && !!botReady && botRow.src === small('assets/bot-own-0.png') && botRow.width === 256 && originals.length === 0,
+        `${(await pictures(BOT)).length} boxes, first ${JSON.stringify(botRow)}, originals ${originals.length}`);
+    ok('no script errors there either', app.errors.length === 0, app.errors.join(' | '));
 
     // --- 옛 서버(새 물음을 모름): 예전 방식으로 돌아간다
     old.server = true;

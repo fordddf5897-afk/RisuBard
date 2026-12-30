@@ -150,6 +150,16 @@ const STATE = 'cache/plugin-permissions/state.json';
     ok('a plugin that is turned off really stops: its buttons are gone', await until(async () => !(await page.$('[data-easy-plugin-run]')), 6000) && await page.$eval('[data-easy-plugin="twice"]', item => item.getAttribute('data-easy-plugin-on')) === 'false');
     await openPlugin(); await pick('provider', 'allow'); await page.keyboard.press('Escape'); await sleep(300);
 
+    // ---- RisuBard의 플러그인 설정에 있는 방패 버튼(권한 응답 초기화): 여기서 정한 것도 지운다
+    const shield = async name => { await press('[data-easy-addons-manage]'); await until(() => page.$('[data-settings-close]'), 15000); return until(() => page.evaluate(wanted => { const row = [...document.querySelectorAll('[data-plugin-name], .plugin-card, li, article, div')].filter(item => item.querySelector('button[aria-label="권한 응답 초기화"]') && item.innerText.includes(wanted)).at(-1); const button = row?.querySelector('button[aria-label="권한 응답 초기화"]'); button?.click(); return Boolean(button); }, name), 8000); };
+    const beforeReset = await keptNow();
+    const shieldThere = await shield('가짜 PM');
+    const resetWords = await app.asked(); await app.answerYes(); await app.noQuestion();
+    const forgotten = await until(async () => { const now = await keptNow(); return now.pm === undefined ? now : null; }, 8000);
+    ok('the reset in RisuBard\'s own plugin settings clears what was chosen here too, for that plugin only', /provider=allow/.test(beforeReset.pm) && shieldThere && /가짜 PM/.test(resetWords) && forgotten !== null && forgotten?.twice === beforeReset.twice, `${JSON.stringify(beforeReset)} → ${JSON.stringify(forgotten)}`);
+    await press('[data-settings-close]'); await until(() => page.$('[data-easy-home], [data-easy-chat], [data-easy-detail]'), 15000); await sleep(500);
+    await openPlugin(); await pick('provider', 'allow'); await page.keyboard.press('Escape'); await sleep(300);
+
     // ---- 업데이트
     await app.shut(); await sleep(1500);
     await patch([{ op: 'replace', path: '/plugins', value: [plugin(1), twice, older] }]);

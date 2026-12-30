@@ -50,6 +50,7 @@ start && seeded && check "t33 채팅에 값이 든 변수의 이름 알려 주�
 start && seeded && check "t34 대화를 저장한 직후에 보관해도 실패로 나오지 않기(서버 보관 사본이 없는 동안 크기를 묻지 않음)" node t34.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t35 작품의 대화마다 마지막 메시지를 한 번에 알려 주기(이름뿐인 대화에서도 저장 자료 전체를 읽지 않음, 읽기만 함)" node t35.cjs "$BASE" "$ROOT"; finish
 start && seeded && check "t37 앱을 여는 데 걸린 시간 모으기(14일, 숫자와 낱말만, 로그인, 백업에는 안 들어감)" node t37.cjs "$BASE" "$ROOT"; finish
+start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t41 방주의 주소는 모두 로그인해야 열리는지(열려 있기로 한 여섯 곳만 빼고. 새로 만든 주소도 코드에서 뽑아 자동으로 봄)" node t41.cjs "$BASE" "$ROOT"; finish
 start BANGJU_ARCHIVE_SETTLE=now && node seed2.cjs "$BASE" 60 > /dev/null && check "t39 낡은 화면의 저장: 봇을 옮기거나 폴더를 고친 뒤, 다시 등록해도·서버를 다시 켜도·옮기다 꺼져도 거절하고, 목록을 새로 받아 간 화면은 계속 저장되는지. 두 기기를 같이 쓸 때도 같은지" node t39.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now && seeded && check "t40 보관된 봇의 그림: 같이 쓰던 봇을 지울 때, 가져오기를 되돌릴 때, 앱이 하나씩 지워 달라고 할 때, 불러온 직후(그 사이에 서버가 다시 켜지거나 되돌려도), 완전히 지운 뒤" node t40.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish
 start BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 && seeded && check "t20 보관된 봇 고치기(태그·들어갈 폴더)" env BANGJU_ARCHIVE_SETTLE=now BANGJU_ARCHIVE_SETTLE_DELAY_MS=1500 node t20.cjs "$BASE" "$ROOT" $PORT "$LOG"; finish

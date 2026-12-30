@@ -10,6 +10,8 @@
 //  3) 대화 화면에서 "작품 설정"의 로어북 편집기를 열면 편집기가 그 창 뒤에 떠서 쓸 수 없었다.
 //     → 편집기가 떠 있는 동안 창을 숨기고, 편집기를 닫으면 보던 탭 그대로 다시 나온다.
 //       작품 화면에서 열면 편집기가 창 안에 그려지므로 그때는 숨기지 않는다.
+//  4) 대화 메뉴의 세이브, 불러오기, 빠른 세이브, 메모리 위키가 정말 열리는지, 기존 화면의 화살표가 보이지 않는지.
+//     RisuBard의 대화 화면에 둔 연결 줄이 하는 일이라, 새 버전을 합치다 그 줄이 빠지면 여기서 드러난다.
 // 사용: node page-easy-nav.cjs <base>   (seed2 자료 12개)
 const { client, serverHash } = require('./h.cjs');
 const { appPage, until, sleep } = require('./app-page.cjs');
@@ -213,6 +215,28 @@ const SECOND = '둘째 시작 상황의 첫 줄.\n\n둘째 시작 상황의 끝 
     const sheetGone = await until(async () => !(await page.$('[data-easy-sheet]')), 8000);
     ok('the editor\'s own close button does the same, and then Escape closes the window as before', afterClose.sheetShown && !afterClose.behind && sheetGone && (await where()) === 'chat', `${JSON.stringify(afterClose)} / ${sheetGone} / ${await where()}`);
 
+    // ---- 6. the chat's own menu, whose buttons work through a few lines in RisuBard's chat screen (they go missing silently when a new version is merged) ----
+    // (the window opens on its tree at first; which of the two it was opened for shows in its list)
+    const slots = () => page.evaluate(() => { const list = document.querySelector('[data-save-dialog-context]') && document.querySelector('[data-story-view="list"][aria-pressed="false"]'); if (list) list.click(); return document.querySelector('[data-save-mode-switcher] [data-save-mode][aria-pressed="true"]')?.getAttribute('data-save-mode') || ''; });
+    const noSlots = async () => { await page.keyboard.press('Escape'); return until(async () => !(await page.$('[data-save-dialog-context]')), 6000); };
+    await menuItem('세이브');
+    const forSaving = await until(slots, 8000);
+    await noSlots();
+    await menuItem('불러오기');
+    const forLoading = await until(slots, 8000);
+    await noSlots();
+    ok('"세이브" and "불러오기" open the app\'s save slots, each in its own mode', forSaving === 'save' && forLoading === 'load', `${forSaving} ${forLoading}`);
+    await menuItem('빠른 세이브');
+    const quick = await until(() => page.evaluate(() => [...document.querySelectorAll('[data-sonner-toast]')].map(item => item.innerText.trim()).find(text => /퀵세이브/.test(text)) || ''), 10000);
+    const wiki = () => page.evaluate(() => document.querySelector('[data-memory-wiki-dock]')?.getAttribute('data-open') === 'true');
+    const wikiBefore = await wiki();
+    await menuItem('메모리 위키 (BardWiki)');
+    const wikiShown = await until(wiki, 8000);
+    ok('"메모리 위키 (BardWiki)" opens the memory wiki beside the chat', !wikiBefore && wikiShown === true, `${wikiBefore} → ${wikiShown}`);
+    // the arrow that opens the classic sidebar has nothing to open here
+    const arrows = await page.evaluate(() => { const all = [...document.querySelectorAll('[data-easy-chat] button')].filter(button => button.querySelector('svg.lucide-arrow-right, svg.lucide-arrow-left') && !button.closest('header') && /\babsolute\b/.test(button.className) && /\bleft-0\b/.test(button.className)); return { all: all.length, shown: all.filter(button => getComputedStyle(button).display !== 'none').length }; });
+    ok('the classic sidebar\'s arrow is not to be seen in the chat', arrows.all >= 1 && arrows.shown === 0, JSON.stringify(arrows));
+
     // ---- nothing was made by looking ----
     await press(homeButton('[data-easy-chat]'));
     await reach('home');
@@ -221,6 +245,10 @@ const SECOND = '둘째 시작 상황의 첫 줄.\n\n둘째 시작 상황의 끝 
     // ("새로운 대화 시작" was pressed five times above, and each made a chat: that is what the button is for. Reading start situations made none.)
     ok('the chats that exist are the ones "새로운 대화 시작" made (reading start situations made none), and the bot\'s text is as it was', (after.chats || []).length === chatsBefore + 5 && after.firstMessage === FIRST && after.alternateGreetings[0] === SECOND && after.globalLore.length === 2,
         `chats ${chatsBefore} → ${(after.chats || []).length}`);
+    // (what "빠른 세이브" left on the server is looked for here, when the server knows the new chats)
+    const quickSlots = [];
+    for (const chat of after.chats || []) { const list = await api.post('/api/risubard/memory/save-slot/list', { characterId: chaId, sourceChatId: chat.id }); quickSlots.push(...JSON.stringify(list.json || '').match(/__risubard_quick__[\w-]+/g) || []); }
+    ok('"빠른 세이브" really saves: it says so, and the server has it, for that one chat', /저장/.test(quick) && new Set(quickSlots).size === 1, `${quick} / ${[...new Set(quickSlots)].length}`);
     ok('nothing went wrong in the page', app.errors.length === 0, app.errors.join(' | '));
     await app.browser.close();
 })().catch(error => { console.log('FAIL  the test itself broke — ' + (error && error.stack || error)); process.exit(1); });
