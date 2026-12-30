@@ -26,11 +26,11 @@ if (isNodeServer) {
 
 const PREFS_KEY = 'risu-easy-mode:prefs:v1'
 
-/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글), 'work' (갤러리 · 배경음악 · 작품 설정, g42) and 'images' (추가 에셋, g45) are there in a chat only. */
-export type ChatTab = 'chat' | 'work' | 'images'
+/** 방주: the tabs of the side panel. 'chat' (대화 목록 · 모델 · 토글), 'work' (갤러리 · 배경음악 · 작품 설정, g42) 'images' (추가 에셋, g45) and 'status' (상태창, g50) are there in a chat only. */
+export type ChatTab = 'chat' | 'status' | 'work' | 'images'
 export type SideTab = ChatTab | 'modules' | 'plugins'
 export type AddonTab = 'modules' | 'plugins'
-export const isChatTab = (tab: SideTab): tab is ChatTab => tab === 'chat' || tab === 'work' || tab === 'images'
+export const isChatTab = (tab: SideTab): tab is ChatTab => tab === 'chat' || tab === 'status' || tab === 'work' || tab === 'images'
 
 /** 방주(g42): the narrowest and the widest the side panel can be dragged, and what the screen beside it always keeps. */
 export const SIDE_MIN = 300
@@ -73,6 +73,8 @@ export interface EasyPrefs {
     sideWidth: number
     /** 방주(g44): 저사양 모드 — no blur, no soft movements, no shadows on this device. See lightMode.ts. */
     light: boolean
+    /** 방주(g50): on a narrow window (a phone) the status window stands over the chat as one thin line. See EasyStatusStrip.svelte. */
+    statusLine: boolean
     /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
     helperModel: string
     /**
@@ -96,6 +98,7 @@ export const defaultEasyPrefs: EasyPrefs = {
     sideTab: 'modules',
     sideWidth: 0,
     light: false,
+    statusLine: true,
     helperModel: '',
     helperAt: { persona: '', lore: '', firstMessage: '', loreAnalysis: '' },
 }
@@ -125,9 +128,10 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             topButtons: value.topButtons === 'left' ? 'left' : 'right',
             handleY: clampHandleY(value.handleY),
             sideOpen: value.sideOpen === true,
-            sideTab: value.sideTab === 'chat' || value.sideTab === 'work' || value.sideTab === 'images' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
+            sideTab: value.sideTab === 'chat' || value.sideTab === 'status' || value.sideTab === 'work' || value.sideTab === 'images' || value.sideTab === 'plugins' ? value.sideTab : 'modules',
             sideWidth: typeof value.sideWidth === 'number' && value.sideWidth >= SIDE_MIN && value.sideWidth <= SIDE_MOST ? Math.round(value.sideWidth) : 0,
             light: value.light === true,
+            statusLine: value.statusLine !== false,
             helperModel: cleanHelperId(value.helperModel),
             helperAt: cleanHelperPlaces(value.helperAt),
         }

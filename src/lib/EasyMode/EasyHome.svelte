@@ -17,6 +17,7 @@
     import EasyTagManager from './EasyTagManager.svelte'
     import EasyMakers from './EasyMakers.svelte'
     import EasyVarCount from './EasyVarCount.svelte'
+    import EasyStatusHunt from './EasyStatusHunt.svelte'
     import { fillRealmMakers } from 'src/ts/easyMode/realmFillApply'
     import { loadTranslatedNames, translatedNames, withTranslatedNames } from 'src/ts/easyMode/translatedNames'
     import { toast } from 'svelte-sonner'
@@ -24,7 +25,7 @@
 
     interface Props {
         onOpenWork: (chaId: string) => void
-        onContinue: (chaId: string) => void
+        onContinue: (chaId: string, chatId?: string) => void
         onAddWork: () => void
         onOpenSettings: () => void
     }
@@ -62,6 +63,8 @@
     let managingMakers = $state(false)
     // 방주: 변수를 쓰는 작품 세기(상태창 패널 준비). 읽기만 한다.
     let countingVars = $state(false)
+    // 방주(g51): 상태창 찾기(쓰는 작품, 보관함, 모듈, 플러그인). 읽기만 한다.
+    let huntingStatus = $state(false)
     // 방주: the buttons of the top row at the left end (간편 모드 설정 → 윗줄 버튼 자리).
     const topLeft = $derived(easyPrefs.topButtons === 'left')
     // 방주: bots downloaded from Realm inside the app get the entry's "by" name as their Realm id, where none is written.
@@ -321,6 +324,7 @@
                             <TagsIcon size={14} class="-mt-0.5 mr-1 inline" />태그 관리
                         </button>
                         <button type="button" class="easy-chip easy-chip--add" data-easy-makers-manage onclick={() => { managingMakers = true }}>만든 사람</button>
+                        <button type="button" class="easy-chip easy-chip--add" data-easy-status-hunt-open-sheet onclick={() => { huntingStatus = true }}>상태창 찾기</button>
                         <button type="button" class="easy-chip easy-chip--add" data-easy-var-count-open onclick={() => { countingVars = true }}>변수 쓰는 작품</button>
                         {#if siteCount}
                             <button type="button" class="easy-chip" class:is-active={siteOnly} aria-pressed={siteOnly} data-easy-site-only onclick={() => { siteOnly = !siteOnly }}>사이트 기반 {siteCount}</button>
@@ -441,6 +445,10 @@
 {:else if countingVars}
     <EasySheet title="변수를 쓰는 작품 세기" onClose={() => { countingVars = false }}>
         <EasyVarCount />
+    </EasySheet>
+{:else if huntingStatus}
+    <EasySheet title="상태창 찾기" onClose={() => { huntingStatus = false }}>
+        <EasyStatusHunt {onOpenWork} {onContinue} />
     </EasySheet>
 {:else if managingTags}
     <EasySheet title="태그 관리" onClose={() => { managingTags = false }}>

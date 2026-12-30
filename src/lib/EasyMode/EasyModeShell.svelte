@@ -172,8 +172,16 @@
         go('detail', chaId)
     }
 
-    function continueWork(chaId: string) {
-        go('chat', chaId)
+    /** The chat given (상태창 찾기 names the one it looked at), or the one of the work that was open last. */
+    function continueWork(chaId: string, chatId = '') {
+        if (awaited) return
+        const there = chatId && DBState.db.characters[findCharacterIndex(chaId)]?.chats?.some((chat) => chat?.id === chatId)
+        try {
+            if (there) openEasyChat(chaId, chatId)
+            go('chat', chaId)
+        } catch (cause) {
+            notifyError(cause)
+        }
     }
 
     function startChat(options: { fmIndex: number; personaId: string; title: string }) {

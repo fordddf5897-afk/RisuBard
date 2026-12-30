@@ -19,6 +19,8 @@
     import EasyImage from './EasyImage.svelte'
     import EasyNoteSwitches from './EasyNoteSwitches.svelte'
     import EasySidePanel from './EasySidePanel.svelte'
+    import EasyStatusStrip from './EasyStatusStrip.svelte'
+    import { watchStatus } from 'src/ts/easyMode/statusWatch.svelte'
 
     interface Props {
         onBack: () => void
@@ -133,7 +135,9 @@
         </div>
     </header>
 
-    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-lorebook-dock-host>
+    <!-- 방주(g50): 상태창이 있는 대화에서만, 좁은 창에서만 나오는 한 줄. 찾는 일은 아래 칸에 붙은 watchStatus가 한다. -->
+    <EasyStatusStrip />
+    <div class="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-lorebook-dock-host {@attach watchStatus}>
         {#if chara}
             <ChatScreen />
         {/if}
