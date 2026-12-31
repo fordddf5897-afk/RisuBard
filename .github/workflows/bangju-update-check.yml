@@ -23,6 +23,10 @@ on:
         description: '복사본에서 먼저 해 볼 설치본도 만들기'
         type: boolean
         default: false
+      new_branch:
+        description: 'trial run: the branch that plays the new version'
+        type: string
+        default: try-update-check-new
   schedule:
     # 매일 04:23 (한국 시간). 새 버전이 없으면 1분 안에 끝납니다.
     - cron: '23 19 * * *'
@@ -33,7 +37,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: bangju-update-check
+  group: try-update-check-${{ inputs.new_branch }}
   cancel-in-progress: false
 
 # Each job states what it needs; a job that forgets to gets nothing.
@@ -42,6 +46,9 @@ cache-mode: none
 
 env:
   REGISTRY: ghcr.io
+  UPSTREAM_URL: https://github.com/${{ github.repository }}.git
+  UPSTREAM_BRANCH: ${{ inputs.new_branch }}
+  STATUS_BRANCH: status-${{ inputs.new_branch }}
 
 jobs:
   look:
@@ -64,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ github.event.repository.default_branch }}
+          ref: try-update-check
           persist-credentials: false
 
       - name: setup node
@@ -75,7 +82,7 @@ jobs:
       - name: Earlier result
         shell: bash
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/bangju-status/update-check.json" -o "$RUNNER_TEMP/previous.json" \
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/status-${{ inputs.new_branch }}/update-check.json" -o "$RUNNER_TEMP/previous.json" \
             || echo '{}' > "$RUNNER_TEMP/previous.json"
 
       # Merges in this runner's working copy only and puts it back; runs nothing of what it merged.
@@ -125,6 +132,24 @@ jobs:
         env:
           UPSTREAM_SHA: ${{ needs.look.outputs.upstream_sha }}
         run: node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/checked.json" --upstream-sha "$UPSTREAM_SHA" --checks
+
+      - name: What this job can do
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          sha=$(git rev-parse HEAD)
+          git push origin "$sha:refs/heads/try-probe" 2>&1 | tail -2; echo "PROBE push exit ${PIPESTATUS[0]}"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/try-probe -f sha="$sha" 2>&1 | tail -2; echo "PROBE create a branch with the job token: exit ${PIPESTATUS[0]}"
+          mkdir -p /tmp/probe && date > /tmp/probe/file
+      - name: Try to save a cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/probe
+          key: try-probe-${{ github.run_id }}
 
       - name: Keep the logs of failed checks
         if: failure()
@@ -214,6 +239,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write   # the result file on the bangju-status branch
+    cache-mode: read   # trial run only: to look for the cache entry
 
     steps:
       - uses: actions/checkout@v4
@@ -227,10 +253,19 @@ jobs:
         with:
           node-version: 24
 
+      - name: Is the cache of the other job there
+        id: probe
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/probe
+          key: try-probe-${{ github.run_id }}
+          lookup-only: true
+      - run: echo "PROBE cache saved by the try job is found - [${{ steps.probe.outputs.cache-hit }}]"
+
       - name: Earlier result
         shell: bash
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/bangju-status/update-check.json" -o "$RUNNER_TEMP/previous.json" \
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/status-${{ inputs.new_branch }}/update-check.json" -o "$RUNNER_TEMP/previous.json" \
             || echo '{}' > "$RUNNER_TEMP/previous.json"
 
       # Looks at the same two versions again with main's own script (the merge is put back, nothing of
