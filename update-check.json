@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-31T12:05:23.141Z",
+  "repository": "fordddf5897-afk/RisuBard",
+  "base": {
+    "sha": "52e3c1fc6adb1671f409ed8e633fa6fb0ff5e1b8",
+    "version": "1.2.7"
+  },
+  "upstream": {
+    "url": "https://github.com/fordddf5897-afk/RisuBard",
+    "branch": "try-update-check-new",
+    "sha": "40ec47006d64e4743a3804e9038c54fd032962e4",
+    "version": "1.2.99"
+  },
+  "status": "clean",
+  "commits": {
+    "total": 2,
+    "list": [
+      {
+        "sha": "40ec4700",
+        "date": "2026-12-31T20:53:49+09:00",
+        "title": "임시: 새 버전 흉내(짧은 검사)"
+      },
+      {
+        "sha": "f7d77ac6",
+        "date": "2026-12-31T20:53:48+09:00",
+        "title": "임시: 새 버전 흉내"
+      }
+    ]
+  },
+  "files": {
+    "total": 3,
+    "storage": [],
+    "dependencies": [],
+    "overlap": [],
+    "workflows": []
+  },
+  "conflicts": [],
+  "checks": {
+    "easy": "passed",
+    "bangju": "passed"
+  },
+  "mergeByButton": true,
+  "risk": "low",
+  "reasons": [
+    "부딪치는 곳이 없고 검사를 통과했습니다. 저장에 닿는 코드와 의존성은 바뀌지 않습니다."
+  ],
+  "trialImage": {
+    "tag": "bangju-test-up-40ec470-52e3c1f",
+    "builtAt": "2026-12-31T12:05:23.921Z"
+  },
+  "runUrl": "https://github.com/fordddf5897-afk/RisuBard/actions/runs/52961137569"
+}
