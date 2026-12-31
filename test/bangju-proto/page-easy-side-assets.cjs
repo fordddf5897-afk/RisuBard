@@ -38,7 +38,7 @@ const FACES = ['웃음', '울음', 'arms crossed', '화남', 'surprised'];
     const own = asked.filter(url => url.includes(hex('assets/one.png')) || url.includes(hex('assets/two.png')));
     // ---- 어디에 든 것인지 (g46)
     const placeWords = () => page.$$eval('[data-easy-assets-place]', list => list.map(item => item.textContent.trim()).join());
-    const sources = () => page.$$eval('[data-easy-asset-source]', list => list.map(item => item.innerText.replace(/\s+/g, ' ').trim()));
+    const sources = () => page.$$eval('[data-easy-asset-source]', list => list.map(item => [...item.querySelectorAll('.easy-asset-tag, h3')].map(part => part.innerText).join(' ').replace(/\s+/g, ' ').trim()));
     const choosePlace = async place => { await press(`[data-easy-assets-place="${place}"]`); await sleep(400); };
     ok('the buttons tell where the pictures are kept, and how many: the character, its emotions, its assets, the module that is on', await placeWords() === `전체,캐릭터 1,감정 2,추가 에셋 ${MANY + 5},모듈 3`, await placeWords());
     ok('all of them at first: each under the name of its place', (await sources()).slice(0, 3).join() === `캐릭터 이미지 1,감정 이미지 2,추가 에셋 ${MANY + 2}` && (await names()).slice(0, 3).join() === '대표 이미지,기쁨,슬픔', `${await sources()} | ${(await names()).slice(0, 4)}`);

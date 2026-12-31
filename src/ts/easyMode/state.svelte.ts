@@ -1,5 +1,6 @@
 // Easy-mode switches and screen state. Preferences are per device (local storage),
 // so nothing is added to the RisuAI database and backups stay upstream-compatible.
+import type { PeopleSort } from './assetPeople'
 import { openUpdatePopup } from './updatePopup'
 import { writable } from 'svelte/store'
 import { additionalHamburgerMenu, additionalSettingsMenu, settingsOpen, loadedStore, type MenuDef } from '../stores.svelte'
@@ -75,6 +76,9 @@ export interface EasyPrefs {
     light: boolean
     /** 방주(g50): on a narrow window (a phone) the status window stands over the chat as one thin line. See EasyStatusStrip.svelte. */
     statusLine: boolean
+    /** 방주(g57): how the characters stand in the list of the "이미지" tab, and whether that is turned over. */
+    peopleSort: PeopleSort
+    peopleFlip: boolean
     /** 방주: the model the AI helper uses by default (a model preset's id, '@legacy', or '' = not chosen). See helperModel.ts. */
     helperModel: string
     /**
@@ -99,6 +103,8 @@ export const defaultEasyPrefs: EasyPrefs = {
     sideWidth: 0,
     light: false,
     statusLine: true,
+    peopleSort: 'base',
+    peopleFlip: false,
     helperModel: '',
     helperAt: { persona: '', lore: '', firstMessage: '', loreAnalysis: '' },
 }
@@ -132,6 +138,8 @@ export function parseEasyPrefs(raw: string | null | undefined): EasyPrefs {
             sideWidth: typeof value.sideWidth === 'number' && value.sideWidth >= SIDE_MIN && value.sideWidth <= SIDE_MOST ? Math.round(value.sideWidth) : 0,
             light: value.light === true,
             statusLine: value.statusLine !== false,
+            peopleSort: value.peopleSort === 'name' || value.peopleSort === 'count' ? value.peopleSort : 'base',
+            peopleFlip: value.peopleFlip === true,
             helperModel: cleanHelperId(value.helperModel),
             helperAt: cleanHelperPlaces(value.helperAt),
         }

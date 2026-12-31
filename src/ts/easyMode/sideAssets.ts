@@ -1,7 +1,7 @@
 // 방주(g44): 옆 창의 "이미지" 탭 — 어디에 든 것인지(캐릭터 이미지 · 감정 이미지 · 추가 에셋 · 켜진 모듈, g46)와 종류로 가르고,
 //   이름으로 찾고, 긴 이름을 읽을 수 있게 나누는 계산만 하는 부분.
 //   그리는 일은 src/lib/EasyMode/EasySideAssets.svelte. 값은 읽기만 한다(넣고 지우는 곳은 RisuBard의 "이미지 · 에셋").
-import { ASSET_VIEWER_IMAGE_EXTS } from 'src/ts/assetViewer.svelte'
+import { ASSET_VIEWER_IMAGE_EXTS, resolveAssetExt } from 'src/ts/assetViewer.svelte'
 
 export type SideAssetKind = 'picture' | 'video' | 'sound' | 'other'
 export const SIDE_ASSET_KINDS: { kind: SideAssetKind; name: string }[] = [
@@ -34,7 +34,8 @@ export function sideAssets(raw: unknown, from = 'extra'): SideAsset[] {
     return raw.flatMap((entry, at) => {
         if (!Array.isArray(entry) || typeof entry[1] !== 'string' || !entry[1]) return []
         const name = typeof entry[0] === 'string' && entry[0].trim() ? entry[0] : '이름 없음'
-        return [{ name, path: entry[1], kind: sideAssetKind(entry[1], typeof entry[2] === 'string' ? entry[2] : ''), at, key: `${from}:${at}` }]
+        // (g57) the extension that is kept may be "unknown", a file name or a MIME type: read the way RisuBard's own viewer does since 1.2.7
+        return [{ name, path: entry[1], kind: sideAssetKind(entry[1], resolveAssetExt(entry)), at, key: `${from}:${at}` }]
     })
 }
 
@@ -98,10 +99,14 @@ export function sideAssetCounts(assets: readonly SideAsset[]): { kind: SideAsset
     return SIDE_ASSET_KINDS.map((item) => ({ ...item, count: assets.filter((asset) => asset.kind === item.kind).length })).filter((item) => item.count > 0)
 }
 
-/** Those of one kind whose name has all the words that were typed. */
-export function findSideAssets(assets: readonly SideAsset[], kind: SideAssetKind, typed: string): SideAsset[] {
+/** Those of one kind whose name has all the words that were typed. `also`: more to find one by (whose picture it is, as the list calls them). */
+export function findSideAssets(assets: readonly SideAsset[], kind: SideAssetKind, typed: string, also?: ReadonlyMap<SideAsset, string>): SideAsset[] {
     const words = typed.toLowerCase().split(/\s+/).filter(Boolean)
-    return assets.filter((asset) => asset.kind === kind && words.every((word) => asset.name.toLowerCase().includes(word)))
+    return assets.filter((asset) => {
+        if (asset.kind !== kind) return false
+        const text = `${asset.name} ${also?.get(asset) ?? ''}`.toLowerCase()
+        return words.every((word) => text.includes(word))
+    })
 }
 
 // ---- 긴 이름 (g45) ----
@@ -189,16 +194,16 @@ export interface SideSection extends SideAssetGroup {
 }
 
 /** The pictures of the sources that match what was typed, source by source and in them group by group. */
-export function sideSections(sources: readonly SideSource[], typed: string): SideSection[] {
+export function sideSections(sources: readonly SideSource[], typed: string, also?: ReadonlyMap<SideAsset, string>): SideSection[] {
     return sources.flatMap((source) => {
-        const found = findSideAssets(source.assets, 'picture', typed)
+        const found = findSideAssets(source.assets, 'picture', typed, also)
         const groups = groupSideAssets(found)
         return groups.map((group, at) => ({ ...group, source, opens: at === 0, alone: groups.length === 1, sourceTotal: found.length }))
     })
 }
 
 /** The first so many of the groups' items (the list is drawn a part at a time); empty groups are left out. */
-export function firstOfGroups<T extends SideAssetGroup>(groups: readonly T[], limit: number): (T & { from: number; total: number })[] {
+export function firstOfGroups<T extends { items: readonly unknown[] }>(groups: readonly T[], limit: number): (T & { from: number; total: number })[] {
     let from = 0
     return groups.flatMap((group) => {
         const at = from

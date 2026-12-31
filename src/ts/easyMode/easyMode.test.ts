@@ -22,6 +22,9 @@ describe('easy-mode preferences', () => {
         expect(defaultEasyPrefs.homeFlip).toBe(false)
         expect(parseEasyPrefs(JSON.stringify({ homeFlip: true })).homeFlip).toBe(true)
         expect(parseEasyPrefs(JSON.stringify({ homeFlip: 'yes' })).homeFlip).toBe(false)
+        // (g57) the list of characters in the 이미지 tab
+        expect(parseEasyPrefs(JSON.stringify({ peopleSort: 'name', peopleFlip: true }))).toMatchObject({ peopleSort: 'name', peopleFlip: true })
+        expect(parseEasyPrefs(JSON.stringify({ peopleSort: 'x', peopleFlip: 1 }))).toMatchObject({ peopleSort: 'base', peopleFlip: false })
         // 방주: the size of the home's cards and which of its four boxes is unfolded
         expect(defaultEasyPrefs.homeCardSize).toBe('m')
         expect(defaultEasyPrefs.homePanel).toBe('')

@@ -10,6 +10,8 @@ describe('the additional assets in the side panel (g44)', () => {
         ])
         expect(sideAssetKind('assets/x.PNG')).toBe('picture')
         for (const nothing of [undefined, null, 'x', {}]) expect(sideAssets(nothing)).toEqual([])
+        // (g57) cards that keep no real extension
+        expect(sideAssets([['a', 'assets/a.png', 'unknown'], ['b.webp', 'assets/b', 'unknown'], ['c', 'assets/c', 'image/png'], ['d', 'assets/d', 'd.JPG'], ['e', 'assets/e.png', 'mp3']]).map((asset) => asset.kind)).toEqual(['picture', 'picture', 'picture', 'picture', 'sound'])
     })
 
     it('counts only the kinds there are, pictures first', () => {
@@ -22,6 +24,7 @@ describe('the additional assets in the side panel (g44)', () => {
         expect(findSideAssets(all, 'picture', ' 라비안  웃음 ').map((asset) => asset.at)).toEqual([0])
         expect(findSideAssets(all, 'picture', '').length).toBe(2)
         expect(findSideAssets(all, 'sound', '라비안')).toEqual([])
+        expect(findSideAssets(all, 'picture', '엘렌 거리', new Map([[all[1], '엘렌']])).map((asset) => asset.at)).toEqual([1])
     })
 })
 
