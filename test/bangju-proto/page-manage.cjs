@@ -264,6 +264,28 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     ok('moving the mouse with no button held never picks (a release the page missed)', barred.loose === false && barred.loosePicked === 0, JSON.stringify(barred));
     await sleep(200);
 
+    // --- (g57) dragging over the notes and the version at the bottom picks their words (to be copied), not bots
+    const overWords = async selector => {
+        const at = await page.evaluate(what => {
+            const node = document.querySelector(what);
+            node.scrollIntoView({ block: 'center' });
+            getSelection().removeAllRanges();
+            const range = document.createRange(); range.selectNodeContents(node);
+            const line = [...range.getClientRects()].find(rect => rect.width > 60);
+            return { x: line.left, y: line.top + line.height / 2, wide: line.width };
+        }, selector);
+        await page.mouse.move(at.x + 2, at.y); await page.mouse.down();
+        await page.mouse.move(at.x + 40, at.y, { steps: 4 }); await page.mouse.move(at.x + Math.min(at.wide - 2, 200), at.y, { steps: 4 });
+        const seen = await page.evaluate(() => ({ words: String(getSelection()).trim(), box: Boolean(document.querySelector('.marquee')) }));
+        await page.mouse.up(); await sleep(150);
+        return { ...seen, kept: await page.evaluate(() => String(getSelection()).trim()), picked: await pickedNames() };
+    };
+    const version = await overWords('#version');
+    const note = await overWords('p.note.foot');
+    ok('dragging over the version and over a note picks the words, and no bot', /코드 [0-9a-f]{4}/.test(version.kept) && !version.box && version.picked === '' && note.kept.length > 8 && !note.box && note.picked === '', JSON.stringify({ version, note }));
+    await page.evaluate(() => { getSelection().removeAllRanges(); window.scrollTo(0, 0); });
+    await sleep(200);
+
     // --- Ctrl+X, then Ctrl+V inside a folder
     await click('Bot 0007'); await click('Bot 0008');
     await chord('x');

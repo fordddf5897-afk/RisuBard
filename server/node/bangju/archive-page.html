@@ -2451,7 +2451,8 @@
   $('mouseHelp').classList.toggle('hidden', !canDrag);
   let dragged = null;      // 끌고 있는 봇들 { tab, ids }
   let marquee = null;      // 끌어서 고르는 중의 네모
-  const NOT_GROUND = '.row, thead, .tile, .crumbs, button, input, select, textarea, a, label, summary, details, dialog, .dock, header, .chips-row, .tabs, .box, .group, .more, .sortbar, .menubar, .panel';
+  // 안내 글(.note, 맨 아래의 버전도)은 빈 곳이 아니다: 끌면 글자가 골라져서 복사할 수 있다(g57).
+  const NOT_GROUND = '.note, .row, thead, .tile, .crumbs, button, input, select, textarea, a, label, summary, details, dialog, .dock, header, .chips-row, .tabs, .box, .group, .more, .sortbar, .menubar, .panel';
   // 스크롤 막대를 누른 것은 빈 곳을 누른 것이 아니다. 파이어폭스는 스크롤 막대를 끄는 동안에도 마우스 움직임을 페이지에 알려 줘서,
   // 막대를 끌어 내리면 끌어서 고르기가 시작됐다. 자리를 차지하는 막대는 위치로, 겹쳐 뜨는 막대는 누른 곳이 <html> 자체인 것으로 안다
   // (body가 화면을 다 덮고 있어서 빈 곳을 누르면 body나 그 안이 눌린다).
