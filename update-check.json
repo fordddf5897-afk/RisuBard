@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-31T12:43:23.241Z",
+  "repository": "fordddf5897-afk/RisuBard",
+  "base": {
+    "sha": "52e3c1fc6adb1671f409ed8e633fa6fb0ff5e1b8",
+    "version": "1.2.7"
+  },
+  "upstream": {
+    "url": "https://github.com/fordddf5897-afk/RisuBard",
+    "branch": "try-update-check-new-full",
+    "sha": "f7d77ac6bd9f59e0723e8186455f8f8623866f09",
+    "version": "1.2.99"
+  },
+  "status": "clean",
+  "commits": {
+    "total": 1,
+    "list": [
+      {
+        "sha": "f7d77ac6",
+        "date": "2026-12-31T20:53:48+09:00",
+        "title": "임시: 새 버전 흉내"
+      }
+    ]
+  },
+  "files": {
+    "total": 1,
+    "storage": [],
+    "dependencies": [],
+    "overlap": [],
+    "workflows": []
+  },
+  "conflicts": [],
+  "checks": {
+    "easy": "passed",
+    "bangju": "failed"
+  },
+  "mergeByButton": true,
+  "risk": "high",
+  "reasons": [
+    "부딪치지 않고 합쳐지지만 검사가 실패했습니다: 방주 전체 점검"
+  ],
+  "runUrl": "https://github.com/fordddf5897-afk/RisuBard/actions/runs/52960125688"
+}
