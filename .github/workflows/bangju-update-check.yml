@@ -224,7 +224,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          push: false   # trial run only: built, never uploaded
           tags: ${{ env.REGISTRY }}/${{ steps.trial.outputs.image }}:${{ steps.trial.outputs.tag }}
           cache-from: type=gha,scope=easy-linux-amd64
 
