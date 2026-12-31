@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-31T11:56:12.842Z",
+  "repository": "fordddf5897-afk/RisuBard",
+  "base": {
+    "sha": "52e3c1fc6adb1671f409ed8e633fa6fb0ff5e1b8",
+    "version": "1.2.7"
+  },
+  "upstream": {
+    "url": "https://github.com/fordddf5897-afk/RisuBard",
+    "branch": "try-update-check",
+    "sha": "52e3c1fc6adb1671f409ed8e633fa6fb0ff5e1b8",
+    "version": "1.2.7"
+  },
+  "status": "up-to-date",
+  "commits": {
+    "total": 0,
+    "list": []
+  },
+  "files": {
+    "total": 0,
+    "storage": [],
+    "dependencies": [],
+    "overlap": [],
+    "workflows": []
+  },
+  "conflicts": [],
+  "checks": {
+    "easy": "skipped",
+    "bangju": "skipped"
+  },
+  "mergeByButton": true,
+  "risk": "none",
+  "reasons": [],
+  "runUrl": "https://github.com/fordddf5897-afk/RisuBard/actions/runs/52960101851"
+}
