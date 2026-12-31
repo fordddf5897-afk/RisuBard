@@ -4,7 +4,7 @@
 const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { assessRisk } = require('../../deploy/bangju/update-risk.cjs');
-const { inspect, abortMerge, reusePrevious } = require('../../deploy/bangju/update-check.cjs');
+const { inspect, abortMerge, reusePrevious, withChecks } = require('../../deploy/bangju/update-check.cjs');
 const SCRIPT = path.join(__dirname, '../../deploy/bangju/update-check.cjs');
 const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'}  ${label}${detail ? '  — ' + detail : ''}`); if (!pass) process.exitCode = 1; };
 
@@ -107,6 +107,70 @@ ok('with uncommitted changes it refuses to look', dirty.status === 1 && /커밋�
     const viaCommand = spawnSync('node', [SCRIPT, '--out', path.join(work, 'w.json'), '--upstream-url', theirs], { cwd: mine, encoding: 'utf8', env: { ...process.env, HAS_SYNC_TOKEN: 'false' } });
     const published = JSON.parse(fs.readFileSync(path.join(work, 'w.json'), 'utf8'));
     ok('the result file carries it', viaCommand.status === 0 && published.mergeByButton === false && published.files.workflows.join() === '.github/workflows/build.yml' && git(mine, 'status', '--porcelain') === '');
+}
+
+// the workflow does it in several jobs: each looks at the commit the first one saw, and the job that runs
+// the checks hands over two words only
+{
+    const theirs = path.join(work, 'jobs-upstream');
+    const mine = path.join(work, 'jobs-ours');
+    fs.mkdirSync(theirs);
+    git(theirs, 'init', '-q', '-b', 'main');
+    commit(theirs, 'release: 3.0.0', { 'package.json': '{ "version": "3.0.0" }\n', 'src/a.ts': 'a\n' });
+    git(work, 'clone', '-q', theirs, mine);
+    commit(mine, 'our feature', { 'src/ours.ts': 'ours\n' });
+    commit(theirs, 'release: 3.0.1', { 'package.json': '{ "version": "3.0.1" }\n', 'src/a.ts': 'a2\n' });
+    const outputs = path.join(work, 'outputs.txt');
+    const job = (...args) => {
+        fs.writeFileSync(outputs, '');
+        const file = path.join(work, 'job.json');
+        fs.rmSync(file, { force: true });
+        const done = spawnSync('node', [SCRIPT, '--out', file, '--upstream-url', theirs, ...args], { cwd: mine, encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: outputs } });
+        const said = Object.fromEntries(fs.readFileSync(outputs, 'utf8').split('\n').filter(Boolean).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+        return { code: done.status, err: done.stderr, said, result: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null };
+    };
+    const mineBefore = tree(mine);
+    const look = job();
+    ok('looking names both commits and says that no check ran', look.code === 0 && look.said.status === 'clean' && look.said.base_sha === git(mine, 'rev-parse', 'HEAD')
+        && look.said.upstream_sha === git(theirs, 'rev-parse', 'HEAD') && look.said.easy === 'skipped' && look.said.bangju === 'skipped' && look.said.checks_ok === 'false', JSON.stringify(look.said));
+
+    commit(theirs, 'release: 3.0.2', { 'package.json': '{ "version": "3.0.2" }\n', 'src/a.ts': 'a3\n' });
+    const later = job('--upstream-sha', look.said.upstream_sha, '--easy', 'passed', '--bangju', 'passed');
+    ok('a newer version that appears in between is left out: the result is about the commit that was checked', later.code === 0 && later.result.upstream.version === '3.0.1'
+        && later.result.upstream.sha === look.said.upstream_sha && later.result.upstream.branch === 'main' && later.result.commits.total === 1
+        && later.result.checks.easy === 'passed' && later.result.checks.bangju === 'passed' && later.result.risk === 'low' && later.said.checks_ok === 'true', JSON.stringify([later.said, later.result && later.result.risk]));
+    const failed = job('--upstream-sha', look.said.upstream_sha, '--easy', 'passed', '--bangju', 'failed');
+    ok('a failed check handed over makes it high', failed.result.checks.bangju === 'failed' && failed.result.risk === 'high' && failed.said.checks_ok === 'false', failed.result.reasons.join(' / '));
+    const odd = job('--upstream-sha', look.said.upstream_sha, '--easy', 'passed\nstatus=x', '--bangju', '');
+    ok('any other word counts as not run, and never reaches the result', odd.code === 0 && odd.result.checks.easy === 'skipped' && odd.result.checks.bangju === 'skipped'
+        && odd.result.risk === 'medium' && odd.said.status === 'clean' && !JSON.stringify(odd.result).includes('status=x'), JSON.stringify(odd.result && odd.result.checks));
+    const kept = path.join(work, 'jobs-previous.json');
+    fs.writeFileSync(kept, JSON.stringify({ ...later.result, trialImage: { tag: 'bangju-test-up-x' } }));
+    const again = job('--upstream-sha', look.said.upstream_sha, '--previous', kept, '--easy', '', '--bangju', '');
+    ok('when the checks were not run again because the same pair was checked before, the earlier result stands', again.said.reused === 'true' && again.said.checks_ok === 'true' && again.result.trialImage.tag === 'bangju-test-up-x', JSON.stringify(again.said));
+    const foreign = job('--upstream-sha', git(mine, 'rev-parse', 'HEAD'));
+    const broken = job('--upstream-sha', 'main; echo x');
+    ok('a commit that is not on the upstream branch, or not a commit number at all, is refused', foreign.code === 1 && foreign.result === null && /없는 커밋/.test(foreign.err) && broken.code === 1 && broken.result === null, foreign.err + broken.err);
+    ok('all of this left the working copy as it was', tree(mine) === mineBefore, tree(mine));
+    ok('handed-over words mean nothing when there is nothing to check', withChecks({ status: 'conflict', checks: { easy: 'skipped', bangju: 'skipped' } }, { easy: 'passed', bangju: 'passed' }).checks.easy === 'skipped');
+}
+
+// the workflow file: only one job runs the merged code, and that job may only read
+{
+    const text = fs.readFileSync(path.join(__dirname, '../../.github/workflows/bangju-update-check.yml'), 'utf8').split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+    const [head, body] = text.split(/^jobs:$/m);
+    const jobs = Object.fromEntries(body.split(/^ {2}(?=[a-z]+:$)/m).slice(1).map(part => [part.slice(0, part.indexOf(':')), part]));
+    const rights = job => (/^ {4}permissions:\n((?: {6}.+\n)+)/m.exec(job) || ['', ''])[1].split('\n').map(line => line.replace(/#.*/, '').trim()).filter(Boolean).sort().join();
+    ok('the jobs are the four that are described', Object.keys(jobs).join() === 'look,try,image,publish' && /^permissions: \{\}$/m.test(head) && /^cache-mode: none$/m.test(head), Object.keys(jobs).join());
+    const running = Object.keys(jobs).filter(name => /--checks|pnpm (install|test|check)|easy-ci-check|run-all/.test(jobs[name]));
+    ok('only the try job runs the merged code', running.join() === 'try', running.join());
+    ok('the try job may only read: no other rights, no secrets, no cache, no saved login', rights(jobs.try) === 'contents: read' && !/secrets\.|github\.token|GH_TOKEN/.test(jobs.try)
+        && /^ {4}cache-mode: none$/m.test(jobs.try) && !/actions\/cache|cache:/.test(jobs.try), rights(jobs.try));
+    ok('the others have what they need and no more', rights(jobs.look) === 'contents: read' && rights(jobs.image) === 'contents: read,packages: write' && rights(jobs.publish) === 'contents: write'
+        && /^ {4}cache-mode: read$/m.test(jobs.image) && !/cache-to/.test(text), [jobs.look, jobs.image, jobs.publish].map(rights).join(' / '));
+    ok('no job keeps the login in the working copy', Object.values(jobs).every(job => (job.match(/actions\/checkout@/g) || []).length === 1 && (job.match(/persist-credentials: false/g) || []).length === 1));
+    const outputs = (/^ {4}outputs:\n((?: {6}.+\n)+)/m.exec(jobs.try) || ['', ''])[1].trim().split('\n').map(line => line.trim().split(':')[0]).join();
+    ok('the try job hands over the two words and nothing else', outputs === 'easy,bangju' && !/download-artifact/.test(text), outputs);
 }
 
 // the status branch: a file is published without removing the other workflow's file, and the branch keeps one commit

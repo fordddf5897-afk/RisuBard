@@ -5,6 +5,13 @@ name: Bangju - update check
 # 본 코드(main)에는 아무것도 올리지 않습니다. 결과는 bangju-status 가지의 update-check.json에
 # 적히고, 앱의 '업데이트 확인' 화면(/bangju/update)이 그것을 읽어 보여 줍니다.
 #
+# 작업은 넷입니다. 합쳐 본 코드를 실행하는 것은 try 하나이고, 그 작업에는 읽기 권한만 줍니다.
+#   look     새 버전이 있는지, 부딪치는지 보기(합쳐 본 코드는 실행하지 않음)
+#   try      합쳐 본 코드로 검사 돌리기. 다른 작업에는 통과/실패 두 단어만 넘김
+#   image    복사본용 설치본(직접 실행하면서 고른 때만). 합쳐 본 코드는 Docker 안에서만 돎
+#   publish  결과 적기. main의 스크립트만 실행함
+# 이 나눔을 바꾸면 test/bangju-proto/t16.cjs가 실패합니다.
+#
 # 직접 실행할 때 '복사본에서 먼저 해 볼 설치본도 만들기'를 체크하면, 합쳐 본 코드로 시험용
 # 설치본(ghcr.io/<아이디>/<저장소>:bangju-test-up-...)도 만듭니다. 사본 데이터에서만 쓰세요.
 # 실제로 합치는 일은 'Easy mode - RisuBard sync and image' 작업이 합니다.
@@ -29,27 +36,77 @@ concurrency:
   group: bangju-update-check
   cancel-in-progress: false
 
+# Each job states what it needs; a job that forgets to gets nothing.
+permissions: {}
+cache-mode: none
+
 env:
   REGISTRY: ghcr.io
-  # onnxruntime-node 1.21.0's Linux CUDA download now returns 404; the app uses the CPU build.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
-  check:
-    name: Try the merge and check
+  look:
+    name: Look for a new version
     # Only forks have something to merge.
     if: github.repository != 'rpaddict/RisuBard'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 10
     permissions:
-      contents: write   # the result file on the bangju-status branch
-      packages: write   # the trial image
+      contents: read
+    outputs:
+      base_sha: ${{ steps.look.outputs.base_sha }}
+      upstream_sha: ${{ steps.look.outputs.upstream_sha }}
+      status: ${{ steps.look.outputs.status }}
+      # The result of the last check: the same two versions are not checked twice.
+      reused: ${{ steps.look.outputs.reused }}
+      checks_ok: ${{ steps.look.outputs.checks_ok }}
 
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Earlier result
+        shell: bash
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/bangju-status/update-check.json" -o "$RUNNER_TEMP/previous.json" \
+            || echo '{}' > "$RUNNER_TEMP/previous.json"
+
+      # Merges in this runner's working copy only and puts it back; runs nothing of what it merged.
+      - name: Look for a new version and try the merge
+        id: look
+        shell: bash
+        run: node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/look.json" --previous "$RUNNER_TEMP/previous.json"
+
+  try:
+    name: Run the checks on the merged code
+    needs: look
+    if: needs.look.outputs.status == 'clean' && needs.look.outputs.reused != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90   # 전체 점검만 45분쯤 걸리고, 그 앞에 간편 모드 검사가 있다
+    # The merged code runs here, so this job can only read: no secrets, no saved login, no cache.
+    permissions:
+      contents: read
+    cache-mode: none
+    outputs:
+      easy: ${{ steps.check.outputs.easy }}
+      bangju: ${{ steps.check.outputs.bangju }}
+    env:
+      # onnxruntime-node 1.21.0's Linux CUDA download now returns 404; the app uses the CPU build.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.look.outputs.base_sha }}
+          persist-credentials: false
 
       - name: setup node
         uses: actions/setup-node@v4
@@ -61,56 +118,75 @@ jobs:
         with:
           version: 10.34.1
 
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "STORE_PATH=$(pnpm store path)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/cache@v4
-        name: Setup pnpm cache
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
-      # The result of the last check: the same two versions are not checked twice.
-      # The publish helper is set aside now: later the working copy holds the merged code.
-      - name: Earlier result
-        shell: bash
-        run: |
-          cp deploy/bangju/publish-status.sh "$RUNNER_TEMP/publish-status.sh"
-          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/bangju-status/update-check.json" -o "$RUNNER_TEMP/previous.json" \
-            || echo '{}' > "$RUNNER_TEMP/previous.json"
-
       # Merges in this runner's working copy only; nothing is committed or pushed.
-      - name: Look for a new version, try the merge, run the checks
+      - name: Merge and run the checks
         id: check
         shell: bash
         env:
-          # Whether the merge workflow could push a merge that changes workflow files.
-          HAS_SYNC_TOKEN: ${{ secrets.EASY_SYNC_TOKEN != '' }}
-        run: node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/update-check.json" --checks --keep-merge --previous "$RUNNER_TEMP/previous.json"
+          UPSTREAM_SHA: ${{ needs.look.outputs.upstream_sha }}
+        run: node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/checked.json" --upstream-sha "$UPSTREAM_SHA" --checks
+
+      - name: Keep the logs of failed checks
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangju-update-check-logs
+          path: /tmp/bangju-check.*/
+          retention-days: 7
+
+  image:
+    name: Build the trial image
+    needs: [look, try]
+    if: >-
+      !cancelled() && inputs.trial_image && needs.look.outputs.status == 'clean'
+      && (needs.look.outputs.checks_ok == 'true' || (needs.try.outputs.easy == 'passed' && needs.try.outputs.bangju == 'passed'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # the trial image
+    # Reads the main image's build cache; never writes to it.
+    cache-mode: read
+    outputs:
+      tag: ${{ steps.trial.outputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.look.outputs.base_sha }}
+          persist-credentials: false
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # The same merge again, left in the working copy. From here on nothing of it runs on this
+      # runner itself: only inside the image build.
+      - name: Merge
+        shell: bash
+        env:
+          UPSTREAM_SHA: ${{ needs.look.outputs.upstream_sha }}
+        run: node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/merged.json" --upstream-sha "$UPSTREAM_SHA" --keep-merge
 
       - name: Trial image names
         id: trial
-        if: inputs.trial_image && steps.check.outputs.status == 'clean' && steps.check.outputs.checks_ok == 'true'
         shell: bash
+        env:
+          UPSTREAM_SHA: ${{ needs.look.outputs.upstream_sha }}
+          BASE_SHA: ${{ needs.look.outputs.base_sha }}
         run: |
-          upstream="${{ steps.check.outputs.upstream_sha }}"
-          base="$(git rev-parse HEAD)"
-          tag="bangju-test-up-${upstream:0:7}-${base:0:7}"
+          tag="bangju-test-up-${UPSTREAM_SHA:0:7}-${BASE_SHA:0:7}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "image=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           mkdir -p server/node/bangju
-          printf '{"commit":"up-%s","builtAt":"%s","repository":"%s","tag":"%s","kind":"trial"}\n' "${upstream:0:7}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_REPOSITORY" "$tag" > server/node/bangju/build-info.json
+          printf '{"commit":"up-%s","builtAt":"%s","repository":"%s","tag":"%s","kind":"trial"}\n' "${UPSTREAM_SHA:0:7}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_REPOSITORY" "$tag" > server/node/bangju/build-info.json
 
       - name: Set up Docker Buildx
-        if: steps.trial.outputs.tag != ''
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to the Container registry
-        if: steps.trial.outputs.tag != ''
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -119,7 +195,6 @@ jobs:
 
       # Built from the merged working copy, which exists only in this runner.
       - name: Build and push the trial image
-        if: steps.trial.outputs.tag != ''
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -127,13 +202,57 @@ jobs:
           push: true
           tags: ${{ env.REGISTRY }}/${{ steps.trial.outputs.image }}:${{ steps.trial.outputs.tag }}
           cache-from: type=gha,scope=easy-linux-amd64
-          cache-to: type=gha,scope=bangju-trial,mode=max
 
-      - name: Note the trial image in the result
-        if: steps.trial.outputs.tag != ''
+  publish:
+    name: Publish the result
+    needs: [look, try, image]
+    # Also when the trial image failed: what the checks found still stands.
+    if: >-
+      !cancelled() && needs.look.result == 'success'
+      && (needs.try.result == 'success' || needs.try.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # the result file on the bangju-status branch
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.look.outputs.base_sha }}
+          persist-credentials: false
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Earlier result
+        shell: bash
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/bangju-status/update-check.json" -o "$RUNNER_TEMP/previous.json" \
+            || echo '{}' > "$RUNNER_TEMP/previous.json"
+
+      # Looks at the same two versions again with main's own script (the merge is put back, nothing of
+      # it runs) and adds the two words from the checks.
+      - name: Write the result
+        id: check
         shell: bash
         env:
-          TAG: ${{ steps.trial.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.look.outputs.upstream_sha }}
+          EASY: ${{ needs.try.outputs.easy }}
+          BANGJU: ${{ needs.try.outputs.bangju }}
+          # Whether the merge workflow could push a merge that changes workflow files.
+          HAS_SYNC_TOKEN: ${{ secrets.EASY_SYNC_TOKEN != '' }}
+        run: |
+          node deploy/bangju/update-check.cjs --out "$RUNNER_TEMP/update-check.json" --upstream-sha "$UPSTREAM_SHA" \
+            --previous "$RUNNER_TEMP/previous.json" --easy "$EASY" --bangju "$BANGJU"
+
+      - name: Note the trial image in the result
+        if: needs.image.result == 'success'
+        shell: bash
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
         run: |
           node -e '
             const fs = require("node:fs");
@@ -148,12 +267,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash "$RUNNER_TEMP/publish-status.sh" "update check - ${{ steps.check.outputs.status }}" "$RUNNER_TEMP/update-check.json"
+          STATUS: ${{ steps.check.outputs.status }}
+        run: bash deploy/bangju/publish-status.sh "update check - $STATUS" "$RUNNER_TEMP/update-check.json"
 
       - name: Summary
         shell: bash
         env:
-          TAG: ${{ steps.trial.outputs.tag }}
+          TAG: ${{ needs.image.result == 'success' && needs.image.outputs.tag || '' }}
         run: |
           node -e '
             const result = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
@@ -168,11 +288,3 @@ jobs:
             lines.push("", "본 코드에는 아무것도 올리지 않았습니다. 앱의 업데이트 확인 화면(/bangju/update)에서 볼 수 있습니다.");
             console.log(lines.join("\n"));
           ' "$RUNNER_TEMP/update-check.json" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Keep the logs of failed checks
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: bangju-update-check-logs
-          path: /tmp/bangju-check.*/
-          retention-days: 7

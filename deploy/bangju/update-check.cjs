@@ -6,7 +6,12 @@
 // --keep-merge is given (the workflow then builds a trial image from the merged code).
 //
 //   node deploy/bangju/update-check.cjs --out result.json [--checks] [--keep-merge]
-//        [--upstream-url URL] [--upstream-branch main] [--previous earlier-result.json]
+//        [--upstream-url URL] [--upstream-branch main] [--upstream-sha SHA] [--previous earlier-result.json]
+//        [--easy passed|failed --bangju passed|failed]
+//
+// The workflow runs this in several jobs: one looks (no code of the new version runs), one runs the
+// checks with --checks, one publishes. --upstream-sha keeps them all on the commit the first one saw,
+// and --easy/--bangju hand the publishing job what the checking job found: two words, nothing else.
 //
 // Exit code 0 whenever a result was written (also for a conflict); 1 when it could not look.
 const { execFileSync, spawnSync } = require('node:child_process');
@@ -31,11 +36,15 @@ function versionAt(cwd, ref) {
 // Compares with upstream and tries the merge. Leaves the merged (uncommitted) tree in place
 // when it merged cleanly; the caller aborts it or keeps it.
 // syncToken: the merge workflow has a token that may push workflow-file changes (EASY_SYNC_TOKEN).
-function inspect(cwd, { upstreamUrl = DEFAULT_UPSTREAM, upstreamBranch = 'main', now = new Date(), syncToken = false } = {}) {
+// upstreamSha: look at this commit of the upstream branch, even when the branch has moved on since.
+function inspect(cwd, { upstreamUrl = DEFAULT_UPSTREAM, upstreamBranch = 'main', upstreamSha: wantedSha = '', now = new Date(), syncToken = false } = {}) {
+    if (wantedSha && !/^[0-9a-f]{40}$/.test(wantedSha)) throw new Error('RisuBard의 커밋 번호가 올바르지 않습니다.');
     if (git(cwd, ['status', '--porcelain', '--untracked-files=no'])) throw new Error('커밋하지 않은 변경이 있어 살펴보지 않습니다.');
     const baseSha = git(cwd, ['rev-parse', 'HEAD']);
     git(cwd, ['fetch', '--no-tags', '--quiet', upstreamUrl, upstreamBranch]);
-    const upstreamSha = git(cwd, ['rev-parse', 'FETCH_HEAD']);
+    const newestSha = git(cwd, ['rev-parse', 'FETCH_HEAD']);
+    if (wantedSha && !tryGit(cwd, ['merge-base', '--is-ancestor', wantedSha, newestSha]).ok) throw new Error(`RisuBard의 ${upstreamBranch}에 없는 커밋입니다: ${wantedSha.slice(0, 7)}`);
+    const upstreamSha = wantedSha || newestSha;
     const result = {
         schemaVersion: 1,
         checkedAt: now.toISOString(),
@@ -112,6 +121,13 @@ function runChecks(cwd, result, { log = console.log } = {}) {
     return finish({ ...result, files: { ...result.files, all: result.allFiles || [] }, checks });
 }
 
+// What another job found on this same pair. Anything but the two known words counts as not run.
+function withChecks(result, { easy, bangju } = {}) {
+    if (result.status !== 'clean') return result;
+    const word = value => (['passed', 'failed'].includes(value) ? value : 'skipped');
+    return finish({ ...result, files: { ...result.files, all: result.allFiles || [] }, checks: { easy: word(easy), bangju: word(bangju) } });
+}
+
 // The same pair was checked before: its check results still stand.
 function reusePrevious(result, previous) {
     if (!previous || previous.schemaVersion !== 1 || result.status !== 'clean') return null;
@@ -125,7 +141,7 @@ function main(argv) {
     for (let i = 0; i < argv.length; i++) {
         const name = argv[i];
         if (!name.startsWith('--')) continue;
-        const takesValue = ['--out', '--upstream-url', '--upstream-branch', '--previous'].includes(name);
+        const takesValue = ['--out', '--upstream-url', '--upstream-branch', '--upstream-sha', '--previous', '--easy', '--bangju'].includes(name);
         args.set(name, takesValue ? argv[++i] : true);
     }
     const out = args.get('--out');
@@ -136,6 +152,7 @@ function main(argv) {
         result = inspect(cwd, {
             upstreamUrl: args.get('--upstream-url') || process.env.UPSTREAM_URL || DEFAULT_UPSTREAM,
             upstreamBranch: args.get('--upstream-branch') || process.env.UPSTREAM_BRANCH || 'main',
+            upstreamSha: args.get('--upstream-sha') || '',
             syncToken: process.env.HAS_SYNC_TOKEN === 'true',
         });
     } catch (error) {
@@ -151,6 +168,7 @@ function main(argv) {
             const kept = reusePrevious(result, previous);
             if (kept) { result = kept; reused = true; }
             else if (args.get('--checks')) result = runChecks(cwd, result);
+            else if (args.has('--easy') || args.has('--bangju')) result = withChecks(result, { easy: args.get('--easy'), bangju: args.get('--bangju') });
         }
     } finally {
         if (!args.get('--keep-merge') || result.status !== 'clean') abortMerge(cwd);
@@ -162,10 +180,10 @@ function main(argv) {
     fs.writeFileSync(out, `${JSON.stringify(published, null, 2)}\n`);
     console.log(`status=${published.status} risk=${published.risk} upstream=${published.upstream.version} (${published.upstream.sha.slice(0, 7)}) commits=${published.commits.total}${reused ? ' (검사 결과는 지난번 것을 그대로 씀)' : ''}`);
     if (process.env.GITHUB_OUTPUT) {
-        fs.appendFileSync(process.env.GITHUB_OUTPUT, `status=${published.status}\nrisk=${published.risk}\nupstream_sha=${published.upstream.sha}\nupstream_version=${published.upstream.version}\nchecks_ok=${published.checks.easy === 'passed' && published.checks.bangju === 'passed'}\nreused=${reused}\n`);
+        fs.appendFileSync(process.env.GITHUB_OUTPUT, `status=${published.status}\nrisk=${published.risk}\nbase_sha=${published.base.sha}\nupstream_sha=${published.upstream.sha}\nupstream_version=${published.upstream.version}\neasy=${published.checks.easy}\nbangju=${published.checks.bangju}\nchecks_ok=${published.checks.easy === 'passed' && published.checks.bangju === 'passed'}\nreused=${reused}\n`);
     }
     return 0;
 }
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));
-module.exports = { inspect, abortMerge, runChecks, reusePrevious, finish };
+module.exports = { inspect, abortMerge, runChecks, withChecks, reusePrevious, finish };
