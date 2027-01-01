@@ -12,7 +12,7 @@
     import type { character } from 'src/ts/storage/database.svelte'
     import { DBState } from 'src/ts/stores.svelte'
     import { preview } from 'src/ts/easyMode/previews'
-    import { isEdited, peopleArrow, peopleEnd, PEOPLE_SORTS, peopleOf, sortPeople, type PeopleSort, type Person } from 'src/ts/easyMode/assetPeople'
+    import { namesShown, needsList, peopleArrow, peopleEnd, PEOPLE_SORTS, peopleOf, sortPeople, type PeopleSort, type Person } from 'src/ts/easyMode/assetPeople'
     import { loadPeopleEdits, peopleEditsOf } from 'src/ts/easyMode/assetPeopleKept.svelte'
     import { modalInFront } from 'src/ts/easyMode/inFront'
     import { findSideAssets, firstOfGroups, isClosedCard, SIDE_SOURCE_NAMES, sideAssetCounts, sideSections, sideSources, type SideAsset, type SideAssetKind, type SideSection, type SideSource, type SideSourceKind } from 'src/ts/easyMode/sideAssets'
@@ -52,7 +52,7 @@
     let moving = $state('')
     const named = (source: SideSource) => (lists.get(source.id) ?? []).filter((person) => person.key).length
     // (one character alone needs no list: its pictures are there at once, unless the user made it so)
-    const hasList = (source: SideSource) => lists.has(source.id) && (editing === source.id || named(source) > 1 || isEdited(peopleEditsOf(ownerOf(source))))
+    const hasList = (source: SideSource) => lists.has(source.id) && (editing === source.id || named(source) > 1 || needsList(peopleEditsOf(ownerOf(source))))
     const canEditList = (source: SideSource) => hasList(source) || (lists.get(source.id) ?? []).some((person) => person.canSplit)
     let opened = $state<{ source: string; key: string } | null>(null)
     const person = $derived.by(() => {
@@ -60,8 +60,8 @@
         const one = source && lists.get(source.id)?.find((item) => item.key === opened?.key)
         return source && one && !typed.trim() && kind === 'picture' ? { source, one } : null
     })
-    /** To be found by the name the list shows, too. */
-    const calledIn = $derived(new Map<SideAsset, string>(typed.trim() ? [...lists.values()].flatMap((people) => people.filter((one) => one.key).flatMap((one) => one.parts.flatMap((part) => part.items.map((item): [SideAsset, string] => [item.asset, one.name])))) : []))
+    /** To be found by the names the list shows, too. */
+    const calledIn = $derived(new Map<SideAsset, string>(typed.trim() ? [...lists.values()].flatMap(namesShown) : []))
     /** Pictures under a heading, or the list of a source's characters. */
     type Block = SideSection & { people: Person[] | null }
     const pictures = (section: SideSection): Block => ({ ...section, people: null })

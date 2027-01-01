@@ -4,7 +4,7 @@
 //   에셋의 이름은 대화에서 그림을 부르는 열쇠라서 절대 바꾸지 않고, 봇과 모듈에도 아무것도 적지 않는다(적는 일은 assetPeopleKept.svelte.ts).
 import { shortAssetName, type SideAsset } from './sideAssets'
 
-/** What the user changed in one list. The keys are those of `keyOf`: they do not change when assets are added or taken away. */
+/** What the user changed in one list. The keys are those of `keyOf`. (`sameSurname` and `heldApart`: how a row that was changed stays a row when assets are added.) */
 export interface PeopleEdits {
     /** Shown instead of the name that was read. */
     names?: Record<string, string>
@@ -12,6 +12,8 @@ export interface PeopleEdits {
     into?: Record<string, string>
     /** Read one word further: the ones that share a surname. */
     split?: string[]
+    /** Put back into one: not read further by itself any more. */
+    whole?: string[]
 }
 
 /** Pictures of one beginning; under each what differs. */
@@ -29,7 +31,7 @@ export interface Person {
     /** Those that were put together with this one. */
     merged: { key: string; name: string; count: number }[]
     renamed: boolean
-    /** It came out of one that was read a word further by hand: that one's key. */
+    /** It came out of one that was read a word further, by itself or by hand, or is what was left of it: that one's key. */
     from: string
     /** Reading its names one word further gives several. */
     canSplit: boolean
@@ -87,16 +89,16 @@ const byKey = (all: readonly Read[]): Map<string, Read[]> => {
     return groups
 }
 /** Those of one group read one word further; the ones that end there stay as they are. */
-function further(group: readonly Read[], byHand: boolean): Read[] {
+function further(group: readonly Read[]): Read[] {
     return group.map((one) => {
         if (!one.name.slice(one.end).replace(LEADING, '')) return one
         const end = headEnd(one.name, one.end)
-        return end > one.end ? { ...one, end, key: keyOf(one.name.slice(0, end)), from: byHand ? one.key : one.from } : one
+        return end > one.end ? { ...one, end, key: keyOf(one.name.slice(0, end)), from: one.key } : one
     })
 }
 /** Only those that are several of a kind are read further; a single one stays with the group it came from. */
-function parts(group: readonly Read[], byHand: boolean): { all: Read[]; count: number } {
-    const read = further(group, byHand)
+function parts(group: readonly Read[]): { all: Read[]; count: number } {
+    const read = further(group)
     const groups = byKey(read)
     const real = new Set([...groups].filter(([key, items]) => key !== group[0].key && items.length >= LEAST).map(([key]) => key))
     return { all: read.map((one, at) => (real.has(one.key) ? one : group[at])), count: real.size }
@@ -105,15 +107,19 @@ function parts(group: readonly Read[], byHand: boolean): { all: Read[]; count: n
 /**
  * Two of the same surname, when the whole name is written with one kind of gap ("kurosaki_ichigo_angry", "kurosaki_karin_angry").
  * That looks just like one character in several clothes, so it is taken for two names only when the second word is found with this
- * surname alone, and what follows it is told of others too (angry, smile …). What is missed here can be split by hand.
+ * surname alone, and what follows it is told of others too, be it only of the other one of this surname (angry, smile …).
+ * What is missed here can be split by hand, and what was split wrongly be put back into one (`whole`).
+ * One that the user gave a name or put together with another stays one: split, its key would be gone, and what was changed with it.
  */
-function sameSurname(all: readonly Read[]): Read[] {
+function sameSurname(all: readonly Read[], { names = {}, into = {}, whole = [] }: PeopleEdits): Read[] {
     const groups = byKey(all)
+    const staysOne = new Set([...whole, ...Object.keys(names), ...Object.keys(into), ...Object.values(into)])
     if ([...groups.values()].filter((group) => group.length >= LEAST).length < 2) return [...all]
     const tails = new Map<string, Set<string>>()
     for (const [key, group] of groups) tails.set(key, new Set(group.flatMap((one) => words(one.name.slice(one.end)))))
     return [...groups].flatMap(([key, group]) => {
-        const split = parts(group, false)
+        if (staysOne.has(key)) return group
+        const split = parts(group)
         if (split.count < 2) return group
         const second = byKey(split.all.filter((one) => one.key !== key))
         const others = [...tails].filter(([other]) => other !== key).map(([, own]) => own)
@@ -124,7 +130,7 @@ function sameSurname(all: readonly Read[]): Read[] {
     })
 }
 
-function readAll(assets: readonly SideAsset[], split: readonly string[]): Read[] {
+function readAll(assets: readonly SideAsset[], edits: PeopleEdits): Read[] {
     const first = assets.map((asset) => {
         const name = bare(asset.name)
         const end = headEnd(name)
@@ -139,15 +145,15 @@ function readAll(assets: readonly SideAsset[], split: readonly string[]): Read[]
             if (long.has(key)) return { ...one, key, end: wordsEnd(one.name, count) }
         }
         return one
-    }))
+    }), edits)
     // (what comes out of one may itself be split again)
-    const left = new Set(split)
+    const left = new Set(edits.split)
     for (let found = true; found && left.size;) {
         found = false
         for (const [key, group] of byKey(all)) {
             if (!left.has(key)) continue
             left.delete(key)
-            const out = parts(group, true)
+            const out = parts(group)
             if (out.count) { const own = new Set(group); all = [...all.filter((one) => !own.has(one)), ...out.all]; found = true }
         }
     }
@@ -170,7 +176,8 @@ const labelOf = (one: Read, end: number): string => shortAssetName(one.name.slic
 
 /** The whole list: in the order they first come, what belongs to nobody last. Every asset is in it exactly once. */
 export function peopleOf(assets: readonly SideAsset[], edits: PeopleEdits = {}): Person[] {
-    const all = readAll(assets, edits.split ?? [])
+    const all = readAll(assets, edits)
+    const apart = new Set(all.map((one) => one.from).filter(Boolean))
     const place = new Map(assets.map((asset, at) => [asset, at]))
     const into = edits.into ?? {}
     const names = edits.names ?? {}
@@ -198,7 +205,7 @@ export function peopleOf(assets: readonly SideAsset[], edits: PeopleEdits = {}):
         const known = people.get(key)
         if (known) return known
         const made: Person = key
-            ? { key, name: nameOf(key), read: read(key), count: 0, parts: [], merged: [], renamed: Object.hasOwn(names, key), from: groups.get(key)!.find((one) => one.from)?.from ?? '', canSplit: parts(groups.get(key)!, true).count >= 2 }
+            ? { key, name: nameOf(key), read: read(key), count: 0, parts: [], merged: [], renamed: Object.hasOwn(names, key), from: apart.has(key) ? key : groups.get(key)!.find((one) => one.from)?.from ?? '', canSplit: parts(groups.get(key)!).count >= 2 }
             : { key: '', name: NOBODY, read: NOBODY, count: 0, parts: [], merged: [], renamed: false, from: '', canSplit: false }
         people.set(key, made)
         return made
@@ -219,6 +226,10 @@ export function peopleOf(assets: readonly SideAsset[], edits: PeopleEdits = {}):
     const nobody = people.get('')
     return [...[...people.values()].filter((one) => one.key), ...(nobody ? [nobody] : [])]
 }
+
+/** By what each picture is found besides its own name: the name of its row, and its own when it was put together with another or sent to the rest. */
+export const namesShown = (people: readonly Person[]): [SideAsset, string][] =>
+    people.flatMap((one) => one.parts.flatMap((part) => part.items.map((item): [SideAsset, string] => [item.asset, `${one.key ? one.name : ''} ${part.head}`])))
 
 // ---- 정렬 ----
 export type PeopleSort = 'base' | 'name' | 'count'
@@ -249,15 +260,17 @@ const put = <T>(to: Record<string, T>, key: string, value: T) => { Object.define
 /** Only what is well formed of what was read; anything else is as if it had not been changed. */
 export function cleanEdits(raw: unknown): PeopleEdits {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-    const { names, into, split } = raw as Record<string, unknown>
+    const { names, into, split, whole } = raw as Record<string, unknown>
     const entries = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value as Record<string, unknown>).filter(([key]) => key && key.length <= 300) : [])
-    const kept: Required<PeopleEdits> = { names: {}, into: {}, split: [] }
+    const keys = (value: unknown) => (Array.isArray(value) ? [...new Set(value.filter((key): key is string => typeof key === 'string' && key !== '' && key.length <= 300))] : [])
+    const kept: Required<PeopleEdits> = { names: {}, into: {}, split: keys(split), whole: keys(whole) }
     for (const [key, value] of entries(names)) { const name = text(value, NAME_MOST); if (name) put(kept.names, key, name) }
     for (const [key, value] of entries(into)) if (typeof value === 'string' && value !== key && value.length <= 300) put(kept.into, key, value)
-    if (Array.isArray(split)) kept.split = [...new Set(split.filter((key): key is string => typeof key === 'string' && key !== '' && key.length <= 300))]
-    return { ...(Object.keys(kept.names).length ? { names: kept.names } : {}), ...(Object.keys(kept.into).length ? { into: kept.into } : {}), ...(kept.split.length ? { split: kept.split } : {}) }
+    return { ...(Object.keys(kept.names).length ? { names: kept.names } : {}), ...(Object.keys(kept.into).length ? { into: kept.into } : {}), ...(kept.split.length ? { split: kept.split } : {}), ...(kept.whole.length ? { whole: kept.whole } : {}) }
 }
 export const isEdited = (edits: PeopleEdits): boolean => Object.keys(edits).length > 0
+/** Something in it has to be seen as a list. (That one stays in one row does not: alone, its pictures are there at once as before.) */
+export const needsList = (edits: PeopleEdits): boolean => Object.keys(edits).some((what) => what !== 'whole')
 
 const without = <T>(from: Record<string, T> | undefined, key: string): Record<string, T> => Object.fromEntries(Object.entries(from ?? {}).filter(([own]) => own !== key))
 /** An empty name, or the one that was read: as it was. */
@@ -268,5 +281,12 @@ export const renamed = (edits: PeopleEdits, key: string, name: string, read: str
 /** `to` '': with what belongs to nobody. The one it is put into stands on its own from now on, or the two could be put into each other. */
 export const mergedInto = (edits: PeopleEdits, key: string, to: string): PeopleEdits => cleanEdits({ ...edits, into: { ...without(to ? without(edits.into, to) : edits.into, key), [key]: to } })
 export const takenOut = (edits: PeopleEdits, key: string): PeopleEdits => cleanEdits({ ...edits, into: without(edits.into, key) })
-export const splitUp = (edits: PeopleEdits, key: string): PeopleEdits => cleanEdits({ ...edits, split: [...(edits.split ?? []), key] })
-export const joinedAgain = (edits: PeopleEdits, key: string): PeopleEdits => cleanEdits({ ...edits, split: (edits.split ?? []).filter((own) => own !== key) })
+const minus = (keys: readonly string[] | undefined, key: string): string[] => (keys ?? []).filter((own) => own !== key)
+export const splitUp = (edits: PeopleEdits, key: string): PeopleEdits => cleanEdits({ ...edits, split: [...(edits.split ?? []), key], whole: minus(edits.whole, key) })
+/** Into one again; from now on it is not split by itself either. */
+export const joinedAgain = (edits: PeopleEdits, key: string): PeopleEdits => cleanEdits({ ...edits, split: minus(edits.split, key), whole: [...minus(edits.whole, key), key] })
+/**
+ * To be done before anything about these rows is changed: one that was split by itself is from now on split because the user wants it so.
+ * Otherwise it could become one again when assets are added (another character gets the same second word), and what was changed would be gone with its key.
+ */
+export const heldApart = (edits: PeopleEdits, ...rows: readonly (Person | undefined)[]): PeopleEdits => rows.reduce<PeopleEdits>((own, row) => (row?.from ? splitUp(own, row.from) : own), edits)

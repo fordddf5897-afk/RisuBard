@@ -2,6 +2,7 @@
 // 옆 창의 "이미지" 탭에서 캐릭터가 여럿인 추가 에셋과 모듈(g57)을 실제 앱에서 본다: 캐릭터 목록이 먼저 나오고 누르면 그 캐릭터의 그림만 나오는지, 성이 같은 캐릭터가 나뉘는지,
 // 정렬(이름을 한 번 더 누르면 거꾸로)과 기억, 찾는 말을 적으면 모든 캐릭터의 그림이 바로 나오는지, 뒤로 가면 보던 자리인지,
 // 목록 고치기(이름 바꾸기, 합치기, 나누기, 그 밖으로, 되돌리기)가 새로 열어도 남는지, 저장하지 못하면 돌아가는지,
+// 이름에서 자동으로 나뉜 것을 한 번에 되돌리고 다시 나누기, 고친 뒤에 에셋을 더 넣어도 고친 것이 남는지, 합친 캐릭터를 바꾼 이름으로 찾는지,
 // 그리고 고친 뒤에도 에셋의 이름과 봇 · 모듈이 한 글자도 바뀌지 않는지, 폰.
 // 사용: node page-easy-side-people.cjs <base> <root>   (seed2.cjs로 봇 12개를 만들어 둔 서버에서)
 const { client, serverHash } = require('./h.cjs');
@@ -19,12 +20,14 @@ const hexOf = text => Buffer.from(text).toString('hex');
     await api.writeKey('assets/one.png', await pattern(1, 640, 480)); await api.writeKey('assets/two.png', await pattern(2, 480, 640));
     let at = 0;
     const set = (who, shows, gap = '_') => shows.map(what => [`${who}${gap}${what}`, at++ % 2 ? 'assets/one.png' : 'assets/two.png', 'png']);
-    const FACES = ['웃음', '화남', '슬픔'];
+    const FACES = ['웃음', '화남', '슬픔']; const MOODS = ['happy', 'sad', 'angry'];
     // (60 more characters, so that the list is longer than the panel and than what is drawn at first)
     const crowd = Array.from({ length: 60 }, (_, i) => `Extra ${String(i + 1).padStart(2, '0')}`);
     bot.additionalAssets = [...set('Kurosaki Ichigo', FACES), ...set('Kurosaki Karin', ['웃음', '화남']), ...set('female', ['a', 'b', 'c', 'd']), ...set('이치고', ['웃음', '놀람']), ...crowd.flatMap(who => set(who, ['1', '2'])), ['거리', 'assets/one.png', 'png'], ['주제곡', 'assets/song.mp3', 'mp3']];
-    bot.emotionImages = [['기쁨', 'assets/one.png']]; bot.modules = ['m-family', 'm-one'];
-    const modules = [{ id: 'm-family', name: '가족 모듈', description: '', assets: [...set('sato_yui', ['angry', 'smile']), ...set('sato_ken', ['angry', 'smile'])] }, { id: 'm-one', name: '혼자 모듈', description: '', assets: set('Ellen', FACES) }];
+    bot.emotionImages = [['기쁨', 'assets/one.png']]; bot.modules = ['m-family', 'm-worn', 'm-one'];
+    const modules = [{ id: 'm-family', name: '가족 모듈', description: '', assets: [...set('sato_yui', ['angry', 'smile']), ...set('sato_ken', ['angry', 'smile'])] },
+        // (names that tell what each one wears, and nobody else wears: read from the names, that is no different from two of one surname)
+        { id: 'm-worn', name: '옷 모듈', description: '', assets: ['ellen_school', 'ellen_swim', 'mika_maid', 'mika_kimono', 'rin_dress'].flatMap(who => set(who, MOODS)) }, { id: 'm-one', name: '혼자 모듈', description: '', assets: set('Ellen', FACES) }];
     const status = (await api.patchDb([{ op: 'replace', path: '/characters/0', value: bot }, { op: 'add', path: '/modules', value: modules }, { op: 'add', path: '/language', value: 'ko' }], hash)).status;
     const stored = async () => { const { db } = await (await client(base).login()).readDb(); const own = db.characters.find(item => item.chaId === bot.chaId); return JSON.stringify({ assets: own.additionalAssets, emotions: own.emotionImages, modules: own.modules, all: db.modules.map(item => [item.id, item.name, item.assets]) }); };
     const readKept = async () => { const c = await client(base).login(); const answer = await fetch(`${base}/api/read`, { headers: c.headers({ 'file-path': hexOf(KEPT) }) }); const text = await answer.text(); try { return JSON.parse(text); } catch { return null; } };
@@ -39,7 +42,7 @@ const hexOf = text => Buffer.from(text).toString('hex');
     const before = await stored();
     const openChat = async () => { await app.openWork(bot.chaId); await sleep(600); await page.evaluate(() => [...document.querySelectorAll('[data-easy-detail] button')].find(button => button.textContent.includes('새로운 대화 시작')).click()); return until(() => page.$('[data-easy-chat] textarea.text-input-area'), 15000); };
     const openImages = async () => { if (!(await page.$('[data-easy-side]'))) { await press('[data-easy-addons-handle]'); await until(() => page.$('[data-easy-addons]'), 8000); } await press('[data-easy-addons-tab="images"]'); return until(() => page.$('[data-easy-side-assets] [data-easy-person]'), 8000); };
-    const BOT = `[data-easy-people="bot:${bot.chaId}"]`; const FAMILY = '[data-easy-people="module:m-family"]';
+    const BOT = `[data-easy-people="bot:${bot.chaId}"]`; const FAMILY = '[data-easy-people="module:m-family"]'; const WORN = '[data-easy-people="module:m-worn"]';
     const people = (list = BOT) => page.$$eval(`${list} [data-easy-person]`, rows => rows.map(row => `${row.querySelector('[data-easy-person-name]').textContent.trim()} ${[...row.querySelectorAll('.easy-person .easy-person-small')].pop().textContent.trim()}`)).catch(() => []);
     const pictures = () => page.$$eval('[data-easy-side-assets] [data-easy-asset]', list => list.map(item => item.innerText.trim()));
     const row = (key, list = BOT) => `${list} [data-easy-person="${key}"]`;
@@ -137,19 +140,53 @@ const hexOf = text => Buffer.from(text).toString('hex');
     await page.keyboard.press('Escape'); await sleep(300);
     ok('Esc ends the changing first, and the panel stays', !(await page.$('[data-easy-people-note]')) && Boolean(await page.$('[data-easy-side-assets]')));
 
+    // ---- 이름에서 자동으로 나뉜 것: 한 번에 되돌리기, 다시 나누기, 합친 것을 바꾼 이름으로 찾기
+    await choosePlace('module');
+    ok('names that tell what each one wears: read from the names alone, each of these is a row', (await people(WORN)).join() === 'ellen_school 3장,ellen_swim 3장,mika_maid 3장,mika_kimono 3장,rin 3장', (await people(WORN)).join());
+    await press('[data-easy-people-edit="module:m-worn"]'); await sleep(350);
+    const canJoin = await page.$$eval(`${WORN} [data-easy-person]`, rows => rows.filter(row => row.querySelector('[data-easy-person-join]')).map(row => row.dataset.easyPerson).join());
+    await act('ellen swim', 'join', WORN);
+    ok('나눈 것 되돌리기 is there for what was split by itself, and one press makes one row of all of them; the others stay', canJoin === 'ellen school,ellen swim,mika maid,mika kimono' && (await people(WORN)).join() === 'ellen 6장,mika_maid 3장,mika_kimono 3장,rin 3장', `${canJoin} | ${await people(WORN)}`);
+    await act('ellen', 'split', WORN); const apart = await people(WORN);
+    await act('ellen school', 'join', WORN);
+    ok('it can be split again by hand, and put back again', apart.slice(0, 2).join() === 'ellen_school 3장,ellen_swim 3장' && (await people(WORN))[0] === 'ellen 6장', `${apart} | ${(await people(WORN))[0]}`);
+    const rename = async (key, name) => { await act(key, 'rename', WORN); await until(() => page.$('#alert-input'), 5000); await page.$eval('#alert-input', box => box.select()); await page.type('#alert-input', name); await page.keyboard.press('Enter'); await sleep(700); };
+    await rename('mika maid', '메이드 미카'); await rename('mika kimono', '기모노 미카'); await rename('rin', '린');
+    await act('mika kimono', 'merge', WORN); await act('ellen', 'open', WORN);
+    await search('기모노 미카'); const byName = await pictures(); await search('');
+    ok('one that was put into another is found by the name it was given', byName.length === 3, byName.join());
+    await act('rin', 'nobody', WORN); await search('린'); const inRest = await pictures(); await search('');
+    ok('so is one that was sent to the rest', inRest.length === 3, inRest.join());
+    await press(`${WORN} [data-easy-person-out="rin"]`); await sleep(500);
+    await sleep(3000);
+    const worn = (await readKept())?.['module:m-worn'];
+    ok('kept with the rest, and still not a letter of the assets, the work and the modules changed', JSON.stringify(worn) === JSON.stringify({ names: { 'mika maid': '메이드 미카', 'mika kimono': '기모노 미카', rin: '린' }, into: { 'mika kimono': 'ellen' }, split: ['mika'], whole: ['ellen'] }) && await stored() === before, JSON.stringify(worn));
+    await press('[data-easy-people-edit="module:m-worn"]'); await sleep(300);
+    await choosePlace('extra');
+
     // ---- 다른 작품으로 가면 처음부터
     await act('female', 'open'); await sleep(300);
     await press('[data-easy-chat] [data-easy-go-home]'); await until(() => page.$('[data-easy-home]'), 8000);
     await openChat(); await sleep(500); await openImages(); await sleep(500);
     ok('back in the chat, the tab starts with the list', Boolean(await page.$('[data-easy-person]')));
 
-    // ---- 폰
-    await app.shut();
+    // ---- 고친 뒤에 에셋을 더 넣어도 고친 것이 남는가(앱을 닫고 바깥에서 넣는다), 폰
+    await app.shut(); await sleep(8000);
+    const again = await client(base).login(); const now = await again.readDb(); const which = now.db.modules.findIndex(item => item.id === 'm-worn');
+    // (more for one that was put back into one, for one that has a name, and for another what so far only one that came apart wore)
+    const added = ['ellen_coat', 'ellen_maid', 'rin_hat'].flatMap(who => set(who, MOODS));
+    const put = (await again.patchDb([{ op: 'replace', path: `/modules/${which}/assets`, value: [...now.db.modules[which].assets, ...added] }], serverHash(now.db))).status;
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-    await app.open(); await openChat(); await sleep(600); await openImages(); await choosePlace('extra');
+    await app.open(); await openChat(); await sleep(600); await openImages(); await choosePlace('module'); await sleep(400);
+    ok('assets added afterwards: what was named, put together or put back into one stays as it was left', put === 200 && (await people(WORN)).join() === 'ellen 15장,린 6장,메이드 미카 3장', `${put} ${await people(WORN)}`);
+    const wide = () => page.evaluate(() => { const panel = document.querySelector('[data-easy-side] nav').getBoundingClientRect(); return [...document.querySelectorAll('[data-easy-person], .easy-people-act, [data-easy-people-sort], [data-easy-people-edit]')].every(item => { const box = item.getBoundingClientRect(); return box.left >= panel.left - 1 && box.right <= panel.right + 1; }); });
+    await press('[data-easy-people-edit="module:m-worn"]'); await sleep(500);
+    const wornFits = await wide();
+    if (process.env.SHOT_WORN) await page.screenshot({ path: process.env.SHOT_WORN });
+    await choosePlace('extra');
     if (process.env.SHOT_PHONE) { await sleep(1200); await page.screenshot({ path: process.env.SHOT_PHONE }); }
     await press('[data-easy-people-edit="extra"]'); await sleep(500);
-    const fits = await page.evaluate(() => { const panel = document.querySelector('[data-easy-side] nav').getBoundingClientRect(); return [...document.querySelectorAll('[data-easy-person], .easy-people-act, [data-easy-people-sort], [data-easy-people-edit]')].every(item => { const box = item.getBoundingClientRect(); return box.left >= panel.left - 1 && box.right <= panel.right + 1; }); });
+    const fits = wornFits && await wide();
     if (process.env.SHOT_EDIT) await page.screenshot({ path: process.env.SHOT_EDIT });
     ok('on a phone everything fits its width, also while the list is changed', fits);
     ok('no page errors', errors.length === 0, errors.join(' | '));

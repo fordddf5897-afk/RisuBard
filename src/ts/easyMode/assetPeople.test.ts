@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanEdits, isEdited, joinedAgain, mergedInto, peopleArrow, peopleOf, renamed, sortPeople, splitUp, takenOut, type PeopleEdits } from './assetPeople'
+import { cleanEdits, heldApart, isEdited, joinedAgain, mergedInto, namesShown, needsList, peopleArrow, peopleOf, renamed, sortPeople, splitUp, takenOut, type PeopleEdits } from './assetPeople'
 import { sideAssets } from './sideAssets'
 
 const of = (...names: string[]) => sideAssets(names.map((name, at) => [name, `assets/${at}.png`, 'png']))
@@ -82,7 +82,7 @@ describe('the list as the user changed it (g57)', () => {
         const people = peopleOf(of(...all), edits)
         expect(people.map((one) => `${one.name} ${one.count}`)).toEqual(['kurosaki_ichigo 2', 'kurosaki_karin 2', '그 밖 1'])
         expect(people[0]).toMatchObject({ key: 'kurosaki ichigo', from: 'kurosaki', canSplit: false })
-        expect(joinedAgain(edits, 'kurosaki')).toEqual({})
+        expect(told(all, joinedAgain(edits, 'kurosaki'))).toEqual(['kurosaki 5'])
         expect(told(each(['female_Kurosaki Ichigo', 'female_Kurosaki Karin', 'female_Inoue Orihime']), { split: ['female'] })).toEqual(['female_Kurosaki Ichigo 3', 'female_Kurosaki Karin 3', 'female_Inoue Orihime 3'])
         const deep = each(['a_b_c', 'a_b_d', 'a_e_f'], ['x1', 'y1'])
         expect(told(deep, { split: ['a', 'a b'] })).toEqual(['a_b_c 2', 'a_b_d 2', 'a_e 2'])
@@ -95,9 +95,76 @@ describe('the list as the user changed it (g57)', () => {
         for (const bad of [null, [], 3, 'x', { names: [], into: 3, split: 'a' }, { names: { a: 3, b: ' ' }, into: { a: 'a', b: null }, split: [3, ''] }]) expect(cleanEdits(bad)).toEqual({})
         expect(cleanEdits({ names: { constructor: '이름\n둘' }, into: { a: '' }, split: ['b', 'b'], other: 1 })).toEqual({ names: { constructor: '이름 둘' }, into: { a: '' }, split: ['b'] })
         expect(isEdited({})).toBe(false); expect(isEdited({ split: ['b'] })).toBe(true)
+        expect(cleanEdits({ whole: ['b', 'b', '', 3, 'ㄱ'.repeat(301)] })).toEqual({ whole: ['b'] })
         expect(cleanEdits(JSON.parse('{"names":{"__proto__":"x"},"into":{"__proto__":""}}'))).toEqual(JSON.parse('{"names":{"__proto__":"x"},"into":{"__proto__":""}}'))
         expect(renamed({}, 'a', 'ㄱ'.repeat(200), 'a').names?.a.length).toBe(80)
     })
+})
+
+describe('one that was split by itself (g57)', () => {
+    const FACES = ['happy', 'sad', 'angry']
+    const rows = (names: string[], edits: PeopleEdits = {}) => peopleOf(of(...names), edits)
+    // one character in two clothes, which nobody else wears: read from the names, that is no different from two of one surname
+    const clothes = each(['ellen_school', 'ellen_swim', 'mika_maid', 'mika_kimono'], FACES)
+    it('is put back into one at once, stays one when more comes, and can be split again', () => {
+        expect(rows(clothes).map((one) => [one.key, one.from])).toEqual([['ellen school', 'ellen'], ['ellen swim', 'ellen'], ['mika maid', 'mika'], ['mika kimono', 'mika']])
+        const one = joinedAgain({}, 'ellen')
+        expect(one).toEqual({ whole: ['ellen'] })
+        expect(told(clothes, one)).toEqual(['ellen 6', 'mika_maid 3', 'mika_kimono 3'])
+        expect(rows(clothes, one)[0]).toMatchObject({ from: '', canSplit: true })
+        expect(told([...clothes, ...each(['ellen_coat'], FACES)], one)[0]).toBe('ellen 9')
+        const again = splitUp(one, 'ellen')
+        expect(again).toEqual({ split: ['ellen'] })
+        expect(told(clothes, again).slice(0, 2)).toEqual(['ellen_school 3', 'ellen_swim 3'])
+        expect(told(clothes, joinedAgain(again, 'ellen'))[0]).toBe('ellen 6')
+    })
+    it('also when only pictures of places are there besides, and for what was left of it', () => {
+        const names = [...each(['ellen_school', 'ellen_swim'], FACES), 'ellen', 'ellen_smile', 'bg_room', 'bg_street']
+        expect(rows(names).map((one) => `${one.name} ${one.count} ${one.from}`.trim())).toEqual(['ellen_school 3 ellen', 'ellen_swim 3 ellen', 'ellen 2 ellen', 'bg 2'])
+        expect(told(names, joinedAgain({}, 'ellen'))).toEqual(['ellen 8', 'bg 2'])
+    })
+    it('alone, one that stays one needs no list; anything else that was changed does', () => {
+        expect(needsList({ whole: ['ellen'] })).toBe(false); expect(needsList({})).toBe(false)
+        for (const edits of [{ split: ['a'] }, { names: { a: 'b' } }, { into: { a: '' }, whole: ['a'] }]) expect(needsList(edits)).toBe(true)
+    })
+    it('one that was named or put together is not split by what is added', () => {
+        const names = [...each(['ellen_school'], FACES), ...each(['엘렌'], ['웃음', '화남']), ...each(['mika'], FACES)]
+        const more = [...names, ...each(['ellen_swim'], FACES)]
+        expect(told(more)).toEqual(['ellen_school 3', '엘렌 2', 'mika 3', 'ellen_swim 3'])
+        expect(told(more, renamed({}, 'ellen', '엘렌 씨', 'ellen'))).toEqual(['엘렌 씨 6', '엘렌 2', 'mika 3'])
+        expect(told(more, mergedInto(renamed({}, 'ellen', '엘렌 씨', 'ellen'), '엘렌', 'ellen'))).toEqual(['엘렌 씨 8', 'mika 3'])
+        expect(told(more, mergedInto({}, '엘렌', 'ellen'))).toEqual(['ellen 8', 'mika 3'])
+        expect(told(more, mergedInto({}, 'ellen', '엘렌'))).toEqual(['엘렌 8', 'mika 3'])
+        expect(told(more, mergedInto({}, 'ellen', ''))).toEqual(['엘렌 2', 'mika 3', '그 밖 6'])
+        // (by hand it can be split all the same)
+        expect(told(more, splitUp(renamed({}, 'ellen', '엘렌 씨', 'ellen'), 'ellen'))).toEqual(['ellen_school 3', '엘렌 2', 'mika 3', 'ellen_swim 3'])
+    })
+    it('one that came out of it and was named or put together is not joined by what is added', () => {
+        const names = each(['ellen_school', 'ellen_swim', 'mika_maid'], FACES)
+        const more = [...names, ...each(['mika_school'], FACES)]
+        expect(told(more)).toEqual(['ellen 6', 'mika 6'])
+        const [school, swim, mika] = rows(names)
+        expect([school.from, mika.from]).toEqual(['ellen', ''])
+        const named = renamed(heldApart({}, school), school.key, '교복 엘렌', school.read)
+        expect(named).toEqual({ names: { 'ellen school': '교복 엘렌' }, split: ['ellen'] })
+        expect(told(more, named)).toEqual(['교복 엘렌 3', 'ellen_swim 3', 'mika 6'])
+        expect(told(more, mergedInto(heldApart({}, mika, school), mika.key, school.key))).toEqual(['ellen_school 9', 'ellen_swim 3'])
+        expect(told(more, mergedInto(heldApart({}, swim), swim.key, ''))).toEqual(['ellen_school 3', 'mika 6', '그 밖 3'])
+        expect(told(more, joinedAgain(named, 'ellen'))).toEqual(['ellen 6', 'mika 6'])
+        // (one that is no part of any: nothing is written down for it)
+        expect(heldApart({}, mika, undefined)).toEqual({})
+        // (what was left of it may be named without the others falling back into it)
+        const left = [...names, 'ellen', 'ellen_smile']
+        const rest = rows(left).find((one) => one.key === 'ellen')
+        expect(told(left, renamed(heldApart({}, rest), 'ellen', '엘렌', 'ellen'))).toEqual(['ellen_school 3', 'ellen_swim 3', 'mika 3', '엘렌 2'])
+    })
+})
+
+it('found by every name the list shows: of the row, and of what was put into it or sent to the rest (g57)', () => {
+    const people = peopleOf(of(...each(['가온', '나래', '다솜'], ['1', '2']), '거리'), { names: { 가온: '하늘', 나래: '별이', 다솜: '달이' }, into: { 나래: '가온', 다솜: '' } })
+    const shown = new Map(namesShown(people).map(([asset, names]) => [asset.name, names.trim()]))
+    expect(shown.size).toBe(7)
+    expect([shown.get('가온_1'), shown.get('나래_1'), shown.get('다솜_1'), shown.get('거리')]).toEqual(['하늘 하늘', '하늘 별이', '달이', ''])
 })
 
 describe('the order of the list (g57)', () => {
@@ -135,4 +202,35 @@ it('odd names and any changes: every asset is there exactly once, with words und
             edits = [() => renamed(edits, one.key, '새 이름', one.read), () => (other.key === one.key ? edits : mergedInto(edits, one.key, other.key)), () => splitUp(edits, one.key), () => mergedInto(edits, one.key, '')][next(4)]()
         }
     }
+})
+
+it('whatever was changed is still there when assets are added (g57)', () => {
+    let seed = 7
+    const next = (most: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >> 8) % most }
+    const WHO = ['ellen', 'mika', 'rin']; const WORN = ['school', 'swim', 'maid', '']; const SHOWS = ['happy', 'sad', 'angry', '']
+    const some = (most: number) => Array.from({ length: 2 + next(most) }, () => [WHO[next(3)], WORN[next(4)], SHOWS[next(4)]].filter(Boolean).join('_'))
+    let held = 0
+    for (let round = 0; round < 6000; round++) {
+        const names = some(14)
+        let edits: PeopleEdits = {}
+        for (let step = 0; step < 3; step++) {
+            const people = peopleOf(of(...names), edits).filter((one) => one.key)
+            if (!people.length) break
+            const one = people[next(people.length)]; const other = people[next(people.length)]
+            // (as the screen does it: EasyAssetPeople.svelte)
+            edits = [() => renamed(heldApart(edits, one), one.key, `이름 ${round}`, one.read), () => (other.key === one.key ? edits : mergedInto(heldApart(edits, one, other), one.key, other.key)), () => (one.canSplit ? splitUp(heldApart(edits, one), one.key) : edits), () => mergedInto(heldApart(edits, one), one.key, ''), () => (one.from ? joinedAgain(edits, one.from) : edits)][next(5)]()
+        }
+        const where = (all: readonly string[]) => new Map(peopleOf(of(...all), edits).flatMap((one) => one.parts.flatMap((part) => part.items.map((item) => [item.asset.at, { row: one.key, part: part.key, head: part.head }] as const))))
+        const before = where(names); const after = where([...names, ...some(8)])
+        for (const [at, was] of before) {
+            // (what is left of one that is split gives up its pictures when several of a kind have come together: that is what splitting is)
+            if (edits.split?.includes(was.part)) continue
+            const touched = [was.row, was.part].some((key) => key && (Object.hasOwn(edits.names ?? {}, key) || Object.hasOwn(edits.into ?? {}, key) || Object.values(edits.into ?? {}).includes(key)))
+            if (!touched) continue
+            held++
+            const is = after.get(at)!
+            if (is.row !== was.row || is.part !== was.part || is.head !== was.head) throw new Error(JSON.stringify({ names, edits, asset: names[at], was, is }))
+        }
+    }
+    expect(held).toBeGreaterThan(10000)
 })

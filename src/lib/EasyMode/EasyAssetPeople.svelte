@@ -6,7 +6,7 @@
     import { alertConfirm, notifyError } from 'src/ts/alert'
     import { getFileSrc } from 'src/ts/globalApi.svelte'
     import { askName } from 'src/ts/easyMode/askName'
-    import { isEdited, joinedAgain, mergedInto, renamed, splitUp, takenOut, type PeopleEdits, type Person } from 'src/ts/easyMode/assetPeople'
+    import { heldApart, isEdited, joinedAgain, mergedInto, renamed, splitUp, takenOut, type PeopleEdits, type Person } from 'src/ts/easyMode/assetPeople'
     import { changePeople, peopleEditsOf } from 'src/ts/easyMode/assetPeopleKept.svelte'
     import { preview } from 'src/ts/easyMode/previews'
 
@@ -34,12 +34,13 @@
     }
     async function rename(person: Person) {
         const name = await askName('이 목록에 보일 이름을 적어 주세요. 에셋의 이름은 바뀌지 않아요.', person.name)
-        if (name && name !== person.name) await change((own) => renamed(own, person.key, name, person.read))
+        if (name && name !== person.name) await change((own) => renamed(heldApart(own, person), person.key, name, person.read))
     }
     function putInto(person: Person) {
         const key = moving
+        const moved = people.find((one) => one.key === key)
         onMoving('')
-        if (key && key !== person.key) void change((own) => mergedInto(own, key, person.key))
+        if (key && key !== person.key) void change((own) => mergedInto(heldApart(own, moved, person), key, person.key))
     }
     async function putBackAll() {
         if (await alertConfirm('이 목록에서 고친 것을 모두 되돌릴까요?\n\n에셋의 이름에서 읽은 처음 목록으로 돌아가요. 에셋과 작품은 그대로예요.')) await change(() => ({}))
@@ -86,9 +87,9 @@
                         <button type="button" class="easy-people-act" data-easy-person-rename onclick={() => rename(person)}>이름 바꾸기</button>
                         {#if person.renamed}<button type="button" class="easy-people-act" data-easy-person-name-back onclick={() => change((own) => renamed(own, person.key, '', person.read))}>이름 되돌리기</button>{/if}
                         {#if total > 1}<button type="button" class="easy-people-act" title="다른 캐릭터와 한 줄로 합칩니다" data-easy-person-merge onclick={() => onMoving(person.key)}>합치기</button>{/if}
-                        {#if person.canSplit}<button type="button" class="easy-people-act" title="이름을 한 단어 더 읽어서 나눕니다(성이 같은 캐릭터)" data-easy-person-split onclick={() => change((own) => splitUp(own, person.key))}>나누기</button>{/if}
-                        {#if person.from}<button type="button" class="easy-people-act" title="나누기 전의 한 줄로 되돌립니다" data-easy-person-join onclick={() => change((own) => joinedAgain(own, person.from))}>나눈 것 되돌리기</button>{/if}
-                        <button type="button" class="easy-people-act" title="캐릭터가 아닌 것을 맨 아래의 그 밖으로 보냅니다" data-easy-person-nobody onclick={() => change((own) => mergedInto(own, person.key, ''))}>그 밖으로</button>
+                        {#if person.canSplit}<button type="button" class="easy-people-act" title="이름을 한 단어 더 읽어서 나눕니다(성이 같은 캐릭터)" data-easy-person-split onclick={() => change((own) => splitUp(heldApart(own, person), person.key))}>나누기</button>{/if}
+                        {#if person.from}<button type="button" class="easy-people-act" title="나누기 전의 한 줄로 되돌립니다. 다시 자동으로 나뉘지 않습니다" data-easy-person-join onclick={() => change((own) => joinedAgain(own, person.from))}>나눈 것 되돌리기</button>{/if}
+                        <button type="button" class="easy-people-act" title="캐릭터가 아닌 것을 맨 아래의 그 밖으로 보냅니다" data-easy-person-nobody onclick={() => change((own) => mergedInto(heldApart(own, person), person.key, ''))}>그 밖으로</button>
                     </div>
                 {/if}
             {/if}
