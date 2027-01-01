@@ -81,6 +81,7 @@ import { isMobile } from 'src/ts/platform'
     import MainMenu from '../UI/MainMenu.svelte';
     import AssetInput from './AssetInput.svelte';
     import { scrollWithinContainer } from './scrollWithin';
+    import { createComposerAutoSizeState, updateComposerAutoSize } from './composerAutoSize';
     import { observeChatScroll } from './observeChatScroll';
     import { reverseAutoscroll } from './reverseAutoscroll';
     import {
@@ -177,6 +178,7 @@ import { isMobile } from 'src/ts/platform'
                 messageInput += `{{file::${res.name}::${res.data}}}`
             }
         }
+        await tick()
         updateInputSizeAll()
     }
 
@@ -906,6 +908,8 @@ import { isMobile } from 'src/ts/platform'
                 })
                 if(commandProcessed !== false){
                     clearSubmittedDraft()
+                    await sleep(10)
+                    if (isTargetVisible()) updateInputSizeAll()
                     return
                 }
             }
@@ -1253,6 +1257,7 @@ import { isMobile } from 'src/ts/platform'
     let multiline = $state(false)
     let inputOverflow = $state(false)
     let inputEle:HTMLTextAreaElement = $state()
+    const composerAutoSize = createComposerAutoSizeState()
     let inputTranslateHeight = $state("44px")
     let inputTranslateEle:HTMLTextAreaElement = $state()
 
@@ -1272,8 +1277,8 @@ import { isMobile } from 'src/ts/platform'
         return getEffectivePersona(DBState.db, character, chat)?.persona.name || 'User'
     })
 
-    function updateInputSizeAll() {
-        updateInputSize()
+    function updateInputSizeAll(forceMeasure = true) {
+        updateInputSize(undefined, forceMeasure)
         updateInputTranslateSize()
     }
 
@@ -1284,61 +1289,27 @@ import { isMobile } from 'src/ts/platform'
             inputTranslateEle.style.height = inputTranslateHeight
         }
     }
-    // Measure the textarea's content height at a given css width (empty = current
-    // flex width), restoring the override afterwards.
-    function measureHeightAt(cssWidth:string):number {
-        const prev = inputEle.style.width
-        inputEle.style.height = "0"
-        if(cssWidth) inputEle.style.width = cssWidth
-        const h = inputEle.scrollHeight
-        inputEle.style.width = prev
-        return h
-    }
 
-    // Width the textarea would have on a single inline row (pill content minus the
-    // icon buttons and gaps). Computed from layout-independent sizes — the pill is
-    // always full width and the icons are fixed-size — so it does NOT depend on the
-    // current `multiline` state. That's what stops the 1↔2 line flip-flop.
-    function inlineColWidth():number {
-        const pill = inputEle.parentElement
-        if(!pill) return 0
-        const cs = getComputedStyle(pill)
-        const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
-        const gap = parseFloat(cs.columnGap || cs.gap || '0') || 0
-        let used = 0, others = 0
-        for(const c of Array.from(pill.children) as HTMLElement[]){
-            if(c === inputEle) continue
-            used += c.offsetWidth
-            others++
-        }
-        return pill.clientWidth - padX - used - gap * others
-    }
-
-    function updateInputSize() {
+    function updateInputSize(event?: Event, forceMeasure = false) {
         if(inputEle){
-            const col = inlineColWidth()
-            const ref = col > 0 ? col + "px" : ""
-            // Gemini-style hysteresis: once the text grows past one line it stays
-            // multiline until the input is fully cleared. Reflow is therefore a
-            // one-way latch (cleared only on empty), so the layout toggle can never
-            // feed back into the width measurement and flip-flop 1↔2 lines.
-            if(messageInput === ''){
-                multiline = false
-            } else if(!multiline && measureHeightAt(ref) > 50){
-                multiline = true
-            }
-            // Height for the width that will actually be shown.
-            const sh = measureHeightAt(multiline ? "100%" : ref)
-            // Cap the composer at ~60% of the viewport; beyond that it scrolls.
+            const inputType = event && 'inputType' in event ? (event as InputEvent).inputType : undefined
             const maxH = Math.round(window.innerHeight * 0.6)
-            inputHeight = Math.min(sh, maxH) + "px"
-            inputEle.style.height = inputHeight
-            inputOverflow = sh > maxH
+            updateComposerAutoSize(inputEle, composerAutoSize, {
+                value: messageInput,
+                maxHeightPx: maxH,
+                inputType,
+                forceMeasure,
+            })
+            if (multiline !== composerAutoSize.multiline) multiline = composerAutoSize.multiline
+            if (inputHeight !== composerAutoSize.inputHeight) inputHeight = composerAutoSize.inputHeight
+            if (inputOverflow !== composerAutoSize.inputOverflow) inputOverflow = composerAutoSize.inputOverflow
         }
     }
 
     $effect.pre(() => {
-        updateInputSizeAll()
+        void inputEle
+        void inputTranslateEle
+        untrack(() => updateInputSizeAll(true))
     });
 
     async function updateInputTransateMessage(reverse: boolean) {
@@ -1350,10 +1321,12 @@ import { isMobile } from 'src/ts/platform'
         if(isExpTranslator()){
             if(!reverse){
                 messageInputTranslate = ''
+                void tick().then(updateInputTranslateSize)
                 return
             }
             if(messageInputTranslate === '') {
                 messageInput = ''
+                void tick().then(() => updateInputSize(undefined, true))
                 return
             }
             const lastMessageInputTranslate = messageInputTranslate
@@ -1361,10 +1334,13 @@ import { isMobile } from 'src/ts/platform'
             if(lastMessageInputTranslate === messageInputTranslate){
                 translate(reverse ? messageInputTranslate : messageInput, reverse).then((translatedMessage) => {
                     if(translatedMessage){
-                        if(reverse)
+                        if(reverse){
                             messageInput = translatedMessage
-                        else
+                            void tick().then(() => updateInputSize(undefined, true))
+                        } else {
                             messageInputTranslate = translatedMessage
+                            void tick().then(updateInputTranslateSize)
+                        }
                     }
                 })
             }
@@ -1373,18 +1349,23 @@ import { isMobile } from 'src/ts/platform'
         }
         if(reverse && messageInputTranslate === '') {
             messageInput = ''
+            void tick().then(() => updateInputSize(undefined, true))
             return
         }
         if(!reverse && messageInput === '') {
             messageInputTranslate = ''
+            void tick().then(updateInputTranslateSize)
             return
         }
         translate(reverse ? messageInputTranslate : messageInput, reverse).then((translatedMessage) => {
             if(translatedMessage){
-                if(reverse)
+                if(reverse){
                     messageInput = translatedMessage
-                else
+                    void tick().then(() => updateInputSize(undefined, true))
+                } else {
                     messageInputTranslate = translatedMessage
+                    void tick().then(updateInputTranslateSize)
+                }
             }
         })
     }
@@ -1752,7 +1733,7 @@ import { isMobile } from 'src/ts/platform'
                     </button>
                 {/if}
 
-                <textarea class="text-input-area outline-hidden text-textcolor px-2 py-1.5 min-w-0 bg-transparent input-text text-base resize-none overflow-x-hidden max-w-full"
+                <textarea class="text-input-area outline-hidden text-textcolor px-2 py-1.5 min-w-0 bg-transparent input-text text-base resize-none overflow-x-hidden max-w-full [contain:layout_style]"
                           class:flex-1={!multiline}
                           class:basis-full={multiline}
                           class:order-first={multiline}
@@ -1815,7 +1796,7 @@ import { isMobile } from 'src/ts/platform'
                             }
                         }
                     }}
-                          oninput={()=>{updateInputSizeAll();updateInputTransateMessage(false)}}
+                          oninput={(e)=>{updateInputSize(e);updateInputTransateMessage(false)}}
                           onblur={persistDraftNow}
                           style:height={inputHeight}
                 ></textarea>
@@ -2002,7 +1983,7 @@ import { isMobile } from 'src/ts/platform'
                                 e.preventDefault()
                             }
                         }}
-                              oninput={()=>{updateInputSizeAll();updateInputTransateMessage(true)}}
+                              oninput={()=>{updateInputTranslateSize();updateInputTransateMessage(true)}}
                               placeholder={language.enterMessageForTranslateToEnglish}
                               style:height={inputTranslateHeight}
                     ></textarea>
@@ -2063,17 +2044,20 @@ import { isMobile } from 'src/ts/platform'
                                 fileType = 'audio'
                         }
                         messageInput += `<span class='notranslate' translate='no'>{{${fileType}::${additionalAsset[0]}}}</span> *${additionalAsset[0]} added*`
-                        updateInputSizeAll()
+                        void tick().then(() => updateInputSize(undefined, true))
                     }}/>
                 </div>
             {/if}
 
             {#if DBState.db.useAutoSuggestions}
-                <Suggestion messageInput={(msg)=>messageInput=(
-                    (DBState.db.subModel === "textgen_webui" || DBState.db.subModel === "mancer" || DBState.db.subModel.startsWith('local_')) && DBState.db.autoSuggestClean
-                    ? msg.replace(/ +\(.+?\) *$| - [^"'*]*?$/, '')
-                    : msg
-                )} {send}/>
+                <Suggestion messageInput={(msg)=>{
+                    messageInput=(
+                        (DBState.db.subModel === "textgen_webui" || DBState.db.subModel === "mancer" || DBState.db.subModel.startsWith('local_')) && DBState.db.autoSuggestClean
+                        ? msg.replace(/ +\(.+?\) *$| - [^"'*]*?$/, '')
+                        : msg
+                    )
+                    void tick().then(() => updateInputSize(undefined, true))
+                }} {send}/>
             {/if}
         {/snippet}
 
@@ -2344,7 +2328,7 @@ import { isMobile } from 'src/ts/platform'
                     bind:this={fullscreenEle}
                     onblur={persistDraftNow}
                     placeholder={language.enterMessageToPersona(activePersonaName)}
-                    class="flex-1 min-h-0 w-full resize-none rounded-md border border-darkborderc bg-transparent p-3 text-textcolor text-base outline-hidden overflow-y-auto focus:border-textcolor transition-colors"
+                    class="flex-1 min-h-0 w-full resize-none rounded-md border border-darkborderc bg-transparent p-3 text-textcolor text-base outline-hidden overflow-y-auto focus:border-textcolor transition-colors [contain:layout_style]"
             ></textarea>
             <div class="flex justify-end mt-3">
                 <button onclick={sendFullscreen} aria-label="send"
