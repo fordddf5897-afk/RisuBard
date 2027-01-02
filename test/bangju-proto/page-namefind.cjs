@@ -75,7 +75,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
     const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
     const visible = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
-    const press = sel => page.$eval(sel, item => item.click());
+    const press = sel => page.evaluate(wanted => document.querySelector(wanted).click(), sel);
     const open = sel => page.$eval(`#${sel}`, box => box.open);
     const done = words => until(async () => (await text('editNote')).includes(words));
     // the lines of the window: [bot, checked?, mark, by, link] for a found one, the whole sentence for a skipped one

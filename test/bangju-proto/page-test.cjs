@@ -1,7 +1,8 @@
 'use strict';
 // Drives the test page in a real (headless) browser at phone size.
 const puppeteer = require('puppeteer-core');
-const [base, shot] = process.argv.slice(2);
+const [base, given] = process.argv.slice(2);
+const shot = /\.png$/.test(given || '') ? given : '/tmp/bangju-page-test.png';   // (one.sh passes the data folder here, not a picture)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
     const browser = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
@@ -23,7 +24,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await sleep(200);
     console.log('rows after search "Bot 000":', await page.$$eval('#list .row', rows => rows.length));
     // pick the first two rows
-    await page.$$eval('#list .row input', boxes => { boxes[0].click(); boxes[1].click(); });
+    // (found and clicked in one step, in every test of this page: $$eval looks the rows up first and acts in a second message, and when the
+    //  server's first answer redraws the list in between, the click lands on a row that is no longer there and nothing gets picked)
+    await page.evaluate(() => { const boxes = document.querySelectorAll('#list .row input'); boxes[0].click(); boxes[1].click(); });
     console.log('selected label:', await text('#selected'));
     await page.screenshot({ path: shot.replace('.png', '-1.png') });
     await page.click('#moveButton');
@@ -55,7 +58,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     page.on('request', onRequest);
     await page.click('#tabActive');
     await sleep(200);
-    await page.$$eval('#list .row input', boxes => { boxes[0].click(); });
+    await page.evaluate(() => { document.querySelector('#list .row input').click(); });
     await page.click('#moveButton');
     await page.waitForFunction(() => /보관 1개 완료/.test(document.getElementById('result').innerText), { timeout: 30000 });
     console.log('expired token: refused', refused, '| renewed', renewed, '| then:', (await text('#result')).split('\n')[0]);

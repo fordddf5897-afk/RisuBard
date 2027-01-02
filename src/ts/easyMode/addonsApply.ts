@@ -256,18 +256,22 @@ export function makeFolder(kind: AddonKind, name: string): string {
 export interface Added {
     /** What was not there before, by the id the lists know it by (a module's id, a plugin's name). */
     fresh: string[]
-    /** Plugins that were there and have other code now (the app asked, and the answer was to update). */
-    renewed: string[]
+    /** Plugins that were there and have other code now (the app asked, and the answer was to update): each as it was before. */
+    renewed: { name: string; before: Record<string, unknown> }[]
 }
 
 /** Asks for a file and puts what is in it into the app, and into the folder. Nothing in either list: it was called off, or the app said why not. */
 export async function addFromFile(kind: AddonKind, folderId: string | null): Promise<Added> {
     const before = new Set(itemIds(kind))
-    const code = new Map((DBState.db.plugins ?? []).map((plugin) => [plugin.name, plugin.script]))
+    // (the app puts a new record in the place of the old one: what is held here stays as it was)
+    const plugins = new Map((DBState.db.plugins ?? []).map((plugin) => [plugin.name, plugin]))
     if (kind === 'modules') await importModule()
     else await importPlugin()
     const fresh = itemIds(kind).filter((id) => !before.has(id))
-    const renewed = kind === 'plugins' ? (DBState.db.plugins ?? []).filter((plugin) => before.has(plugin.name) && code.get(plugin.name) !== plugin.script).map((plugin) => plugin.name) : []
+    const renewed = kind === 'plugins' ? (DBState.db.plugins ?? []).flatMap((plugin) => {
+        const was = plugins.get(plugin.name)
+        return was && was.script !== plugin.script ? [{ name: plugin.name, before: JSON.parse(JSON.stringify(was)) as Record<string, unknown> }] : []
+    }) : []
     if (fresh.length) {
         if (folderId) moveToFolder(kind, fresh, folderId)
         changed()

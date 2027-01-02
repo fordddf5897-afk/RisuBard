@@ -34,8 +34,11 @@ const FACES = ['웃음', '울음', 'arms crossed', '화남', 'surprised'];
     await openChat();
     asked.length = 0;
     ok('the tab 이미지 opens in the panel, with the chat still beside it', Boolean(await openAssets()) && Boolean(await page.$('[data-easy-chat] textarea.text-input-area')) && !(await page.$('[data-easy-side-work] [data-easy-editor]')));
+    // (the small pictures are asked for a moment after the list is drawn: until the first of them, and then a moment more for the rest)
+    const pictures = () => asked.filter(url => url.includes(hex('assets/one.png')) || url.includes(hex('assets/two.png')));
+    await until(() => pictures().length > 0);
     await sleep(1500);
-    const own = asked.filter(url => url.includes(hex('assets/one.png')) || url.includes(hex('assets/two.png')));
+    const own = pictures();
     // ---- 어디에 든 것인지 (g46)
     const placeWords = () => page.$$eval('[data-easy-assets-place]', list => list.map(item => item.textContent.trim()).join());
     const sources = () => page.$$eval('[data-easy-asset-source]', list => list.map(item => [...item.querySelectorAll('.easy-asset-tag, h3')].map(part => part.innerText).join(' ').replace(/\s+/g, ' ').trim()));

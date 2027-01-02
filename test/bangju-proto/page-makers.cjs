@@ -40,14 +40,14 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length > 0, { timeout: 15000 });
     const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
     const visible = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
-    const press = sel => page.$eval(sel, item => item.click());
+    const press = sel => page.evaluate(wanted => document.querySelector(wanted).click(), sel);
     const open = sel => page.$eval(`#${sel}`, box => box.open);
     const rows = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).join(','));
     const heads = () => page.$$eval('#list .group', items => items.map(item => item.textContent).join(' | '));
     const who = () => page.$$eval('#list .row', items => Object.fromEntries(items.map(row => [row.querySelector('.name').textContent, row.querySelector('.who').textContent])));
     const picks = box => page.$$eval(`#${box} button`, items => items.map(item => item.textContent.trim().replace(/\s+/g, ' ') + (item.classList.contains('start') ? '*' : '')).join(' | '));
     const type = async (sel, value) => { await page.$eval(`#${sel}`, box => { box.value = ''; }); await page.type(`#${sel}`, value); await sleep(120); };
-    const pick = name => page.$$eval('#list .row', (items, wanted) => items.find(row => row.querySelector('.name').textContent === wanted).click(), name);
+    const pick = name => page.evaluate(wanted => [...document.querySelectorAll('#list .row')].find(row => row.querySelector('.name').textContent === wanted).click(), name);
     const sortBy = async value => { await page.select('#sort', value); await page.$eval('#sort', box => box.dispatchEvent(new Event('change'))); await sleep(200); };
     const done = words => until(async () => (await text('editNote')).includes(words));
 

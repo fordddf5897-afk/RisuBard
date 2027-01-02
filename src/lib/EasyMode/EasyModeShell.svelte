@@ -6,9 +6,10 @@
     import { flushSync, onMount } from 'svelte'
     import { get } from 'svelte/store'
     import { DBState, risuBardGalleryOpen, selectedCharID } from 'src/ts/stores.svelte'
-    import { alertSelect, notifyError } from 'src/ts/alert'
+    import { alertConfirm, alertSelect, notifyError } from 'src/ts/alert'
     import { changeChar, createNewCharacter } from 'src/ts/characters'
     import { importCharacter } from 'src/ts/characterCards'
+    import { registerAppBack } from 'src/ts/mobileBack'
     import { easyAddons, easyPrefs, easyView, openChatBeside, type EasyPage } from 'src/ts/easyMode/state.svelte'
     import { findCharacterIndex, openEasyChat, startEasyChat } from 'src/ts/easyMode/chatStart'
     import EasyHome from './EasyHome.svelte'
@@ -150,6 +151,15 @@
         }
         const onPop = (event: PopStateEvent) => {
             const entry = event.state?.risuEasy as HistoryEntry | undefined
+            if (!awaited && siteUnsaved()) {
+                // 방주(g58): 적던 사이트 프롬이 있으면 뒤로 가기도 먼저 묻는다. 화면은 그대로 있으므로, 지나온 기록을 도로 쌓아 둔다.
+                if (entry && !same(entry, here())) {
+                    try { history.pushState({ risuEasy: here(), risuEasyTrail: [...trailNow(), entry].slice(-TRAIL_MOST) }, '') } catch { /* Ignore. */ }
+                }
+                // (a moment later: RisuBard's own back handling looks at the same press, and would put a question that is already there away again)
+                window.setTimeout(() => void closeSheet(), 0)
+                return
+            }
             if (awaited) {
                 // this shell's own walk has arrived: it goes where it meant to, whatever the entry says
                 const { want, timer } = awaited
@@ -162,7 +172,10 @@
             apply(entry?.page ?? 'home', entry?.chaId ?? '')
         }
         window.addEventListener('popstate', onPop)
+        // 방주(g58): 휴대폰의 뒤로 버튼. RisuBard가 "한 번 더 누르면 종료됩니다"로 넘어가지 않게, 묻는 동안은 여기서 받았다고 알린다.
+        const releaseBack = registerAppBack(() => siteUnsaved())
         return () => {
+            releaseBack()
             window.removeEventListener('popstate', onPop)
             if (awaited) { window.clearTimeout(awaited.timer); awaited = null }
         }
@@ -225,8 +238,28 @@
         go('detail', chaId)
     }
 
-    function closeSheet() {
+    // 방주(g58): 사이트 프롬 화면만 저장 버튼이 따로 있다(다른 창은 고치는 대로 저장된다). Esc, 창 바깥, X, 뒤로 가기 어느 것으로 닫아도
+    // 저장하지 않은 것이 있으면 먼저 묻는다. 전에는 묻지 않고 닫혀서, 길게 적은 설정이 한 번에 없어졌다(2026-12-30에 찾음).
+    let siteEditor = $state<{ unsaved: () => boolean } | null>(null)
+    let askingToClose = false
+    let answeredAt = Number.NEGATIVE_INFINITY
+    const siteUnsaved = () => sheet === 'site' && Boolean(siteEditor?.unsaved())
+
+    async function closeSheet() {
         const closing = sheet
+        // (the back button that puts the question away must not ask it again)
+        if (askingToClose || performance.now() - answeredAt < 400) return
+        if (siteUnsaved()) {
+            askingToClose = true
+            try {
+                if (!await alertConfirm('아직 저장하지 않았습니다. 닫으면 여기서 적거나 고친 것이 없어집니다. 닫을까요?')) return
+            } finally {
+                askingToClose = false
+                answeredAt = performance.now()
+            }
+            // (it was saved, or something else was opened, while the question stood there)
+            if (sheet !== closing) return
+        }
         sheet = null
         // The work page keeps no character selected, so its edits save like any other.
         if (closing === 'editor' && easyView.page !== 'chat') selectedCharID.set(-1)
@@ -296,7 +329,7 @@
 {:else if sheet === 'site'}
     <EasySheet title={siteChaId ? '사이트 프롬으로 고치기' : '챗봇 사이트 프롬으로 만들기'} onClose={closeSheet} wide>
         {#key siteChaId}
-            <EasySiteEditor chaId={siteChaId} onSaved={siteSaved} />
+            <EasySiteEditor bind:this={siteEditor} chaId={siteChaId} onSaved={siteSaved} />
         {/key}
     </EasySheet>
 {:else if sheet === 'chats' && $selectedCharID >= 0}

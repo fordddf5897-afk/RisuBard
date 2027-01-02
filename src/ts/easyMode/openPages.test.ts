@@ -204,7 +204,8 @@ describe('the pages that may save', () => {
             }
         }
         for (const count of Object.values(seen)) expect(count).toBeGreaterThan(50)
-    })
+    // (a few seconds of pure reckoning: a busy computer needs more than the usual five)
+    }, 60000)
 
     test('only so many pages are remembered; the ones that loaded first are forgotten first', () => {
         const server = start()

@@ -84,7 +84,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }); };
     const text = id => page.$eval(`#${id}`, item => item.textContent.replace(/\s+/g, ' ').trim());
     const visible = id => page.$eval(`#${id}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
-    const press = selector => page.$eval(selector, item => item.click());
+    const press = selector => page.evaluate(wanted => document.querySelector(wanted).click(), selector);
     const names = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).join(','));
     const pickedNames = () => page.$$eval('#list .row.picked .name', items => items.map(item => item.textContent).join(','));
     const heads = () => page.$$eval('#list .group', items => items.map(item => item.textContent).join(' | '));
@@ -153,7 +153,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     const standing = () => page.evaluate(() => location.pathname + ' ' + ['tabActive', 'tabArchived', 'tabTrash'].filter(id => document.getElementById(id).getAttribute('aria-selected') === 'true').join()
         + (document.getElementById('main').classList.contains('hidden') ? ' (logged out)' : ''));
     const viewerOpen = () => page.$eval('#viewer', box => box.open);
-    const zoom = async () => { await page.$eval('#list .row .zoom', button => button.click()); await page.waitForFunction(() => document.getElementById('viewer').open); await sleep(150); };
+    const zoom = async () => { await page.evaluate(() => document.querySelector('#list .row .zoom').click()); await page.waitForFunction(() => document.getElementById('viewer').open); await sleep(150); };
     await tile('자주 쓰는 것');
     await back();
     ok('going back from inside a folder comes out to the whole list; the page is not left', (await tiles()).startsWith('새 폴더 | 자주 쓰는 것 2') && (await crumbs()) === '' && (await standing()) === '/bangju/archive tabArchived', `${await tiles()} / ${await standing()}`);
@@ -471,7 +471,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     }));
     ok('on a phone the cards are not draggable, the sort row stays one line, the tiles are two in a row and nothing sticks out sideways', !phone.drag && phone.bar === 'nowrap' && phone.tiles === 2 && phone.wide, JSON.stringify(phone));
     await tile('자주 쓰는 것');
-    const tapped = await page.$$eval('#list .row', rows => { rows[0].click(); return rows[0].querySelector('.name').textContent; });
+    const tapped = await page.evaluate(() => { const row = document.querySelector('#list .row'); row.click(); return row.querySelector('.name').textContent; });
     await sleep(200);
     ok('tapping a tile goes inside and tapping a card picks it', (await crumbs()).startsWith('← 전체 자주 쓰는 것') && (await pickedNames()) === tapped && await visible('folderButton') && await visible('trashButton'), `${await crumbs()} / ${await pickedNames()}`);
     await shot('m7-phone');

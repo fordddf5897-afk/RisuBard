@@ -70,7 +70,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
     await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
     const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
     const visible = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
-    const press = sel => page.$eval(sel, item => item.click());
+    const press = sel => page.evaluate(wanted => document.querySelector(wanted).click(), sel);
     const open = sel => page.$eval(`#${sel}`, box => box.open);
     const rows = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).sort().join(','));
     const found = () => page.$$eval('#lookList .find', items => items.map(item => item.querySelector('b').textContent + ' @ ' + item.querySelector('small').textContent));
@@ -107,7 +107,7 @@ const textOf = (seed, words, run = 7919) => Array.from({ length: words }, (_, k)
 
     // --- "목록에서 보기": to the bot's tab, narrowed to it
     await give(paths.json);
-    await page.$eval('#lookList .find .jump', button => button.click());
+    await page.evaluate(() => document.querySelector('#lookList .find .jump').click());
     await page.waitForFunction(() => !document.getElementById('lookDialog').open && document.querySelectorAll('#list .row').length === 1, { timeout: 15000 });
     ok('"목록에서 보기" closes the window and shows that bot in its tab', (await rows()) === 'Bot 0005' && await page.$eval('#search', box => box.value) === 'Bot 0005' && await page.$eval('#tabArchived', b => b.getAttribute('aria-selected') === 'true' || b.classList.contains('active')),
         `${await rows()} / ${await page.$eval('#search', box => box.value)}`);

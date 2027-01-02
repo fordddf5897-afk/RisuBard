@@ -69,7 +69,13 @@ async function appPage(base, { width = 1280, height = 900, onRequest = null, chr
     const choose = words => page.evaluate((selector, wanted) => { const button = [...document.querySelectorAll(selector)].flatMap(box => [...box.querySelectorAll('button')]).find(item => item.textContent.trim() === wanted); if (button) button.click(); return Boolean(button); }, DIALOG, words);
     const noQuestion = () => until(async () => !(await page.$(DIALOG)), 6000);
     // the side panel with modules and plugins
-    const openPanel = async () => { if (!(await page.$('[data-easy-addons]'))) { await press('[data-easy-addons-handle]'); await until(() => page.$('[data-easy-addons]'), 6000); await sleep(400); } };
+    // (the panel may be there and still be putting its rows in: then it has no handle to press, and its name comes a moment later)
+    const openPanel = async () => {
+        if (await page.$('[data-easy-addons]')) return;
+        const now = await until(async () => ((await page.$('[data-easy-addons]')) ? 'open' : (await page.$('[data-easy-addons-handle]')) ? 'shut' : ''), 10000);
+        if (now !== 'open') { await press('[data-easy-addons-handle]'); await until(() => page.$('[data-easy-addons]'), 6000); }
+        await sleep(400);
+    };
     // a work's page, by the bot's id
     const openWork = async chaId => { await press(`[data-easy-work-card="${chaId}"]`); return until(() => page.$('[data-easy-work-ai-open]'), 10000); };
     return { browser, page, errors, net, open, shut, press, text, asked, answer, answerYes, answerNo, choose, noQuestion, openPanel, openWork };

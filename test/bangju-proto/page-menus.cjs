@@ -38,11 +38,15 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
     // only the folder tiles are switched off (so the folders are chips, the plain list): the buttons are as a newcomer finds them
     await page.evaluateOnNewDocument(() => { try { if (!localStorage.getItem('bangju.folderView')) localStorage.setItem('bangju.folderView', '0'); } catch {} });
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+    // (the list is drawn anew when the server has read all the bots: once it has, nothing is redrawn under a press any more)
+    await until(async () => (await tab.get('/api/bangju/archive/twins')).json?.pending === 0, 60000);
     const enter = async () => {
+        const read = page.waitForResponse(answer => answer.url().includes('/api/bangju/archive/twins') && answer.ok(), { timeout: 60000 });
         await page.goto(`${base}/bangju/archive`, { waitUntil: 'domcontentloaded' });
         await page.type('#password', 'test1234');
         await page.click('#loginButton');
-        await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
+        await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 30000 });
+        await read;
         await sleep(300);
     };
     await enter();
@@ -220,7 +224,7 @@ const until = async (check, ms = 15000) => { const end = Date.now() + ms; for (;
         narrow.table > narrow.wrap + 50 && narrow.bar && narrow.gap >= 0 && narrow.gap <= 12 && narrow.over && slid.scrolled > 50 && slid.nameLeft === 0, `${JSON.stringify(narrow)} → ${JSON.stringify(slid)}`);
     // the bottom bar changes its height (a bot is picked: buttons take the place of the hint): the bar to slide follows
     const dockBefore = await page.$eval('.dock', dock => dock.offsetHeight);
-    await page.$eval('#list tr.row input[type=checkbox]', box => box.click());
+    await page.evaluate(() => document.querySelector('#list tr.row input[type=checkbox]').click());
     await sleep(500);
     await page.evaluate(() => scrollTo(0, scrollY + document.getElementById('list').getBoundingClientRect().top - 80));
     await sleep(300);

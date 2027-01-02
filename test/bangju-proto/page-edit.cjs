@@ -92,7 +92,7 @@ const card = id => JSON.parse(fs.readFileSync(path.join(root, 'risubard/bangju-a
     await page.waitForFunction(() => !document.getElementById('tagsNote').textContent.includes('8개까지만'), { timeout: 5000 });
     await sleep(300);
     ok('"빼기" offers the tags the chosen bots have, with how many of them have each', (await chips()) === '새 태그 2 | 판타지 2 | female 2 | 완결 1', await chips());
-    await page.$$eval('#tagsSuggest button', buttons => buttons.find(chip => chip.dataset.tag === '완결').click());
+    await page.evaluate(() => [...document.querySelectorAll('#tagsSuggest button')].find(chip => chip.dataset.tag === '완결').click());
     ok('the plan knows only one of them has that tag', (await text('tagsPlan')) === '바뀌는 봇 1개 · 이미 그런 봇 1개' && (await text('tagsApply')) === '빼기', await text('tagsPlan'));
     await page.click('#tagsApply');
     await settle();

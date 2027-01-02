@@ -20,7 +20,7 @@ if ! NODE_PATH="$PUPPETEER_DIR/node_modules" node -e "require('puppeteer-core')"
 fi
 rm -rf "$ROOT"
 BANGJU_ARCHIVE_SETTLE=now ./srv.sh "$PORT" "$ROOT" "/tmp/bangju-one-server-$PORT.log" > /dev/null || { echo "server did not start (port $PORT)"; tail -20 "/tmp/bangju-one-server-$PORT.log"; exit 1; }
-node seed2.cjs "http://127.0.0.1:$PORT" "$COUNT" > /dev/null 2>&1
+node seed2.cjs "http://127.0.0.1:$PORT" "$COUNT" > "$OUT" 2>&1 || { echo "the made-up data could not be put in:"; tail -10 "$OUT"; ./stop.sh "$PORT" > /dev/null 2>&1; exit 1; }
 NODE_PATH="$PUPPETEER_DIR/node_modules" BANGJU_ARCHIVE_SETTLE=now node "$TEST" "http://127.0.0.1:$PORT" "$ROOT" > "$OUT" 2>&1
 CODE=$?
 ./stop.sh "$PORT" > /dev/null 2>&1

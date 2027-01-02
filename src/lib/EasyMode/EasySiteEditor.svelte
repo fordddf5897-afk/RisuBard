@@ -28,6 +28,18 @@
     let dragging = $state(false)
     let saving = $state(false)
 
+    // 방주(g58): 이 화면은 저장 버튼을 눌러야 저장된다. 저장하지 않고 닫으려 할 때 물어볼 수 있게, 처음 모습과 달라졌는지를 알려 준다.
+    let root = $state<HTMLElement | null>(null)
+    const asText = () => JSON.stringify($state.snapshot(work))
+    const first = asText()
+    /** Is there anything here that would be lost if this screen were closed now? */
+    export function unsaved(): boolean {
+        // (some boxes hand over what was typed only when they are left: with Esc nothing has been left yet)
+        const typing = document.activeElement
+        if (typing instanceof HTMLElement && root?.contains(typing) && typing.matches('input, textarea')) { typing.blur(); typing.focus() }
+        return uploading > 0 || asText() !== first
+    }
+
     type Tab = 'intro' | 'world' | 'characters' | 'assets' | 'starts' | 'lore' | 'rule' | 'notes' | 'result'
     const tabs: { value: Tab; label: string }[] = [
         { value: 'intro', label: '작품 소개' },
@@ -151,7 +163,7 @@
     }
 </script>
 
-<div class="flex h-full flex-col" data-site-editor role="presentation" ondragover={(event) => event.preventDefault()} ondrop={swallowDrop}>
+<div class="flex h-full flex-col" data-site-editor bind:this={root} role="presentation" ondragover={(event) => event.preventDefault()} ondrop={swallowDrop}>
     <div class="flex shrink-0 gap-1 overflow-x-auto border-b border-darkborderc px-2 py-2" role="tablist" aria-label="사이트 프롬으로 만들기">
         {#each tabs as item (item.value)}
             <button

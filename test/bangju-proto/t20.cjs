@@ -149,6 +149,16 @@ const without = (value, keys) => Object.fromEntries(Object.entries(value).filter
     const undoPartly = await tab.post('/api/bangju/archive/edit/undo', {});
     ok('undo skips the bot that has been restored since', undoPartly.json.restored === 1 && undoPartly.json.skipped === 1 && undoPartly.json.failed.length === 0 && !card(b3).tags.includes('나중'), JSON.stringify(undoPartly.json));
 
+    // --- undo leaves a bot alone that was changed again since (here: its file was written anew from outside, checksum and all)
+    await tab.post('/api/bangju/archive/tags/edit', { ids: [b3, b9], mode: 'add', tags: ['되돌릴 것'] });
+    const sinceThen = { ...card(b3), tags: [...card(b3).tags, '그 뒤에 적은 것'] };
+    fs.writeFileSync(cardFile(b3), `${JSON.stringify(sinceThen, null, 2)}\n`);
+    fs.writeFileSync(`${cardFile(b3)}.sha256`, `${sha(cardFile(b3))}\n`);
+    const undoSince = await tab.post('/api/bangju/archive/edit/undo', {});
+    ok('undo skips the bot whose tags were changed again since', undoSince.json.restored === 1 && undoSince.json.skipped === 1 && card(b3).tags.slice(-2).join() === '되돌릴 것,그 뒤에 적은 것' && !card(b9).tags.includes('되돌릴 것'), `${JSON.stringify(undoSince.json)} / ${card(b3).tags}`);
+    await tab.post('/api/bangju/archive/tags/edit', { ids: [b3], mode: 'remove', tags: ['되돌릴 것', '그 뒤에 적은 것'] });
+    await tab.get('/api/bangju/archive');
+
     // --- the folder a bot goes into when it is restored
     const order3 = indexEntry(b3).order;
     const cardBeforeFolder = fs.readFileSync(cardFile(b3), 'utf8');

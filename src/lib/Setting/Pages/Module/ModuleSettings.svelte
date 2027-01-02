@@ -20,6 +20,7 @@
     import ShDialog from "src/lib/UI/GUI/ShDialog.svelte";
     import { normalizePersonaEnabledModules } from "src/ts/storage/database.svelte";
     import { assignCollectionItem, normalizeCollectionOrganizerState } from "src/ts/collectionOrganizer";
+    import { isKeptShell } from "src/ts/easyMode/addons"; // bangju
     let tempModule:RisuModule = $state({
         name: '',
         description: '',
@@ -273,7 +274,7 @@
 {:else if mode === 2}
     <SettingPage title={language.editModule} leading={backButton}>
     <ModuleMenu bind:currentModule={tempModule}/>
-    {#if tempModule.name !== ''}
+    {#if tempModule.name !== '' && !isKeptShell(tempModule)}<!-- bangju: what a module kept in the archive leaves in the app has nothing in it to export or convert -->
       <div class="module-editor-actions">
         <button type="button" class="module-editor-action" onclick={() => exportModule(tempModule)}>
             {language.download}

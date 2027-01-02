@@ -279,6 +279,7 @@
   .sheet td.cell input:hover { border-color: var(--line-strong); }
   .sheet td.cell input:focus { background: var(--bg); border-color: var(--accent); outline: none; }
   .sheet td.cell input.saving { opacity: .6; }
+  .sheet td.cell input[data-reading] { opacity: .55; }
   .sheet td.cell input.failed { border-color: #e06c75; }
   /* 이름 번역 */
   #translateDialog { width: min(760px, 94vw); }
@@ -821,6 +822,7 @@
   async function refresh() {
     const [list, named] = await Promise.all([call('/api/bangju/archive'), call('/api/bangju/names').catch(() => null)]);
     data = list;
+    measuresHere = false;   // (목록에 새로 들어온 봇은, 다음 답이 오기 전에는 아직 못 읽은 것이다)
     if (named) { aliases = named.names || {}; aliasUndo = named.undo || null; }
     if (!Array.isArray(data.trash)) data.trash = [];
     picked = new Set();
@@ -854,6 +856,12 @@
   let measures = { active: {}, archived: {} };
   let measuresTick = 0;   // 값이 바뀔 때마다 올린다(짝을 다시 알아낼 때를 안다)
   let measuresLeft = 0;
+  let measuresHere = false;   // 지금 목록에 대한 답을 한 번이라도 받았나
+  // 서버가 아직 읽지 못한 봇. 만든 사람이 "없는" 것이 아니라 "모르는" 것이므로, 빈 칸처럼 다루면 안 된다(2026-12-30에 찾음: 있던 아이디를
+  // 묻지 않고 덮거나, 짝이 둘인 아이디를 하나뿐인 줄 알고 채웠다). 다 읽은 뒤에도 값이 없는 봇(파일을 읽을 수 없는 봇)은 여기 들어가지 않는다.
+  const readingStill = () => !measuresHere || measuresLeft > 0;
+  const unreadBot = id => readingStill() && !measures.archived[id];
+  const unreadCount = () => (readingStill() ? data.active.filter(item => !measures.active[item.id]).length + data.archived.filter(item => !measures.archived[item.id]).length : 0);
   const measureOf = item => (tab === 'trash' ? null : measures[tab][item.id]) || null;
   // 봇을 마지막으로 쓴 때: 앱이 봇의 채팅을 열 때와 메시지를 보낼 때 찍어 두는 시각(봇의 lastInteraction)을 서버가 읽어 준 값. 쓴 적이 없거나 아직 못 읽었으면 0.
   // (목록의 lastChatAt은 쓰지 않는다: 그 값은 봇 카드에 적힌 날짜라서, 방금 쓴 봇도 오래된 것으로 보였다.)
@@ -896,6 +904,7 @@
       measures = { active: got.active || {}, archived: got.archived || {} };
       measuresTick += 1;
       measuresLeft = answer.pending || 0;
+      measuresHere = true;
       // 방금 여기서 고친 만든 사람 값: 서버가 그 봇의 파일을 다시 읽어 같은 값을 줄 때까지는 고친 값을 보여 준다.
       for (const [id, pin] of pinnedMakers) {
         const seen = measures.archived[id];
@@ -905,6 +914,7 @@
       const now = Object.keys(measures.active).length + Object.keys(measures.archived).length;
       // 다시 그리는 때: 똑같은 봇이 달라졌을 때, 값이 처음 왔을 때와 다 왔을 때, 그리고 그 값으로 정렬해 보는 중일 때.
       const again = JSON.stringify(twins) !== before || (now !== had && (!had || !measuresLeft || SORTS_BY_MEASURE[$('sort').value])) || (leftBefore > 0 && !measuresLeft);
+      openReadCells();   // (표를 다시 그리는 것은 적던 칸에서 손을 뗄 때까지 기다리지만, 읽힌 봇의 칸은 바로 연다)
       if (again) {
         if (!await untilHandsOff(() => mine === twinsWatch)) return;
         redraw();
@@ -1427,17 +1437,30 @@
   //   그 줄만 고쳤으면 그 봇 하나에 적는다(가벼운 길: 목록을 다시 받지 않는다).
   //   그 줄이 고른 봇 여럿 가운데 하나이면 "고른 N개 모두 / 이 봇만 / 취소"를 먼저 묻는다.
   const cellOf = (id, kind) => [...document.querySelectorAll('#list tr.row input[data-kind="' + kind + '"]')].find(item => item.closest('tr').dataset.id === id) || null;
+  // 아직 못 읽은 봇의 칸은 "읽는 중"으로 잠가 둔다(빈 칸으로 보이면 있는 값을 모르고 덮는다). 읽히는 대로 그 칸만 연다.
+  function lockCell(input) { input.disabled = true; input.dataset.reading = '1'; input.placeholder = '읽는 중…'; input.title = '서버가 이 봇을 아직 읽는 중입니다. 다 읽으면 적을 수 있습니다.'; }
+  function openReadCells() {
+    for (const input of document.querySelectorAll('#list tr.row input[data-reading]')) {
+      const id = input.closest('tr').dataset.id;
+      if (unreadBot(id)) continue;
+      input.disabled = false; input.placeholder = ''; input.title = ''; delete input.dataset.reading;
+      input.value = cellValueNow(id, input.dataset.kind);
+    }
+  }
   const cellValueNow = (id, kind) => (measures.archived[id] || {})[MAKER_KINDS[kind].key] || '';
   let spread = null;   // 묻는 중인 것 { id, kind, value, ids }
   // 칸에 적은 것을 저장하는 동안(1~2초: 서버가 봇 파일과 목록을 안전하게 쓴다) 화면에 먼저 보여 주는 값: '봇 ID:칸' -> { value, token }.
   // (token: 같은 칸을 이어서 또 적었을 때, 앞의 저장이 끝났다고 뒤의 것을 지우지 않게 하는 표)
   // 적은 칸 자신과, 화면이 이미 아는 짝으로 채워질 옆 칸이 들어간다. 저장이 끝나면 지우고 서버가 실제로 적은 값으로 맞춘다.
   const cellShown = new Map();
+  // 그 칸에 지금 보이는 값: 저장하는 중인 값이 있으면 그것. 새로 적은 값은 이것과 비교한다(저장이 끝나기 전에 도로 지우거나 원래 값으로
+  // 고치면, 전에는 "바뀐 것 없음"으로 보고 버려서 잘못 적은 값이 남았다. 2026-12-30에 찾음).
+  const cellValueShown = (id, kind) => { const pending = cellShown.get(id + ':' + kind); return pending ? pending.value : cellValueNow(id, kind); };
   let cellSaving = false;   // 지금의 "작업 중"이 칸 하나를 저장하는 것인가(그동안에도 그림으로 찾기는 된다: 읽기만 하는 일이다)
   function cellChanged(id, kind, input) {
     const value = input.value.replace(/\s+/g, ' ').trim();
     input.value = value;
-    if (value === cellValueNow(id, kind)) return;
+    if (value === cellValueShown(id, kind)) return;
     const chosen = picked.has(id) ? pickedArchived() : [];
     // (앞서 적은 칸을 저장하는 중이어도 묻는다: 그때 묻지 않으면 고른 봇 가운데 이 봇만 조용히 바뀐다)
     if (chosen.length > 1 && (!busy || cellSaving)) {
@@ -1459,6 +1482,12 @@
     if (choice === 'one') { saveCell(asked.id, asked.kind, asked.value); return; }
     if (choice === 'all') {
       const { kind, value, ids } = asked;
+      // 저장하는 동안 이 봇들의 칸에는 이 값이 적히는 중이다(saveCell과 같은 표시).
+      const token = {};
+      for (const id of ids) cellShown.set(id + ':' + kind, { value, token });
+      const among = new Set(ids);
+      for (const input of document.querySelectorAll('#list tr.row input[data-kind="' + kind + '"]')) if (among.has(input.closest('tr').dataset.id)) { input.value = value; input.classList.add('saving'); input.classList.remove('failed'); }
+      const settled = () => { let any = false; for (const id of ids) if ((cellShown.get(id + ':' + kind) || {}).token === token) { cellShown.delete(id + ':' + kind); any = true; } return any; };
       // 앞서 적은 칸의 저장이 끝난 뒤에 보낸다(저장은 한 번에 하나씩 차례로).
       cellChain = cellChain.catch(() => {}).then(async () => {
         for (let waited = 0; busy && waited < 300; waited += 1) await sleep(100);
@@ -1467,18 +1496,20 @@
         await edit('만든 사람 고치기', '/api/bangju/archive/makers/edit', { ids, change: pairs ? { set: { [kind]: value }, pairs } : { set: { [kind]: value } } }, answer => {
           const paired = pairs ? filledNow(answer.now, otherKind(kind)) : 0;
           takeMakers(answer.now);
+          settled();
           return [
             MAKER_KINDS[kind].name + (value ? ' "' + value + '"' : ' 비우기') + ': 바뀐 봇 ' + answer.changed + '개, 이미 그런 봇 ' + answer.unchanged + '개' + (answer.failed.length ? ', 못 고친 봇 ' + answer.failed.length + '개' : '')
               + (paired ? '. 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' "' + partner + '"도 그 칸이 비어 있던 봇 ' + paired + '개에 같이 채웠습니다' : ''),
             '고른 보관 봇 ' + ids.length + '개의 파일에 적었습니다. "방금 고친 것 되돌리기"로 되돌릴 수 있습니다.',
           ];
         });
+        if (settled()) render();   // (적지 못했다: 칸을 적기 전 값으로)
       });
       return;
     }
     // 취소(버튼, Esc): 칸을 적기 전 값으로 돌려놓는다.
     const cell = cellOf(asked.id, asked.kind);
-    if (cell) cell.value = cellValueNow(asked.id, asked.kind);
+    if (cell) cell.value = cellValueShown(asked.id, asked.kind);
   }
   // 한 번에 하나씩 차례로 보낸다.
   let cellChain = Promise.resolve();
@@ -1626,10 +1657,11 @@
       input.dataset.kind = 'alias';
       input.setAttribute('aria-label', (item.name || '') + ' 번역 이름');
       input.value = aliasOf(item);
+      if (aliasShown.has(item.id)) { input.value = aliasShown.get(item.id).value; input.classList.add('saving'); }
       input.addEventListener('keydown', event => {
         if (event.isComposing) return;
         if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
-        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.value = aliasOf(item); input.blur(); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.value = aliasValueShown(item.id); input.blur(); }
       });
       input.addEventListener('change', () => saveAlias(item.id, input));
       cell('cell', input);
@@ -1647,10 +1679,11 @@
       input.value = makerOf(item, kind);
       // 저장하는 중에 표를 다시 그렸으면, 저장 중인 값을 그대로(흐리게) 보여 준다.
       if (cellShown.has(item.id + ':' + kind)) { input.value = cellShown.get(item.id + ':' + kind).value; input.classList.add('saving'); }
+      else if (unreadBot(item.id)) lockCell(input);
       input.addEventListener('keydown', event => {
         if (event.isComposing) return;
         if (event.key === 'Enter') { event.preventDefault(); input.blur(); }
-        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.value = makerOf(item, kind); input.blur(); }
+        else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); input.value = cellValueShown(item.id, kind); input.blur(); }
       });
       input.addEventListener('change', () => cellChanged(item.id, kind, input));
       cell('cell', input);
@@ -3054,7 +3087,9 @@
     const items = pickedArchived();
     if (busy || tab !== 'archived' || !items.length) return;
     noteEdit('');
-    $('makersNote').textContent = '고른 보관 봇 ' + items.length + '개에 만든 사람을 적습니다. 모델에 보내는 글에는 들어가지 않습니다. 쓰는 봇은 간편 모드의 작품 고치기에서 적습니다.';
+    const unread = items.filter(item => unreadBot(item.id)).length;
+    $('makersNote').textContent = '고른 보관 봇 ' + items.length + '개에 만든 사람을 적습니다. 모델에 보내는 글에는 들어가지 않습니다. 쓰는 봇은 간편 모드의 작품 고치기에서 적습니다.'
+      + (unread ? ' 이 가운데 ' + unread + '개는 서버가 아직 읽는 중이라, 이미 적힌 값이 있는지 알 수 없습니다. 적으면 그 값을 덮습니다.' : '');
     for (const [kind, name] of [['community', 'makerCommunity'], ['realm', 'makerRealm']]) {
       // 고른 봇이 모두 같은 값을 갖고 있으면 그 값을 보여 준다(고치기 쉽게). 서로 다르면 비워 둔다.
       const values = new Set(items.map(item => makerOf(item, kind)));
@@ -3135,8 +3170,11 @@
   // 두 아이디가 다 적힌 봇에서 알아낸다(쓰는 봇과 보관된 봇 전부). 방향이 따로다: 어떤 커뮤 아이디가 늘 한 가지 Realm 아이디와만
   // 같이 적혀 있으면 "그 커뮤 아이디 → 그 Realm 아이디"를 알고, 반대 방향도 같은 식으로 따로 본다. 한 아이디가 서로 다른 둘과
   // 같이 적혀 있으면 그 아이디에서는 채우지 않는다: 어느 쪽인지 알 수 없는 것을 임의로 채우지 않는다. 채우는 것은 언제나 빈 칸뿐이다.
+  // 아직 못 읽은 봇이 하나라도 있으면 짝을 하나도 안다고 하지 않는다: 그 봇에 다른 짝이 적혀 있을 수 있다.
   let pairCache = null;
+  const NO_PAIRS = { toRealm: new Map(), toCommunity: new Map(), partners: { realm: new Map(), community: new Map() }, unsure: [] };
   function pairBook() {
+    if (unreadCount()) return NO_PAIRS;
     if (pairCache && pairCache.tick === measuresTick) return pairCache;
     const byRealm = new Map();
     const byCommunity = new Map();
@@ -3164,6 +3202,8 @@
   }
   // 왜 채우지 않았는지: 그 아이디가 둘 이상과 같이 적혀 있을 때의 설명(아니면 '').
   function pairDoubt(kind, value) {
+    const unread = value ? unreadCount() : 0;
+    if (unread) return '서버가 봇 ' + unread + '개를 아직 읽는 중이라, 짝인 ' + MAKER_KINDS[otherKind(kind)].name + ' 칸은 채우지 않았습니다. 다 읽은 뒤에 "짝으로 채우기"로 채울 수 있습니다.';
     const others = value ? pairBook().partners[kind].get(value) : null;
     if (!others || others.size < 2) return '';
     const other = MAKER_KINDS[otherKind(kind)].name;
@@ -3318,10 +3358,15 @@
   const aliasCell = id => [...document.querySelectorAll('#list tr.row input[data-kind="alias"]')].find(item => item.closest('tr').dataset.id === id) || null;
   // 표의 칸에서 바로 적기. 한 번에 하나씩 차례로 보낸다.
   let aliasChain = Promise.resolve();
+  // 저장하는 중인 번역 이름: 봇 ID -> { value, token }. 만든 사람 칸의 cellShown과 같은 일을 한다.
+  const aliasShown = new Map();
+  const aliasValueShown = id => { const pending = aliasShown.get(id); return pending ? pending.value : aliases[id] || ''; };
   function saveAlias(id, input) {
     const value = tidyAlias(input.value);
     input.value = value;
-    if (value === (aliases[id] || '')) return;
+    if (value === aliasValueShown(id)) return;
+    const token = {};
+    aliasShown.set(id, { value, token });
     input.classList.add('saving');
     input.classList.remove('failed');
     aliasChain = aliasChain.catch(() => {}).then(async () => {
@@ -3330,7 +3375,10 @@
         const answer = await call('/api/bangju/names', { set: { [id]: value } });
         takeAliases(answer.now, answer.undo);
       } catch (error) { failure = EDIT_ERRORS[error.message] || error.message; }
-      const cell = aliasCell(id);
+      // (같은 칸을 이어서 또 적어 그 저장이 기다리는 중이면, 그 값이 보이고 있으니 건드리지 않는다)
+      const last = aliasShown.get(id).token === token;
+      if (last) aliasShown.delete(id);
+      const cell = last ? aliasCell(id) : null;
       if (cell) {
         cell.classList.remove('saving');
         cell.classList.toggle('failed', Boolean(failure));
@@ -3538,6 +3586,7 @@
     const count = Object.keys(set).length;
     if (!count) { sayTranslate('바뀐 번역 이름이 없습니다. 칸을 채우거나 고친 뒤에 눌러 주세요.'); return; }
     job.working = true;
+    job.saving = true;
     drawTranslateButtons();
     try {
       const answer = await call('/api/bangju/names', { set });
@@ -3549,12 +3598,19 @@
       noteEdit('번역 이름 ' + (answer.changed - removed) + '개를 적었습니다' + (removed ? ', ' + removed + '개는 지웠습니다' : '') + '. 봇의 원래 이름과 봇 파일은 그대로입니다. "옵션"의 "번역 이름 되돌리기"로 한 번 되돌릴 수 있습니다.');
     } catch (error) {
       job.working = false;
+      job.saving = false;
       drawTranslateButtons();
       sayTranslate('저장하지 못했습니다: ' + (EDIT_ERRORS[error.message] || error.message));
     }
   }
+  // 아직 적지 않은 번역 이름의 수(채워진 것과 손으로 고친 것).
+  const unsavedNames = job => (job ? job.rows.filter(row => tidyAlias(row.input.value) !== row.was).length : 0);
+  // Esc, 뒤로 가기, "닫기" 어느 것으로 닫혀도 여기로 온다. 적지 않은 것이 있으면 먼저 묻고, 아니라고 하면 창을 그대로 다시 연다
+  // (닫히기 전에 막는 방법은 브라우저가 두 번째 Esc부터 들어주지 않는다). 전에는 묻지 않고 버려서, 번역을 다시 시켜야 했다(2026-12-30에 찾음).
   function closeTranslate() {
     const job = translating;
+    const left = unsavedNames(job);
+    if (job && (job.saving || (left && !confirm('아직 적용하지 않은 번역 이름이 ' + left + '개 있습니다. 닫으면 없어집니다. 닫을까요?')))) { $('translateDialog').showModal(); return; }
     translating = null;
     // 번역하는 중에 닫으면 앱에게 그만하라고 알린다.
     if (job && job.working && job.askId && aliasChannel) { try { aliasChannel.postMessage({ type: 'stop', id: job.askId }); } catch {} }
@@ -4325,7 +4381,13 @@
       + '. 체크한 것만 적습니다.');
   }
   // 닫을 때: 찾아 본 봇 가운데 적지 않은 것은 "넘긴 봇"으로 적어 둔다(다음에 다시 찾지 않게).
+  // Esc, 뒤로 가기, "닫기"로 닫을 때(applied 없음): 찾은 후보가 있으면 먼저 묻고, 아니라고 하면 창을 그대로 둔다.
+  const unsavedFinds = () => (nameFind ? nameFind.rows.length : 0);
   function closeNameFind(applied) {
+    if (!applied && unsavedFinds() && !confirm('Realm에서 찾은 후보 ' + unsavedFinds() + '개를 아직 적지 않았습니다. 닫으면 적지 않고, 이번에 찾아 본 봇 ' + nameFind.looked.length + '개는 다음에 찾을 때 건너뜁니다. 닫을까요?')) {
+      if (!$('nameFindDialog').open) $('nameFindDialog').showModal();
+      return;
+    }
     if (nameFind) { for (const id of nameFind.looked) if (!applied || !applied.has(id)) nameSkipped.add(id); keepNameSkipped(); nameFind.stop = true; }
     nameFind = null;
     if ($('nameFindDialog').open) $('nameFindDialog').close();
@@ -4536,11 +4598,12 @@
       '보관함으로 돌아왔습니다. 채팅과 그림도 그대로입니다.',
     ]);
   }
+  // 물어본 봇의 목록을 같이 보낸다: 그 사이에 다른 창이나 기기에서 휴지통에 더 넣은 봇은, 묻지 않았으므로 지우지 않는다(되돌릴 수 없는 일이다).
   function purge(everything) {
-    const ids = everything ? (data.trash || []).map(item => item.id) : pickedHere().map(item => item.id);
+    const ids = (everything ? (data.trash || []) : pickedHere()).map(item => item.id).slice(0, 5000);
     if (busy || tab !== 'trash' || !ids.length) return;
     if (!confirm((everything ? '휴지통의 봇 ' : '고른 봇 ') + ids.length + '개를 완전히 지울까요?\n\n봇의 글과 채팅이 없어지고, 되돌릴 수 없습니다. 그 봇만 쓰던 그림은 나중에 앱의 안 쓰는 그림 정리에서 지워질 수 있습니다.')) return;
-    edit('완전히 지우기', '/api/bangju/archive/trash/purge', everything ? {} : { ids }, answer => [
+    edit('완전히 지우기', '/api/bangju/archive/trash/purge', { ids }, answer => [
       '완전히 지움: ' + answer.count + '개' + failedNote(answer),
     ]);
   }
@@ -4723,6 +4786,8 @@
   $('translateApply').addEventListener('click', applyTranslate);
   $('translateCancel').addEventListener('click', () => $('translateDialog').close());
   $('translateDialog').addEventListener('close', closeTranslate);
+  // 이 화면을 떠나거나 새로고침할 때도 같다(브라우저가 묻는다).
+  window.addEventListener('beforeunload', event => { if (unsavedNames(translating) || unsavedFinds()) event.preventDefault(); });
   $('aliasUndoChip').addEventListener('click', undoAliases);
   // 파일을 이 화면 어디에든 끌어다 놓으면 찾는다(봇을 폴더로 끄는 것과는 다른 종류의 끌기다: 파일일 때만 받는다).
   // 다른 탭의 웹 그림을 끌어온 것도 받는다(주소가 온다).

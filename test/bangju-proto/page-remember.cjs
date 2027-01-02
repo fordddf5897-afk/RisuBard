@@ -23,7 +23,7 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     const shown = selector => page.$eval(selector, node => !node.classList.contains('hidden') && !node.hidden).catch(() => false);
     const open = async url => { await page.goto(`${base}${url}`, { waitUntil: 'domcontentloaded' }); await page.waitForSelector('#rememberDevice', { timeout: 10000 }); };
     // has the page settled: either inside (main shown) or at the password box after the silent try
-    const settled = async () => { await sleep(900); return { main: await shown('#main'), login: await shown('#login') }; };
+    const settled = async () => { await until(async () => await shown('#main') || await shown('#login')); await sleep(900); return { main: await shown('#main'), login: await shown('#login') }; };
     const signIn = async tick => {
         if (tick) await page.$eval('#rememberDevice', node => { if (!node.checked) node.click(); });
         else await page.$eval('#rememberDevice', node => { if (node.checked) node.click(); });
@@ -31,6 +31,7 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
         await page.click('#loginButton');
         return until(() => shown('#main'), 20000);
     };
+    // (the cookie is asked for once the page is already shown, so a page that has just opened may not have it yet)
     const cookies = async () => (await page.cookies(base)).filter(cookie => cookie.name === `risu-session-${new URL(base).port}`);
 
     // 1. the box, off at first; signing in without it leaves nothing behind
@@ -40,6 +41,7 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
     ok('the password box has "이 기기 기억하기", off at first, and says what it does', first.login && !first.main && box.checked === false && box.label === '이 기기 기억하기'
         && box.note.includes('7일 동안 비밀번호를 다시 묻지 않습니다') && box.note.includes('앱도 이 브라우저에서 비밀번호 없이 열립니다') && box.note.includes('내 기기에서만 켜세요'), JSON.stringify(box));
     const inPlain = await signIn(false);
+    await sleep(1500);   // (long enough for a cookie to come, if one were asked for)
     ok('signing in without it works as before and leaves no sign-in cookie and no "기억 지우기" button', inPlain === true && (await cookies()).length === 0 && !(await page.$('#forgetDevice')), `cookies ${(await cookies()).length}`);
 
     // the update link opens a popup; the screen inside takes this page's sign-in (there is no cookie to go by)
@@ -82,8 +84,8 @@ const until = async (probe, ms = 15000) => { const end = Date.now() + ms; while 
 
     // 2. with it on: remembered on all three pages
     const inKept = await signIn(true);
-    const kept = await cookies();
-    const forgetShown = await until(() => shown('#forgetDevice'), 5000);
+    const kept = await until(async () => { const now = await cookies(); return now.length ? now : null; }) || [];
+    const forgetShown = await until(() => shown('#forgetDevice'));
     ok('signing in with it on keeps a sign-in cookie that scripts cannot read and other sites cannot send, and shows "이 기기 기억 지우기"', inKept === true && kept.length === 1 && kept[0].httpOnly === true && kept[0].sameSite === 'Strict'
         && forgetShown === true && !(await page.evaluate(() => document.cookie.includes('risu-session'))), JSON.stringify(kept.map(cookie => [cookie.httpOnly, cookie.sameSite])));
     const entered = [];

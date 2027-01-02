@@ -15,7 +15,8 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const lore = file('lore.json', JSON.stringify({ type: 'risu', ver: 1, name: '마을 로어북', data: [{ key: '항구', secondkey: '', insertorder: 100, comment: '항구', content: '배가 드나든다.', mode: 'normal', alwaysActive: false, selective: false }] }));
     const module = file('module.json', JSON.stringify({ type: 'risuModule', name: '파일에서 온 모듈', description: '시험', id: 'from-file' }));
     const broken = file('broken.json', '{"type":"something"}');
-    const plugin = version => file(`plugin-${version}.js`, `//@name addtest\n//@display-name 넣어 본 플러그인\n//@api 3.0\n//@version 1.0.${version}\nconsole.log('ADDTEST ${version}');\n`);
+    // (version 1 has a setting that version 2 has no place for)
+    const plugin = version => file(`plugin-${version}.js`, `//@name addtest\n//@display-name 넣어 본 플러그인\n//@api 3.0\n//@version 1.0.${version}\n//@arg api_key string\n${version === 1 ? '//@arg gone string\n' : ''}console.log('ADDTEST ${version}');\n`);
     const api = await client(base).login();
     const got = await api.readDb();
     const now = Date.now();
@@ -82,11 +83,26 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const put = await toast('넣어 본 플러그인');
     ok('a plugin file: it is in the list, on, and running', put.includes('넣고 켰습니다') && (await rows())[0].includes('넣어 본 플러그인') && await until(() => said.includes('ADDTEST 1'), 10000), `${put} / ${(await rows())[0]} / ${said}`);
     await sleep(5000);
+    // (its settings are written in, and it is turned off: from outside, while the app is shut)
+    await app.shut();
+    await fetch(`${base}/api/session`, { method: 'POST', headers: reader.headers() });
+    const held = await reader.readDb(); const where = held.db.plugins.findIndex(item => item.name === 'addtest');
+    const set = await reader.patchDb([{ op: 'replace', path: `/plugins/${where}/realArg`, value: { api_key: 'MY-KEY', gone: '없어질 값' } }, { op: 'replace', path: `/plugins/${where}/enabled`, value: false }], serverHash(held.db));
+    ok('the app opens again after the plugin was given settings and turned off', set.status === 200 && await app.open(), `status ${set.status}`);
+    said.length = 0;
+    await app.openPanel(); await press('[data-easy-addons-tab="plugins"]'); await sleep(500);
     await give(add, plugin(2));
     const asks = await until(dialog, 8000);
     await app.answerYes();
     const renewed = await toast('새 코드로');
     ok('the same plugin again: the app asks, and then it is the new one', asks.length > 5 && renewed.includes('새 코드로 바꿨습니다') && await until(async () => { const list = (await db()).plugins.filter(item => item.name === 'addtest'); return list.length === 1 && list[0].versionOfPlugin === '1.0.2'; }, 15000), `${asks.slice(0, 100)} / ${renewed}`);
+    await sleep(2500);
+    const replaced = (await db()).plugins.find(item => item.name === 'addtest');
+    ok('the settings the new file still has stay as they were written, one it has no place for is named, and a plugin that was off stays off (it does not run)', JSON.stringify(replaced.realArg) === '{"api_key":"MY-KEY"}' && replaced.enabled === false && said.length === 0
+        && renewed.includes('설정값은 그대로입니다') && renewed.includes('새 버전에 없는 설정값 1개(gone)는 빠졌습니다') && renewed.includes('꺼 둔 그대로입니다'), `${JSON.stringify(replaced.realArg)} on ${replaced.enabled} / ${said} / ${renewed}`);
+    const previous = (await reader.get('/api/bangju/addons?kind=plugin-previous')).json.items;
+    const was = previous.length ? (await reader.get(`/api/bangju/addons/record?kind=plugin-previous&key=${previous[0].key}`)).json.record : {};
+    ok('the plugin as it was is kept as the version before (a file put in with + too)', previous.length === 1 && was.versionOfPlugin === '1.0.1' && was.realArg?.gone === '없어질 값' && was.realArg?.api_key === 'MY-KEY' && renewed.includes('이전 버전은 보관해 두었습니다'), JSON.stringify(previous));
 
     // ---- 폰
     await app.shut();

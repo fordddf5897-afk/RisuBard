@@ -51,6 +51,8 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const db = async () => (await api.readDb()).db;
     const botNow = async () => { const bot = (await db()).characters.find(c => c.chaId === chaId); return JSON.stringify({ ...bot, chats: (bot.chats || []).length }); };
 
+    const seeded = await botNow();
+
     // the same server, opened under a name the browser does not take for a secure address
     const port = new URL(base).port;
     const outside = [];
@@ -89,9 +91,10 @@ const ok = (label, pass, detail = '') => { console.log(`${pass ? 'PASS' : 'FAIL'
     const outsideBefore = outside.length;
 
     await app.openWork(chaId);
-    // (the app fills in missing fields of a bot when it opens; "before" is taken once that has been saved and is still)
-    let before = await botNow();
-    for (let round = 0; round < 10; round += 1) { await sleep(1500); const now = await botNow(); if (now === before) break; before = now; }
+    // (the app fills in missing fields of a bot when it opens; "before" is taken once that has been saved and is still.
+    //  A busy computer saves late: first the save itself is waited for, and only then is it looked at whether it is still)
+    let before = await until(async () => { const now = await botNow(); return now !== seeded ? now : ''; }, 45000) || await botNow();
+    for (let round = 0, still = 0; round < 20 && still < 2; round += 1) { await sleep(1500); const now = await botNow(); still = now === before ? still + 1 : 0; before = now; }
     await press('[data-easy-work-export]');
     await until(() => page.$('[data-easy-work-export-box]'), 6000);
     const box = await page.evaluate(() => {

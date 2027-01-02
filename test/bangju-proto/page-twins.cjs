@@ -81,7 +81,7 @@ const imported = (character, change = {}) => ({ ...structuredClone(character), c
     await sleep(300);
     ok('보관함: the archived bot is marked too, the others are not', await marked() === 'Bot 0002=쓰는 것에 똑같은 봇 있음' && await rows() === 3, await marked());
     // bringing it back would make two of the same bot: the question says so
-    await page.$$eval('#list .row', list => list.forEach(row => row.querySelector('input').click()));
+    await page.evaluate(() => document.querySelectorAll('#list .row').forEach(row => row.querySelector('input').click()));
     await page.click('#moveButton');
     await sleep(300);
     ok('before bringing bots back it warns how many would be doubled', asked.length === 1 && asked[0].includes('3개를 불러오기할까요?') && asked[0].includes('이 가운데 1개는 내용이 똑같은 봇이 이미 "쓰는 것"에 있습니다') && asked[0].includes('두 개가 됩니다') && asked[0].includes('건너뜁니다'), asked.join(' / '));

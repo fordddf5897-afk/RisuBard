@@ -1,7 +1,9 @@
 <script lang="ts">
     import { ArchiveIcon, ChevronDownIcon, ExternalLinkIcon, FolderIcon, FolderPlusIcon, HouseIcon, PencilIcon, PlusIcon, SearchIcon, SettingsIcon, TagsIcon, XIcon } from '@lucide/svelte'
     import { onMount, untrack } from 'svelte'
+    import { get } from 'svelte/store'
     import { DBState } from 'src/ts/stores.svelte'
+    import { doingChat } from 'src/ts/process/generationState'
     import { alertConfirm, alertNormal } from 'src/ts/alert'
     import { askName } from 'src/ts/easyMode/askName'
     import { HOME_SORTS, filterWorks, flipWorks, listWorks, popularTags, pressSort, recentlyPlayed, sortArrow, sortEnd, sortWorks, type EasyWork, type EasyWorkSort } from 'src/ts/easyMode/works'
@@ -186,6 +188,8 @@
     }
     async function archivePicked() {
         if (moving || !pickedIds.length) return
+        // 방주(g58): 옮긴 뒤에 앱을 다시 불러오면 만들던 답이 끊긴다. RisuBard도 화면을 다시 불러오기 전에 같은 것을 본다(globalApi의 canReload).
+        if (get(doingChat)) { alertNormal('다른 대화에서 답을 만드는 중입니다. 지금 옮기면 앱을 다시 불러오면서 그 답을 잃습니다.\n\n답이 끝난 뒤에 다시 눌러 주세요. 고른 작품은 그대로 있습니다.'); return }
         const count = pickedIds.length
         const sure = await alertConfirm(`고른 작품 ${count}개를 보관함으로 옮길까요?\n\n채팅과 그림도 같이 보관되고, 보관함 화면에서 다시 불러올 수 있어요. 옮긴 뒤에는 앱을 한 번 다시 불러옵니다.`)
         if (!sure) return

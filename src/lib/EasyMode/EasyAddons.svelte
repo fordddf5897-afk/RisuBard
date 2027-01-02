@@ -44,6 +44,7 @@
     import EasyHelperModel from './EasyHelperModel.svelte'
     import { helperNow } from 'src/ts/easyMode/helperModelNow'
     import { rowKeys } from 'src/ts/easyMode/rowKeys'
+    import { settingsLeftOut } from 'src/ts/easyMode/pluginKeepSettings'
     import { formatBytes, utf8Length } from 'src/ts/easyMode/workSize'
     import ShSwitch from '../UI/GUI/ShSwitch.svelte'
 
@@ -416,10 +417,10 @@
         // (called off, or the app has already said why the file could not be read)
         if (!fresh.length && !renewed.length) return
         if (tab !== kind) return
-        showAdded([...fresh, ...renewed])
-        const names = [...fresh, ...renewed].map((key) => `"${nameOf(key)}"`).join(', ')
-        if (!fresh.length) notifySuccess(`플러그인 ${names}을(를) 새 코드로 바꿨습니다.`)
-        else notifySuccess(kind === 'modules' ? `모듈 ${names}을(를) 넣었습니다. 아직 꺼져 있으니 맨 위의 줄에서 켜 주세요.${where}` : `플러그인 ${names}을(를) 넣고 켰습니다.${where}`)
+        showAdded([...fresh, ...renewed.map((item) => item.name)])
+        for (const item of renewed) await codeReplaced(item.name, item.before, '새 코드로 바꿨습니다')
+        const names = fresh.map((key) => `"${nameOf(key)}"`).join(', ')
+        if (fresh.length) notifySuccess(kind === 'modules' ? `모듈 ${names}을(를) 넣었습니다. 아직 꺼져 있으니 맨 위의 줄에서 켜 주세요.${where}` : `플러그인 ${names}을(를) 넣고 켰습니다.${where}`)
     }
 
     let deleting = $state(false)
@@ -476,34 +477,46 @@
         if (found) notifySuccess(`새 버전이 있는 플러그인 ${found}개. 줄을 펼치면 업데이트 버튼이 있습니다.`)
         else notifySuccess(`업데이트 주소가 있는 플러그인 ${updatable.length}개는 모두 최신입니다.`)
     }
+    /**
+     * The code of a plugin has been replaced (an update, or a newer file put in with the + button): `before` is the plugin as it was.
+     * It is kept as "the version before" (one per plugin), and it is told what became of its settings (they stay, where the new code still has them).
+     */
+    async function codeReplaced(name: string, before: Record<string, unknown>, did: string) {
+        const after = (DBState.db.plugins ?? []).find((item) => item.name === name)
+        const shown = after?.displayName || (typeof before.displayName === 'string' && before.displayName) || name
+        if (!after) { notifySuccess(`"${shown}"을(를) ${did}. 이름이 바뀐 업데이트라 이전 버전은 보관하지 않았습니다.`); return }
+        if (after.script === before.script) { notifySuccess(`"${shown}"을(를) ${did}(코드는 그대로여서 이전 버전을 따로 보관하지 않았습니다).`); return }
+        const lost = settingsLeftOut(after, before)
+        const settings = [
+            Object.keys(after.realArg ?? {}).length ? ' 설정값은 그대로입니다.' : '',
+            lost.length ? ` 새 버전에 없는 설정값 ${lost.length}개(${lost.slice(0, 3).join(', ')}${lost.length > 3 ? ' …' : ''})는 빠졌습니다.` : '',
+            after.enabled ? '' : ' 꺼 둔 그대로입니다.',
+        ].join('')
+        // (what fell out is named, so the line stays long enough to be read)
+        const longer = lost.length ? { duration: 12000 } : undefined
+        if (!archiveAvailable) { notifySuccess(`"${shown}"을(를) ${did}.${settings}`, longer); return }
+        const kept = await keepPreviousPlugin(before)
+        if (kept.ok) notifySuccess(`"${shown}"을(를) ${did}.${settings} 이전 버전은 보관해 두었습니다(줄을 펼치면 되돌리기 버튼이 있습니다).`, longer)
+        else if (await alertConfirm(`"${shown}"을(를) ${did}.${settings}\n\n그런데 이전 버전을 보관하지 못했습니다(${kept.why}).\n\n지금 바로 이전 버전으로 되돌릴까요?\n\n"아니오"를 고르면 새 버전을 그대로 씁니다. 이전 버전은 남지 않습니다.`)) {
+            const put = await putPluginBack(before)
+            if (put.ok) notifySuccess(put.message)
+            else notifyError(put.message)
+        }
+        await refreshKept()
+    }
     async function update(name: string) {
         const plugin = (DBState.db.plugins ?? []).find((item) => item.name === name)
         if (!plugin || updating) return
         updating = name
-        const shown = plugin.displayName || plugin.name
         // The plugin as it is now. Once the update has gone through, this is kept as "the version before" (one per plugin).
         // It is kept only after the update, so a failed update never writes over the version kept the time before.
-        let before: Record<string, unknown> | null = null
-        if (archiveAvailable) { try { before = JSON.parse(JSON.stringify(plugin)) as Record<string, unknown> } catch { before = null } }
+        const before = JSON.parse(JSON.stringify(plugin)) as Record<string, unknown>
         try {
             if (await updatePlugin(plugin)) {
                 const rest = { ...updates }
                 delete rest[name]
                 updates = rest
-                const after = (DBState.db.plugins ?? []).find((item) => item.name === name)
-                if (!before) notifySuccess(`"${shown}"을(를) 업데이트했습니다.`)
-                else if (!after) notifySuccess(`"${shown}"을(를) 업데이트했습니다. 이름이 바뀐 업데이트라 이전 버전은 보관하지 않았습니다.`)
-                else if (after.script === before.script) notifySuccess(`"${shown}"을(를) 업데이트했습니다(코드는 그대로여서 이전 버전을 따로 보관하지 않았습니다).`)
-                else {
-                    const kept = await keepPreviousPlugin(before)
-                    if (kept.ok) notifySuccess(`"${shown}"을(를) 업데이트했습니다. 이전 버전은 보관해 두었습니다(줄을 펼치면 되돌리기 버튼이 있습니다).`)
-                    else if (await alertConfirm(`"${shown}"을(를) 업데이트했지만, 이전 버전을 보관하지 못했습니다(${kept.why}).\n\n지금 바로 이전 버전으로 되돌릴까요?\n\n"아니오"를 고르면 새 버전을 그대로 씁니다. 이전 버전은 남지 않습니다.`)) {
-                        const put = await putPluginBack(before)
-                        if (put.ok) notifySuccess(put.message)
-                        else notifyError(put.message)
-                    }
-                    await refreshKept()
-                }
+                await codeReplaced(name, before, '업데이트했습니다')
             } else notifyError('업데이트하지 못했습니다.')
         } catch (error) {
             notifyError(`업데이트하다가 멈췄습니다: ${error instanceof Error ? error.message : String(error)}`)

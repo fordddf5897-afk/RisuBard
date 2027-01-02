@@ -102,6 +102,7 @@ const LINES: Record<string, string[]> = {
     'src/lib/Others/AssetViewer.svelte': ["import { preview } from 'src/ts/easyMode/previews' // bangju", 'use:preview={src}'],
     'src/lib/Others/LoreBuilder.svelte': ["import { requestChatDataAtLore as requestChatData } from 'src/ts/easyMode/helperPlaces' // bangju", "import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju", '<EasyHelperPlace place="lore" disabled={generating} /><!-- bangju'],
     'src/lib/Others/PersonaBuilder.svelte': ["import { requestChatDataAtPersona as requestChatData } from 'src/ts/easyMode/helperPlaces' // bangju", "import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju", '<EasyHelperPlace place="persona" disabled={generating} /><!-- bangju'],
+    'src/lib/Setting/Pages/Module/ModuleSettings.svelte': ['import { isKeptShell } from "src/ts/easyMode/addons"; // bangju', "{#if tempModule.name !== '' && !isKeptShell(tempModule)}<!-- bangju"],
     'src/lib/Setting/Pages/Module/ModuleMenu.svelte': ["import { preview } from 'src/ts/easyMode/previews'; // bangju", 'use:preview={assetFilePath[assets[1]]}'],
     'src/lib/SideBars/CharConfig.svelte': ["import { preview } from 'src/ts/easyMode/previews'; // bangju", '<img loading="lazy" decoding="async" use:preview={assetFilePath[assets[1]]}'],
     'src/lib/SideBars/LoreBook/BardLoreAnalysisPanel.svelte': ["import EasyHelperPlace from 'src/lib/EasyMode/EasyHelperPlace.svelte' // bangju", '<EasyHelperPlace place="loreAnalysis" disabled={analyzing} /><!-- bangju'],
@@ -109,6 +110,7 @@ const LINES: Record<string, string[]> = {
     'src/lib/UI/ModelList.svelte': ["import { pluginModelsSeen } from 'src/ts/easyMode/pluginModelsSeen.svelte'; // bangju", 'let currentFullLabel = $derived((pluginModelsSeen(), ', 'let currentShortLabel = $derived((pluginModelsSeen(), '],
     'src/ts/lorebook/bardLoreAnalysisRunner.svelte.ts': ["const { requestChatDataAtLoreAnalysis: requestChatData } = await import('src/ts/easyMode/helperPlaces') // bangju"],
     'src/lib/Setting/Pages/PluginSettings.svelte': ['import { openPluginShield } from "src/ts/easyMode/pluginShield"; // bangju', 'void openPluginShield(plugin, resetPluginPermission).then(refreshTrustedPlugins) // bangju'],
+    'src/ts/plugins/plugins.svelte.ts': ["import { keepPluginSettings } from '../easyMode/pluginKeepSettings'; // bangju", 'if(!argu.isHotReload) keepPluginSettings(pluginData, previousPlugin) // bangju'],
     'src/ts/plugins/apiV3/pluginPermissionCache.ts': ['grantTimes.set(nextKey, grantTimes.get(prevKey) ?? timestamp) // bangju'],
     'src/ts/plugins/apiV3/v3.svelte.ts': [
         'import { notePluginModels } from "../../easyMode/pluginModelsSeen.svelte"; // bangju',

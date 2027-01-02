@@ -63,7 +63,7 @@ const textOf = (seed, words) => Array.from({ length: words }, (_, k) => `${seed}
     await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
     const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
     const visible = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
-    const press = sel => page.$eval(sel, item => item.click());
+    const press = sel => page.evaluate(wanted => document.querySelector(wanted).click(), sel);
     const open = sel => page.$eval(`#${sel}`, box => box.open);
     const rows = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).sort().join(','));
     const done = words => until(async () => (await text('editNote')).includes(words));

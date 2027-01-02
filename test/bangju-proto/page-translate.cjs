@@ -41,7 +41,7 @@ const until = async (check, ms = 20000) => { const end = Date.now() + ms; for (;
     await page.click('#loginButton');
     await page.waitForFunction(() => document.querySelectorAll('#list .row, #list .tile').length > 0, { timeout: 15000 });
     const text = sel => page.$eval(`#${sel}`, item => item.textContent.replace(/\s+/g, ' ').trim());
-    const press = sel => page.$eval(sel, item => item.click());
+    const press = sel => page.evaluate(wanted => document.querySelector(wanted).click(), sel);
     const shown = sel => page.$eval(`#${sel}`, item => !item.classList.contains('hidden') && getComputedStyle(item).display !== 'none');
     const rows = () => page.$$eval('#list tr.row .name', items => items.map(item => item.textContent).sort().join(','));
     const aliasIn = name => page.$$eval('#list tr.row', (items, wanted) => { const row = items.find(item => item.querySelector('.name').textContent === wanted); const box = row && row.querySelector('input[data-kind="alias"]'); return box ? box.value : null; }, name);

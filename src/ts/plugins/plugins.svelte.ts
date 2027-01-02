@@ -17,6 +17,7 @@ import type { PluginProviderResponse, PluginProviderStructuredOutput } from './p
 import { createPluginFetchLogging } from './pluginFetchLogging';
 import { installApprovedPlugins } from './pluginDbProxy';
 import { withProviderName } from './providerRegistry';
+import { keepPluginSettings } from '../easyMode/pluginKeepSettings'; // bangju
 
 export const customProviderStore = writable([] as string[])
 export const pluginProviderOwners = new Map<string, string>()
@@ -416,6 +417,7 @@ export async function importPlugin(code:string|null = null, argu:{
         }
 
         if(oldPluginIndex !== -1){
+            if(!argu.isHotReload) keepPluginSettings(pluginData, previousPlugin) // bangju
             db.plugins[oldPluginIndex] = pluginData;
         }
         else if(!isUpdate || argu.isHotReload){

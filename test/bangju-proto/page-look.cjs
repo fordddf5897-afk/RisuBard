@@ -58,9 +58,9 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     const chips = id => page.$$eval(`#${id} .chip`, items => items.map(item => item.firstChild.textContent.trim() + (item.querySelector('i') ? ' ' + item.querySelector('i').textContent : '')
         + (item.classList.contains('on') ? '*' : '') + (item.classList.contains('made') ? '(made)' : '')).join(' | '));
     const names = () => page.$$eval('#list .row .name', items => items.map(item => item.textContent).join(','));
-    const press = selector => page.$eval(selector, item => item.click());
+    const press = selector => page.evaluate(wanted => document.querySelector(wanted).click(), selector);
     const chipOf = (box, label) => page.$$eval(`#${box} .chip`, (items, wanted) => { const chip = items.find(item => item.textContent.replace(/\s+/g, ' ').trim().startsWith(wanted)); if (!chip) return false; chip.click(); return true; }, label);
-    const pick = name => page.$$eval('#list .row', (rows, wanted) => rows.find(row => row.querySelector('.name').textContent === wanted).click(), name);
+    const pick = name => page.evaluate(wanted => [...document.querySelectorAll('#list .row')].find(row => row.querySelector('.name').textContent === wanted).click(), name);
     const listClass = () => page.$eval('#list', item => item.className);
 
     await open();
@@ -98,7 +98,7 @@ const until = async (check, ms = 10000) => { const end = Date.now() + ms; for (;
     const smallOnly = coverRequests.length > 0 && coverRequests.every(url => url.endsWith('?small=1'));
     ok('cards ask only for small covers', smallOnly, coverRequests.join(' '));
     await shot('look-cards');
-    await page.$$eval('#list .row', rows => rows.find(row => row.querySelector('.name').textContent === 'Bot 0005').querySelector('.zoom').click());
+    await page.evaluate(() => [...document.querySelectorAll('#list .row')].find(row => row.querySelector('.name').textContent === 'Bot 0005').querySelector('.zoom').click());
     await until(() => page.$('#viewerPicture img'), 15000);
     await sleep(300);
     const viewer = await page.evaluate(() => { const image = document.querySelector('#viewerPicture img'); return { open: document.getElementById('viewer').open, width: image?.naturalWidth, height: image?.naturalHeight, name: document.getElementById('viewerName').textContent, info: document.getElementById('viewerInfo').textContent, tags: [...document.querySelectorAll('#viewerTags span')].map(item => item.textContent).join() }; });
